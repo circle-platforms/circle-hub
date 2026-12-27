@@ -44,7 +44,7 @@ test('get_nodes gives an independent held marker while rec record bytes remain i
   const answer=await callTool(deps,{principal:w.user,context:{traceId:'4bf92f3577b34da6a3ce929d0e0e4736',sessionId:null,adminNote:()=>{}},state:{method:'tools/call',tool:'get_nodes',args:{},started:0,runId:null,callResult:null,acceptance:null,errorCode:null,notes:[]}},'get_nodes',{reference:`rec:${record.digest}`});
   const content=answer.structuredContent.content as {read_tier:string;readable:boolean;structure:{status:string}};
   assert.equal(content.readable,false);assert.equal(content.read_tier,'retain_only');assert.equal(content.structure.status,'credential_unreadable');
-  assert.match(answer.content[0].text,/含凭据，原文不可读/);assert.ok(!JSON.stringify(answer).includes(body.statement));
+  assert.match(answer.content[0].text,/The original holds a credential/);assert.ok(!JSON.stringify(answer).includes(body.statement));
   assert.equal(await w.knowledge.layers.contributions.read(record.digest,w.user),null);
   assert.deepEqual((await w.kit.store.get(record.digest))!.body,body);
   w.packs.readers.set(w.outsider.id,new Set(['acme']));assert.equal(await w.knowledge.layers.contributions.readView(record.digest,w.outsider),null);

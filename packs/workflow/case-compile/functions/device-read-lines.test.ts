@@ -1,3 +1,4 @@
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';

@@ -1,7 +1,9 @@
 // One presentation and exact unit conversion for console, MCP and CLI capacity messages.
 import {CapacityUnitSchema,uiLabelOf,type CapacityUnit} from '../../contracts/generated/vocabulary.ts';
 import type {SpaceId} from '../../contracts/src/spaces.ts';
+import type {EnglishTexts} from '../../contracts/src/common.ts';
 import {KnowledgeError,type CapacityUsage} from '../knowledge/api.ts';
+import {englishOf} from './for-model.ts';
 export const inputCapacityUnits=CapacityUnitSchema.extract(['mb','gb']);
 export const unitBytes=(unit:CapacityUnit)=>unit==='gb'?1073741824n:unit==='mb'?1048576n:1024n;
 const integer=(value:number)=>{if(!Number.isSafeInteger(value)||value<0)throw new TypeError('capacity must be an exact nonnegative byte count');return BigInt(value);};
@@ -36,4 +38,10 @@ export function knowledgeMessage(error:KnowledgeError):string{
  const facts=capacityFailure(error);if(!facts)return error.message;
  const value=(bytes:number)=>`${formatCapacity(bytes)}（${exactBytes(bytes)}）`;
  return `${error.message}；已用 ${value(facts.used)} / 上限 ${value(facts.limit)} / 剩余 ${value(facts.remaining)} / 本次新增 ${value(facts.requested)}`;
+}
+/** The same for a model, where the refusal carries its English. */
+export function knowledgeEnglish(error:KnowledgeError):{english?:EnglishTexts}{
+ const own=englishOf(error),facts=capacityFailure(error);if(!own.english||!facts)return own;
+ const value=(bytes:number)=>`${formatCapacity(bytes)} (${integer(bytes).toLocaleString('en-US')} bytes)`;
+ return {english:{...own.english,message:`${own.english.message}. Used: ${value(facts.used)} of ${value(facts.limit)}. Left: ${value(facts.remaining)}. Needed: ${value(facts.requested)}`}};
 }

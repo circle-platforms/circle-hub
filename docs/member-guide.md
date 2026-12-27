@@ -149,7 +149,7 @@ circle-hub local-tools verify <本地技能目录> --digest <包摘要>
 
 在通用 MCP 客户端中发起一次完整的编译或核验运行，通常按以下四步循环推进：
 
-1. **上传原件（`upload_file`）**：把本地输入文件上传为不可变的 `src:<sha256>` 引用（Hub 自动做凭据扫描与确定性格式识别），或直接绑定工作流允许的 `external` 只读连接器数据源。
+1. **上传原件（`upload_file`）**：把本地输入文件上传为不可变的 `src:<sha256>` 引用（Hub 自动识别文件格式），或直接绑定工作流允许的 `external` 只读连接器数据源。
 2. **开启运行（`start_run`）**：指定 `pack`、`inputs`（如 `subject`）与可选 `predecessor` / `parameters`。Hub 立即锁定知识树版本根、冻结合约文档并返回待处理条目列表、检查要求项（`requirements`）与输入约束简报。
 3. **试探引用与提交结果（`resolve_reference` → `submit_result`）**：代理先读取锁定的 `tree:` 节点并构造合规结果，提交前可用 `resolve_reference` 做只读预览核对；准备就绪后通过 `submit_result` 提交 `model_identity` 与各条目结构化结果。Hub 在边界沙箱重算全部确定性函数与 `quote@1` 引文，返回：
    - **受理回执（`rec:<sha256>`）** 与交付分区（`accepted` / `rejected` / `quarantined` / `pending`）；

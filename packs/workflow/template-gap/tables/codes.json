@@ -31,7 +31,7 @@
     {
       "code": "template-gap.template_invalid",
       "when": "任务包里的模板表没有通过准入：形状不封闭、缺少 origin、类别不合法或没有判定条件",
-      "fix": "这是任务包的缺陷：按 template-gap.template@1 改正 tables/template-v3.json"
+      "fix": "这是任务包的缺陷：按 template-gap.template@2 改正 tables/template-v3.json"
     },
     {
       "code": "template-gap.internal_error",

@@ -80,7 +80,7 @@ export const observationIds=(slots:PlanSlots):string[]=>slots.steps.flatMap(step
 export function responderOutputGaps(slots:PlanSlots,seats:readonly string[]=[]):AuthorityGap[]{
  const meta=blockMeta(slots),rows=slots.block_context?.responders;if(!meta||!Array.isArray(rows))return [];
  const ids=observationIds(slots),shown=ids.slice(0,MAX_LISTED),cut=ids.length>MAX_LISTED;
- const listed=ids.length?say(shown.join('、')+(cut?`…（共 ${ids.length} 个，完整集合见结构化结果）`:''),shown.join(', ')+(cut?`... (${ids.length} total, all of them in allowed_output_ids)`:'')):say('没有观察块','there is none');
+ const listed=ids.length?say(cut?`${shown.join('、')}…（共 ${ids.length} 个，完整集合见结构化结果）`:shown.join('、'),shown.join(', ')+(cut?`... (${ids.length} total, all of them in allowed_output_ids)`:'')):say('没有观察块','there is none');
  const kindOf=(id:string):string=>String(slots.blocks.find(block=>block.id===id)?.kind);
  return rows.flatMap((row:any,index:number)=>{
   const value=row?.output;if(typeof value==='string'&&ids.includes(value))return [];
@@ -110,7 +110,7 @@ function causalEdgeText(slots:PlanSlots,meta:BlockMeta,link:{from:string;to:stri
  const all=[...meta.steps.keys()],after=observationsFrom(slots,from??1);
  const ends=from===undefined?say(`to 取本条的观察块 id：${listed(after,MAX_LISTED)}`,`\`to\` is the id of an observation block of this plan: ${listedEnglish(after,MAX_LISTED)}`):say(`to 取 ${link.from}（第 ${from} 步）之后（含它自己）的观察块 id：${listed(after,MAX_LISTED)}`,`\`to\` is the id of an observation block at or after ${link.from}: ${listedEnglish(after,MAX_LISTED)}`);
  const starts=say(`from 取本条的步骤块 id：${listed(all,MAX_LISTED)}`,`\`from\` is the id of a step block of this plan: ${listedEnglish(all,MAX_LISTED)}`);
- const quoteRule=say('locator 仍指向手册里说明它们关系的原文','`locator` still names the words of the manual that state how the two are related');
+ const quoteRule=say('locator 仍指向手册或规格书里说明它们关系的原文','`locator` still names the words of the manual or of a specification that state how the two are related');
  const next=fromWrong&&toWrong?say(`from 改成本条的块 id，to 改成上面允许的观察块 id（真正检验这条配置的那一个），${quoteRule.message}`,`change \`from\` to the id of a block of this plan, and \`to\` to the allowed observation block that really tests this configuration; ${quoteRule.english}`)
   :fromWrong?say(`from 改成本条的块 id（上面列出的），to 不变，${quoteRule.message}`,`change \`from\` to the id of a block of this plan (listed above) and leave \`to\` as it is; ${quoteRule.english}`)
   :say(`to 改成上面允许的观察块 id（真正检验这条配置的那一个），${quoteRule.message}；边的终点必须是观察，不能指向另一条配置，也不能指向排在起点前面的块`,`change \`to\` to the allowed observation block that really tests this configuration; ${quoteRule.english}. The end of a link is an observation: not another configuration, and not a block before its \`from\``);
@@ -137,12 +137,12 @@ function missingEdgeText(slots:PlanSlots,meta:BlockMeta,links:Array<{from:string
   what:`配置块 ${id}（${call}，第 ${index} 步）没有因果边指向它之后的观察块`,
   seen:own.length?`block_context.causal_links 里以它为起点的边：${own.map(row=>row.message).join('；')}`:'block_context.causal_links 里没有以它为起点的边',
   allowed:[later.length?`to 取 ${id} 之后（含它自己）的观察块 id：${listed(later,MAX_LISTED)}`:'无，它之后没有观察块'],
-  next:later.length?`在 block_context.causal_links 加一条 ${edge.message}，to 选真正检验这条配置的观察，locator 指向手册里说明这条配置影响该观察的原文；不能从合法 after 推定因果`:`是撤销命令就从草稿里删掉这个块；是要检验的配置，就在它之后安排检验它的观察块，再写 ${edge.message}；不能从合法 after 推定因果`,
+  next:later.length?`在 block_context.causal_links 加一条 ${edge.message}，to 选真正检验这条配置的观察，locator 指向手册或规格书里说明这条配置影响该观察的原文；不能从合法 after 推定因果`:`是撤销命令就从草稿里删掉这个块；是要检验的配置，就在它之后安排检验它的观察块，再写 ${edge.message}；不能从合法 after 推定因果`,
  },{
   what:`no causal link goes from the configuration block ${id} (${call}) to an observation block after it`,
   seen:own.length?`the links from it in block_context.causal_links: ${own.map(row=>row.english).join('; ')}`:'no link from it in block_context.causal_links',
   allowed:[later.length?`\`to\` is the id of an observation block at or after ${id}: ${listedEnglish(later,MAX_LISTED)}`:'none, no observation block stands after it'],
-  next:later.length?`add ${edge.english} to block_context.causal_links: \`to\` is the observation that really tests this configuration, and \`locator\` names the words of the manual that say the configuration affects it. A valid \`after\` is no proof of a cause`:`where this block is an undo command, remove it from the draft; where it is a configuration to test, put an observation block that tests it after it, and then write ${edge.english}. A valid \`after\` is no proof of a cause`,
+  next:later.length?`add ${edge.english} to block_context.causal_links: \`to\` is the observation that really tests this configuration, and \`locator\` names the words of the manual or of a specification that say the configuration affects it. A valid \`after\` is no proof of a cause`:`where this block is an undo command, remove it from the draft; where it is a configuration to test, put an observation block that tests it after it, and then write ${edge.english}. A valid \`after\` is no proof of a cause`,
  });
 }
 export function blockGraphGaps(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,catalog:unknown,identities:ReadonlyMap<string,ParsedCommandAt>,services?:unknown):AuthorityGap[]{

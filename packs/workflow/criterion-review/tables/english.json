@@ -1,0 +1,24 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "每条声明必须有且只有一条接受或不接受的确认": "Each declaration must have exactly one confirmation that accepts it or does not accept it",
+    "确认必须指向本条声明，带接受与否和非空理由": "The confirmation must point to this declaration, say whether it accepts the declaration, and give a reason that is not empty",
+    "确认必须附本声明期望来源的引文": "The confirmation must have a quotation from the expected source of this declaration",
+    "复核引文只能取声明所引的期望来源，不能换成被判对象或无关来源": "The quotations of the review may come only from the expected sources that the declaration cites, not from the judged object or an unrelated source",
+    "缺少复核引文的可读原件 {0}；下一步：src 以原件根引用补绑 evidence，rec 可带片段，引文保留原片段；缺读权时由管理员授权或有权的非作者复核": "There is no readable original for a quotation of the review: {0}. Next: bind the original in evidence. An src input takes the root reference of the original, and a rec input may name a passage. The quotation keeps its original passage. Where the right to read is missing, an administrator grants it, or an account that has the right and is not the author's does the review",
+    "缺少复核引文的可读原件；绑定或授权后重开复核运行": "There is no readable original for a quotation of the review. Bind it or have the right to read it granted, then start the review run again",
+    "账号确认接受判据变更": "The account confirms that it accepts the criterion change",
+    "账号确认不接受判据变更": "The account confirms that it does not accept the criterion change",
+    "缺少原提交中的判据变更声明": "The criterion change declaration of the original submission is missing",
+    "显式绑定判断请求所指的提交 rec:，predecessor 写声明运行": "Explicitly bind the rec: of the submission that the judgment request points to. In predecessor, give the declaration run",
+    "请求指向的声明不在原提交里": "The declaration that the request points to is not in the original submission",
+    "按请求的 source 和 declaration 重新绑定，不能换成结果或上传副本": "Bind again by source and declaration of the request. A result or an uploaded copy cannot take their place",
+    "判据变更声明，等待账号主人确认": "Criterion change declaration. It waits for the owner of the account to confirm it",
+    "非作者账号复核声明；不修改原件、不代替人判断": "An account other than the author's reviews the declared change of a criterion. The review does not change the original and does not take the place of a person's judgment",
+    "判断请求所指的原始提交记录，不是 validation_result": "The original submission record to which the judgment request points. It is not the validation_result",
+    "声明所引的期望原件（src 绑定整件，rec 可选片段），引文仍用精确片段；按本账号现有权限读取": "The original of the expected source that the declaration cites. src binds the whole original, and rec may bind a fragment. A quotation still points to the exact fragment. The original is read with the permissions that this account has now",
+    "独立账号复核": "Review by an independent account",
+    "由作者以外的账号确认接受或不接受，每条附理由和期望来源引文": "An account other than the author's confirms whether it accepts each declaration or not. Each confirmation has a reason and a quotation from the expected source",
+    "确认形状与期望来源": "Form of the confirmation and its expected source"
+  }
+}

@@ -27,10 +27,10 @@ test('a disconnected source read can recover its exact reply only while current 
     await new Promise(resolve=>setTimeout(resolve,25));
   }
   const content=recovered.structuredContent.content as {text:string;note:string};
-  assert.equal(content.text,'合成正文');assert.match(content.note,/历史快照/);assert.ok(reads>=2,'recovery rechecks the source');
+  assert.equal(content.text,'合成正文');assert.match(content.note,/may have changed since/);assert.ok(reads>=2,'recovery rechecks the source');
   await hub.records.authorizations.unshare(hub.admin.principal,share,bob.user.id);
   const denied=await client.call('get_nodes',{call_query:{get_nodes:args,trace}});
-  assert.equal(denied.structuredContent.content,undefined);assert.match(JSON.stringify(denied.structuredContent.call_status),/未能按当前权限/);
+  assert.equal(denied.structuredContent.content,undefined);assert.match(JSON.stringify(denied.structuredContent.call_status),/may not be given again/);
   assert.ok(!JSON.stringify(denied).includes('合成正文'));
   const hidden=await other.call('get_nodes',{call_query:{get_nodes:args,trace}});assert.equal(hidden.structuredContent.content,undefined);
 });
@@ -48,5 +48,5 @@ test('a finished read is still recovered by its trace when the user has more tha
   const recovered=await client.call('get_nodes',{call_query:{get_nodes:args,trace}});
   assert.equal(recovered.structuredContent.call_status,undefined,'the reply came back, not a status that calls itself truncated');
   const content=recovered.structuredContent.content as {text:string;note:string};
-  assert.equal(content.text,'合成正文');assert.match(content.note,/历史快照/);
+  assert.equal(content.text,'合成正文');assert.match(content.note,/may have changed since/);
 });

@@ -4,6 +4,7 @@
 // connectors packages, the network beyond loopback, or any file outside temporary directories.
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { sharedValidator } from '../testing/shared-validator.ts';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { HubConfig, Limits } from '../config/index.ts';
 import type { PermissionRole } from '../../contracts/generated/vocabulary.ts';
@@ -81,6 +82,23 @@ export interface ToolCallResult {
   structuredContent: Record<string, unknown>;
 }
 
+/**
+ * The answer as the two text blocks give it: the JSON of the second one, with each long text put back that it leaves to the first. A text
+ * that the first block does not have word for word, or that `texts_above` does not name, stays missing.
+ */
+export function answerOfBlocks(result: ToolCallResult): Record<string, unknown> {
+  const above = result.content[0].text ?? '', text = result.content[1].text ?? '';
+  const { texts_above: places = [], ...rest } = JSON.parse(text.slice(text.indexOf('\n') + 1)) as { texts_above?: string[] } & Record<string, unknown>;
+  const whole = (part: unknown, full: unknown, at: string): unknown => {
+    if (Array.isArray(part)) return part.map((row, i) => whole(row, (full as unknown[] | undefined)?.[i], `${at}/*`));
+    if (typeof part !== 'object' || part === null) return part;
+    const own = Object.entries(part), all = Object.entries((full ?? {}) as Record<string, unknown>);
+    const left = all.filter(([key, field]) => !Object.hasOwn(part, key) && typeof field === 'string' && above.includes(field) && places.includes(`${at}/${key}`));
+    return Object.fromEntries([...own.map(([key, field]) => [key, whole(field, (full as Record<string, unknown> | undefined)?.[key], `${at}/${key}`)]), ...left]);
+  };
+  return whole(rest, result.structuredContent, '') as Record<string, unknown>;
+}
+
 export interface TestServer {
   url: string;
   mcpUrl: string;
@@ -121,17 +139,18 @@ export function fakeDeps(
     packs: new FakePackCatalog(records, workflows),
     resources: new FakeResources(records),
   };
+  const canUsePack = async (target: Principal, pack: string): Promise<boolean> => {
+    const stored = await records.principals.get(target.id);
+    if (!stored || stored.disabled || stored.deleted_at) return false;
+    if (stored.role === 'admin' && workflows.packs.some(p => p.id === pack && p.kind === 'workflow')) return true;
+    return records.authorizations.canUse(target.id, pack);
+  };
   const deps: ServerDeps = {
     config,
     records,
     memberCapabilities: (by, userId, packSummaries) => memberCapabilities(records, {
-      canUsePack: async (target, pack) => {
-        const stored = await records.principals.get(target.id);
-        if (!stored || stored.disabled || stored.deleted_at) return false;
-        if (stored.role === 'admin' && workflows.packs.some(p => p.id === pack && p.kind === 'workflow')) return true;
-        return records.authorizations.canUse(target.id, pack);
-      },
-      publicWorkflowIds: async () => workflows.packs.filter(pack => pack.kind === 'workflow' && pack.summary !== null).map(pack => pack.id),
+      usablePacks: async (target, ids) => new Set((await Promise.all(ids.map(async id => await canUsePack(target, id) ? [id] : []))).flat()),
+      unassignedWorkflows: async target => (await Promise.all(workflows.packs.filter(pack => pack.kind === 'workflow' && pack.summary !== null).map(async pack => await canUsePack(target, pack.id) ? [] : [pack.id]))).flat(),
       packs: target => packSummaries !== undefined ? Promise.resolve(packSummaries) : workflows.summaries(target),
       connections: async target => (await fakes.resources.list(target)).map(item => ({
         id: item.id, name: item.name, systemPack: item.system_pack, environment: item.environment, enabled: item.enabled,
@@ -202,7 +221,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
         if (clientOptions.sessionId !== undefined) headers['circle-session-id'] = clientOptions.sessionId;
         if (clientOptions.traceparent !== undefined) headers.traceparent = clientOptions.traceparent;
         const transport = new StreamableHTTPClientTransport(new URL(`${info.url}/mcp`), { requestInit: { headers } });
-        const client = new Client({ name: 'hub-server-test', version: '0.0.0' });
+        const client = new Client({ name: 'hub-server-test', version: '0.0.0' }, sharedValidator);
         await client.connect(transport);
         await client.listTools();
         const wrapper: TestMcpClient = {

@@ -326,6 +326,24 @@ test('of a cell with several sentences an assertion is for the one that it quote
   assert.notEqual(earlierBriefDigest('1.8.0', 'r-1', cell(rows), plan(quotes)), fidelityBrief('r-1', cell(rows), plan(quotes))!.brief_sha256);
 });
 
+test('two sentences that exclude each other stand beside the expected results that have one of them, and a check of the runner names every sentence that it is bound to', () => {
+  const rows = [['e1', '1.可以访问\n', 'src:cell'], ['e2', '2.切换成功，\n可以访问', 'src:cell'], ['e3', '记录切换成功', 'src:other']] as const, excluding = (atom: string, ...pair: string[]) => ({ audience: '用户', missing: '合成', next_action: '合成', due: '合成', atom, contradicting_sentences: pair });
+  const of = (...open_issues: object[]) => ({ ...RECORD, open_issues, traceability: { source_atoms: [...RECORD.traceability.source_atoms.filter((atom) => atom.kind === 'action'), ...rows.map(([id, text, quote_ref]) => ({ id, kind: 'expectation', text, quote_ref }))] } });
+  const plan = { steps: [{ object: 'dut0', method: 'cmd', args: ['show pair'], keywords: {}, author_step_refs: ['a1', 'a2'] }], expects: [{ after: 1, text: 'done', quote: { reference: 'src:other', text: '记录切换成功' } }] };
+  const told = (...issues: object[]) => fidelityBrief('r-1', of(...issues), plan)!.expectations.flatMap((row) => (row.contradiction ? [row.expectation_id] : []));
+  assert.deepEqual(told(excluding('a1', '配置为主备', '切换成功，可以访问')), ['e2'], 'a row of the record that names a step');
+  assert.deepEqual([told(excluding('a1', '配置为主备', '切换成功')), told(excluding('e3', '配置为主备', '切换成功'))], [['e2', 'e3'], ['e3']], 'every one that has the words, but where the record names one that one alone');
+  // The record is checked by the rule of a quote, which passes over blanks, quotation marks and the marks of the markup.
+  assert.deepEqual(told(excluding('a1', '配置为主备', '“切换成功”，*可以访问*')), ['e2']);
+  assert.deepEqual(told(excluding('a1', '配置为主备', '配置为双主')), ['e1'], 'two sentences of the steps have no expected result of their own');
+  const checks = (...serves: string[]) => ({ checks: new Map([[1, [{ text: 'small@1', expectation: serves[0]!, serves }]]]) }), bound = (...serves: string[]) => fidelityBrief('r-1', of(), { ...plan, expects: [] }, checks(...serves))!.blocks[0]!.asserts;
+  assert.deepEqual([bound('e1', 'e2'), bound('e3')], [[{ op: 'registered', text: 'small@1', for: ['e1', 'e2'] }], [{ op: 'registered', text: 'small@1', for: 'e3' }]]);
+  // The digests are those that release 1.9.0 computed: it had each contradiction with the first expected result, or with the one that the record names, and named none for a check of the runner.
+  const recorded = [[of(excluding('a1', '配置为主备', '切换成功，可以访问')), plan, {}, '9a45336d4e8077d963d60558843dc4363d0a07306b0aba8dbe4aebf276d7980c'], [of(), { ...plan, expects: [] }, checks('e1', 'e2'), 'b4c84992e0d36ee311505d33c5b76296971de9599f91f2c6fc7bbe51bc156e94'], [of(), plan, {}, 'ffead7ebb4dbbc8b3b620b2b77c4664458d2c08629942ea0a81f7c32b9729ea3']] as const;
+  assert.deepEqual(recorded.map(([record, sent, scope]) => earlierBriefDigest('1.9.0', 'r-1', record, sent, scope)), recorded.map(([, , , digest]) => digest));
+  assert.deepEqual(recorded.map(([record, sent, scope, digest]) => fidelityBrief('r-1', record, sent, scope)!.brief_sha256 === digest), [false, false, true], 'and any other brief is the one it was');
+});
+
 test('an assertion on a device whose every word the plan wrote itself, in a log format or a request, says which blocks wrote it', () => {
   const block = (id: string, kind: string, object: string, line: string, literal?: string) => ({ id, kind, call: { object, method: 'cmd', args: [line], keywords: {} }, ...(literal ? { output: id, assertions: [{ id: `${id}-a`, output: id, op: 'found', literal }] } : {}) });
   const reads = (literal: string) => fidelityBrief('r-1', RECORD, { blocks: [block('f', 'CONFIG', 'dut0', 'log query custom "probe %c %n"'), block('r', 'CONFIG', 'dut0', 'filter rule "rule1" drop'), block('q', 'STEP', 'host0', 'lookup www.example.com'), block('l', 'OBSERVE_ASSERT', 'dut0', 'show log', literal)] })!.blocks[3]!.asserts;

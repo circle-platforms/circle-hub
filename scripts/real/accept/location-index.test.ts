@@ -3,6 +3,7 @@
 // - parseGoldLocations: extracts document fields from locations gold
 // - compareLocationIndex: equal, unequal, onlyGold, onlyFacet, discrepancies details
 // - main CLI: exit codes, report writing
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

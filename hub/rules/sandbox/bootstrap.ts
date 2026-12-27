@@ -31,8 +31,12 @@ const urlHref = call.bind((Object.getOwnPropertyDescriptor(URL.prototype, 'href'
 const urlProtocol = call.bind((Object.getOwnPropertyDescriptor(URL.prototype, 'protocol') as PropertyDescriptor).get as () => string) as unknown as (url: URL) => string;
 const regexExec = call.bind(RegExp.prototype.exec) as unknown as (re: RegExp, s: string) => RegExpExecArray | null;
 const stringify = JSON.stringify;
+const parse = JSON.parse;
 const arrayIsArray = Array.isArray;
 const clockNow = performance.now.bind(performance);
+const measuredResident = process.memoryUsage.rss.bind(process.memoryUsage);
+/** This process's resident memory; 0 where the system does not tell it (the parent watches the limit in any case). */
+const residentBytes = (): number => { try { return measuredResident(); } catch { return 0; } };
 const objectKeys = Object.keys;
 const objectFreeze = Object.freeze;
 const hasOwn = Object.hasOwn;
@@ -66,7 +70,12 @@ interface Request {
   outputBytes: number;
   logBytes: number;
   objects?: Record<string, unknown>;
+  /** The input; of a batch the inputs, or with `parts` the pieces of each input's text: literal text, and positions in `parts`. */
   input: unknown;
+  /** Texts that several inputs of a batch hold (batch-input.ts). */
+  parts?: string[];
+  /** A batch goes on to a further input while it has used no more than this; then it gives back what it has answered. */
+  enough?: { ms: number; outputBytes: number; residentBytes: number };
 }
 
 /** Frame values: primitives and flat records of primitives, encoded without any toJSON lookup. */
@@ -491,14 +500,23 @@ async function invoke(input: unknown): Promise<Frame> {
   return { status: 'ok', output: text };
 }
 
+/** The text of an input in one piece again, parsed for its own call: what one call does to its input no other call sees. */
+function whole(pieces: Array<string | number>, parts: string[]): unknown {
+  let text = '';
+  for (let i = 0; i < pieces.length; i++) { const piece = pieces[i]; text += typeof piece === 'number' ? parts[piece] : piece; }
+  return parse(text);
+}
+
 if (request.batch === true) {
   if (!arrayIsArray(request.input)) finish({ status: 'error', code: 'SANDBOX_VIOLATION', detail: { reason: 'invalid_batch_input' } });
+  // Taken once, as the request's own members: what a function leaves on Object.prototype is no part of the request.
   const inputs = request.input as unknown[];
+  const enough = hasOwn(request, 'enough') ? request.enough : undefined, parts = hasOwn(request, 'parts') ? request.parts : undefined;
   let packet = '['; let size = 2;
   for (let index = 0; index < inputs.length; index++) {
     if (index > 0) { out.text = ''; out.kept = 0; out.total = 0; out.truncated = false; err.text = ''; err.kept = 0; err.total = 0; err.truncated = false; }
     const started = clockNow();
-    const result = await invoke(inputs[index]);
+    const result = await invoke(parts === undefined ? inputs[index] : whole(inputs[index] as Array<string | number>, parts));
     const logs = { stdout: out.text, stderr: err.text, truncated: out.truncated || err.truncated, durationMs: clockNow() - started };
     const chunk = result.status === 'ok'
       ? `{"ok":true,"output":${result.output},"stdout":${scalar(logs.stdout)},"stderr":${scalar(logs.stderr)},"truncated":${scalar(logs.truncated)},"durationMs":${scalar(logs.durationMs)}}`
@@ -506,6 +524,7 @@ if (request.batch === true) {
     size += byteLength(chunk) + (index > 0 ? 1 : 0);
     if (size > request.outputBytes) finish({ status: 'error', code: 'SANDBOX_OUTPUT_TOO_LARGE', detail: { limit: 'output', stream: 'result', scope: 'batch' } });
     packet += (index > 0 ? ',' : '') + chunk;
+    if (enough !== undefined && (clockNow() > enough.ms || size > enough.outputBytes || residentBytes() > enough.residentBytes)) break;
   }
   finish({ status: 'ok', output: packet + ']' });
 }

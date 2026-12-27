@@ -186,7 +186,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
       if (unversioned) mounts.push({ product: id, line: null, path: pathOf(['产品', id, '不分版本']), root: unversioned.root });
     }
     return mounts.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-  }), (query, by) => reading.getNodes(query, by), async mount => {
+  }), reading, async mount => {
     const composition = await reading.compositionOf(mount.root);
     if (!composition) return null;
     return {
@@ -782,8 +782,11 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
       const reader:TreeReader={...productTree,
         read:async(root,path,entry,who)=>await spaces.version(root)?scoped.read(root,path,entry,who):productTree.read(root,path,entry,who),
         hasRoot:async(root,who)=>await spaces.version(root)?scoped.hasRoot!(root,who):productTree.hasRoot!(root,who),
+        withheld:(root,path,who)=>scoped.withheld!(root,path,who),
+        // The root of a space is no root of a product tree: who may not read it is not told whether it is there (D05 R[3]).
+        rootExists:async root=>await spaces.version(root)?null:productTree.rootExists!(root),
       };
-      return {...reader,read:(...args)=>withReadCache(()=>reader.read(...args)),readEntry:(...args)=>withReadCache(()=>reader.readEntry(...args)),...(reader.hasRoot?{hasRoot:(...args:Parameters<NonNullable<TreeReader['hasRoot']>>)=>withReadCache(()=>reader.hasRoot!(...args))}:{})};
+      return {...reader,read:(...args)=>withReadCache(()=>reader.read(...args)),readEntry:(...args)=>withReadCache(()=>reader.readEntry(...args)),...(reader.hasRoot?{hasRoot:(...args:Parameters<NonNullable<TreeReader['hasRoot']>>)=>withReadCache(()=>reader.hasRoot!(...args))}:{}),withheld:(...args)=>withReadCache(()=>reader.withheld!(...args))};
     },
     getNodes:async(query:NodesQuery,reader:Principal):Promise<NodesPage|null>=>withReadCache(async()=>{
       if(await spaces.version(query.root))return withoutEmptyConditions(await spaces.getNodes(query,reader));

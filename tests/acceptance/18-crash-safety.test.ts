@@ -9,21 +9,24 @@ import type { RunSummary } from '../../contracts/src/run.ts';
 import { writePack } from '../../hub/runs/api.ts';
 import { reviewPack } from '../../hub/server/assemble/test-packs.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
-import { DOCUMENTS } from '../fixtures/agile/index.ts';
+import { createTestHub, type TestHub, type TestUser } from '../../hub/server/testing-real.ts';
+import { fixtureText } from '../fixtures/mindmaps/index.ts';
 import { openConsole, type ConsoleClient } from './support/console.ts';
-import { openBed, type Bed } from './support/hub.ts';
-import { type McpClient } from './support/mcp.ts';
-import { itemResult, itemsOf, requirementOf, resultOf } from './support/review.ts';
+import { connect, type McpClient } from './support/mcp.ts';
+import { itemResult, requirementOf, resultOf } from './support/review.ts';
 
 let postgres: TemporaryPostgres;
-let bed: Bed;
+let hub: TestHub;
+let reviewer: TestUser;
 let client: McpClient;
 let consoleClient: ConsoleClient;
 let packDir: string;
 
 before(async () => {
   postgres = await startPostgres();
-  bed = await openBed({ postgres });
+  // The one pack of this file and the reader of mind maps.
+  hub = await createTestHub({ postgres, repositoryPacks: false, stubs: false, workbookSkill: false, xmlSkill: false, htmlSkill: false });
+  reviewer = await hub.createUser('评审人');
 
   // Create a pack derived from reviewPack with a check function that kills itself during run evaluation
   packDir = await mkdtemp(join(tmpdir(), 'circle-hub-crash-pack-'));
@@ -121,15 +124,16 @@ export default function (input: any) {
   };
 
   await writePack(packDir, desc);
-  await bed.hub.publishPack(packDir);
-  await bed.hub.assignPack(bed.reviewer.principal, 'crash-review');
+  await hub.publishPack(packDir);
+  await hub.assignPack(reviewer.principal, 'crash-review');
 
-  client = await bed.connect(bed.reviewer, 'sess-s18-crash');
-  consoleClient = await openConsole(bed.hub, bed.reviewer.token);
+  client = await connect(hub, reviewer.token, 'sess-s18-crash');
+  consoleClient = await openConsole(hub, reviewer.token);
 });
 
 after(async () => {
-  await bed?.close().catch(() => {});
+  await client?.close().catch(() => {});
+  await hub?.close().catch(() => {});
   await postgres?.stop().catch(() => {});
   if (packDir) await rm(packDir, { recursive: true, force: true }).catch(() => {});
 });
@@ -138,9 +142,10 @@ describe('scenario 18: crash safety when sandbox child process is killed mid-fun
   let run: RunSummary;
 
   test('start a run with the crash-review workflow pack', async () => {
+    const map = await client.upload(Buffer.from(fixtureText('review-150.km.json')), 'review-150.km.json');
     const started = await client.call('start_run', {
       pack: 'crash-review',
-      inputs: { map: { external: `agile:mindmap:${DOCUMENTS.review}` } },
+      inputs: { map: { reference: map } },
     });
     assert.equal(started.isError, false, started.text);
     assert.equal(started.out.call_result, 'ok');
@@ -187,15 +192,15 @@ describe('scenario 18: crash safety when sandbox child process is killed mid-fun
     assert.ok(itemPart.partition, 'item must be partitioned');
 
     // Validation result record is stored in DB
-    const stored = await bed.hub.records.store.find({ key: 'runs.result.run', value: run.run });
+    const stored = await hub.records.store.find({ key: 'runs.result.run', value: run.run });
     assert.equal(stored.items.length, 1);
 
     // Action record reflects the validate operation
-    const actions = await bed.hub.records.store.find({ key: 'runs.action.run', value: run.run });
+    const actions = await hub.records.store.find({ key: 'runs.action.run', value: run.run });
     assert.ok(actions.items.some((a) => (a.body as { action?: string }).action === 'validate'));
 
     // Call log line was recorded for this submit_result
-    const logPage = await bed.hub.records.callLog.query(bed.hub.admin.principal, { runId: run.run });
+    const logPage = await hub.records.callLog.query(hub.admin.principal, { runId: run.run });
     assert.ok(logPage.items.length >= 1);
     assert.ok(logPage.items.some((l) => l.tool === 'submit_result'));
 
@@ -211,7 +216,7 @@ describe('scenario 18: crash safety when sandbox child process is killed mid-fun
     assert.equal(listed.isError, false);
     assert.equal(listed.out.call_result, 'ok');
 
-    const runDetail = await bed.hub.hub.runs.getRun(bed.reviewer.principal, run.run);
+    const runDetail = await hub.hub.runs.getRun(reviewer.principal, run.run);
     assert.ok(runDetail);
     assert.equal(runDetail.run.run, run.run);
   });

@@ -6,19 +6,21 @@ import { PackManifest, packPathProblem } from '../../contracts/src/pack.ts';
 import { canonicalBytes, sha256Hex, type CallLogInput, type Principal } from '../records/api.ts';
 import { parsePackRef } from '../runs/api.ts';
 import type { ServerDeps } from './api.ts';
-import { ACCEPT_MODEL_TOKEN, authenticateAccessOnly, CONSOLE_SESSION_REFUSED } from './access-auth.ts';
+import { formatCallErrorEnglish } from '../../contracts/generated/protocol.ts';
+import { ACCEPT_MODEL_TOKEN, authenticateAccessOnly, CONSOLE_TOKEN_REFUSED } from './access-auth.ts';
 import { packTarGz } from './archive.ts';
 import { finishConditionalResponse, ifNoneMatchHit, wantsGzipBundle } from './http.ts';
-import { absentPackRefusal, unassignedPackRefusal, uninstalledPackRefusal, withdrawnPackRefusal } from './pack-words.ts';
+import { packRefusal } from './pack-words.ts';
 import { newTraceId } from './trace.ts';
 const PREFIX = '/local-tools/';
-const ABSENT = Buffer.from('没有这个本地工具版本或文件\n');
-function unassignedBytes(packId: string): Buffer {
-  return Buffer.from(`${unassignedPackRefusal(packId, 'workflow')}\n`);
+const ABSENT = Buffer.from('Not found: there is no such version or file of local tools.\n');
+function refusedBytes(why: 'unassigned' | 'unknown' | 'withdrawn' | 'uninstalled', name: string): Buffer {
+  const { message, fix } = packRefusal(why, name, 'workflow');
+  return Buffer.from(`${formatCallErrorEnglish(why === 'unassigned' ? 'permission_denied' : 'not_found', message, fix)}\n`);
 }
-const ABSENT_WORDS = { unknown: absentPackRefusal, withdrawn: withdrawnPackRefusal, uninstalled: uninstalledPackRefusal } as const;
-const UNAUTHENTICATED = Buffer.from('需要有效的 Bearer 令牌\n');
-const CONSOLE_REFUSED = Buffer.from(CONSOLE_SESSION_REFUSED + '\n');
+const UNAUTHENTICATED = Buffer.from('A valid Bearer token is needed.\n');
+const CONSOLE_REFUSED = Buffer.from(CONSOLE_TOKEN_REFUSED + '\n');
+const FAILED = Buffer.from('The Hub failed. The reason is in its call log.\n');
 const DISTRIBUTION_REUSE_MS = 60_000;
 const DISTRIBUTION_CACHE_MAX = 32;
 type LoadedForDownload = Pick<NonNullable<Awaited<ReturnType<ServerDeps['workflows']['forUser']>>>, 'pack' | 'manifest'>;
@@ -45,22 +47,25 @@ function rememberDistribution(key: string, loaded: LoadedForDownload): void {
   }
 }
 
-async function openForDownload(deps: ServerDeps, principal: Principal, ref: string): Promise<LoadedForDownload | null> {
-  const key = `${principal.id}\0${ref}`;
+const distributionKey = (principal: Principal, ref: string): string => `${principal.id}\0${ref}`;
+
+/** `reused`: the version was opened for an earlier download. Whether it may still be handed out is asked every time; its files are not checked again. */
+async function openForDownload(deps: ServerDeps, principal: Principal, ref: string): Promise<{ loaded: LoadedForDownload | null; reused: boolean }> {
+  const key = distributionKey(principal, ref);
   const hit = distributionCache.get(key);
   const ask = deps.workflows.absence;
   if (hit !== undefined && ask !== undefined && Date.now() - hit.at < DISTRIBUTION_REUSE_MS) {
     const why = await ask(principal, ref);
     if (why === null) {
       hit.at = Date.now();
-      return hit.loaded;
+      return { loaded: hit.loaded, reused: true };
     }
     distributionCache.delete(key);
-    return null;
+    return { loaded: null, reused: false };
   }
   const loaded = await deps.workflows.forUser(principal, ref) ?? await deps.workflows.skillForTools?.(principal, ref) ?? null;
   if (loaded !== null && ask !== undefined) rememberDistribution(key, loaded);
-  return loaded;
+  return { loaded, reused: false };
 }
 
 /**
@@ -75,11 +80,11 @@ async function absence(deps: ServerDeps, principal: Principal, ref: string): Pro
   if (why === null) return { note: '版本已发布并分配，但不能作为本地工具下发', status: 404, bytes: ABSENT };
   if (why === 'unassigned') {
     const id = ref.includes('@') ? ref.slice(0, ref.indexOf('@')) : ref;
-    return { note: ABSENCE_NOTE[why], status: 403, bytes: unassignedBytes(id) };
+    return { note: ABSENCE_NOTE[why], status: 403, bytes: refusedBytes(why, id) };
   }
   // An account disabled after it authenticated: the same neutral answer as an unusable token.
   if (why === 'disabled') return { note: ABSENCE_NOTE[why], status: 401, bytes: UNAUTHENTICATED };
-  return { note: ABSENCE_NOTE[why], status: 404, bytes: Buffer.from(`${ABSENT_WORDS[why](ref)}\n`) };
+  return { note: ABSENCE_NOTE[why], status: 404, bytes: refusedBytes(why, ref) };
 }
 export const digestHeader = (bytes: Uint8Array): string => `sha-256=:${Buffer.from(sha256Hex(bytes), 'hex').toString('base64')}:`;
 export function localToolsTarget(target: string | undefined): boolean { return /^(?:http:\/\/[^/]+)?\/local-tools(?:[\/\\%]|$)/i.test(target ?? ''); }
@@ -94,10 +99,10 @@ export async function readPublishedFile(directory: string, path: string): Promis
   }
   return readFile(current);
 }
-export async function handleLocalTools(request: IncomingMessage, response: ServerResponse, deps: ServerDeps, log: (line: string) => void): Promise<void> {
+export async function handleLocalTools(request: IncomingMessage, response: ServerResponse, deps: ServerDeps, log: (line: string) => void, again = false): Promise<void> {
   const started = performance.now(); const raw = rawPath(request.url ?? ''); const rest = raw.slice(PREFIX.length); const slash = rest.indexOf('/');
   const ref = slash < 0 ? rest : rest.slice(0, slash); const path = slash < 0 ? '' : rest.slice(slash + 1);
-  let principal: Principal | null = null; let status = 500; let bytes: Buffer = Buffer.from('Hub 内部错误\n'); let note = '内部错误'; let digest: string | null = null;
+  let principal: Principal | null = null; let status = 500; let bytes: Buffer = FAILED; let note = '内部错误'; let digest: string | null = null; let reused = false;
   const headers: Record<string, string> = { 'content-type': 'text/plain; charset=utf-8' };
   request.resume();
   try {
@@ -106,7 +111,7 @@ export async function handleLocalTools(request: IncomingMessage, response: Serve
     if (!access.ok) {
       if (access.reason === 'console_session') { status = 403; bytes = CONSOLE_REFUSED; note = '控制台会话令牌'; }
       else { status = 401; bytes = UNAUTHENTICATED; note = '令牌不可用'; headers['www-authenticate'] = 'Bearer realm="circle-hub"'; }
-    } else if ((principal = access.principal) && request.method !== 'GET' && request.method !== 'HEAD') { status = 405; bytes = Buffer.from('只接受 GET 和 HEAD\n'); note = '方法不可用'; headers.allow = 'GET, HEAD'; }
+    } else if ((principal = access.principal) && request.method !== 'GET' && request.method !== 'HEAD') { status = 405; bytes = Buffer.from('Only GET and HEAD are served.\n'); note = '方法不可用'; headers.allow = 'GET, HEAD'; }
     else {
       status = 404; bytes = ABSENT;
       const parsed = parsePackRef(ref);
@@ -117,7 +122,7 @@ export async function handleLocalTools(request: IncomingMessage, response: Serve
       else if (path.split('/').includes('..')) note = '路径含 ..';
       else if (!pathShape) note = '路径不在包内文件的形状里';
       else {
-        const loaded = await openForDownload(deps, principal, ref);
+        const opened = await openForDownload(deps, principal, ref); const loaded = opened.loaded; reused = opened.reused;
         if (loaded && loaded.manifest.files.some((file) => file.path.startsWith('tools/'))) {
           digest = loaded.pack.digest;
           const manifest = PackManifest.parse(loaded.manifest); const canonical = Buffer.from(canonicalBytes(manifest));
@@ -147,7 +152,14 @@ export async function handleLocalTools(request: IncomingMessage, response: Serve
         else ({ note, status, bytes } = await absence(deps, principal, ref));
       }
     }
-  } catch { status = 500; bytes = Buffer.from('Hub 内部错误\n'); note = '存储被改动过或读取失败'; log('本地工具出口：存储被改动过或读取失败'); }
+  } catch {
+    if (reused && !again && principal !== null) {
+      // The directory was opened for an earlier download and has changed since: opened anew, every file of it is checked and put right.
+      distributionCache.delete(distributionKey(principal, ref));
+      return handleLocalTools(request, response, deps, log, true);
+    }
+    status = 500; bytes = FAILED; note = '存储被改动过或读取失败'; log('本地工具出口：存储被改动过或读取失败');
+  }
   const notModified = status === 200 && headers.etag !== undefined && ifNoneMatchHit(request.headers['if-none-match'], headers.etag);
   const input: CallLogInput = { ...(deps.now ? { at: deps.now() } : {}), traceId: newTraceId(), userId: principal?.id ?? null, sessionId: null, tool: 'local-tools', runId: null, arguments: { pack: { digest, sha256: sha256Hex(ref), length: Buffer.byteLength(ref) }, path: { sha256: sha256Hex(path), length: Buffer.byteLength(path) } }, callResult: status === 200 ? 'ok' : 'error', acceptance: null, errorCode: null, durationMs: Math.max(0, performance.now() - started), adminNote: note };
   try { await deps.records.callLog.append(input); } catch { log('本地工具出口：调用日志写入失败'); }

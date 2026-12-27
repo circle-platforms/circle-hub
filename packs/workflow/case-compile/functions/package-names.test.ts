@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkReadLine } from '../../../../hub/dispatch/read-line.ts';
 import { hostPackage, HOST_FOLDER, packageAnswers, WIRE } from '../testing/python-package.ts';
-import { packageLines, Packages, readPackage, type HostPackage, type PythonClasses } from './package-names.ts';
+import { goesOnAfter, packageLine, packageLines, Packages, readPackage, type HostPackage, type PythonClasses } from './package-names.ts';
 import { readonlyLinuxProblem } from './readonly-linux.ts';
 
 /** What a Python says of some of its classes. */
@@ -108,7 +108,43 @@ test('an answer that was cut off says nothing of the file it ends in, of those b
   assert.deepEqual([lacks('wire.errors', 'WireError', 'end_marker', { from }), lacks('wire.errors', 'WireError', 'on_close', { from })], [false, true], 'what a module gives to objects counts where the module itself was cut off, and not what its own have');
   const short = host({ ...wire, names: readPackage(structure, values.slice(0, at(values, 'wire/link.py') + 60))! });
   assert.deepEqual([short.namesOf('wire.events')!.has('Shut'), short.membersOf(made('wire.events', 'WindowGrown', short), false)], [false, null]);
-  const hidden = readPackage(structure, values.replace(' self.delta =', ' self.token = ****'))!;
-  assert.deepEqual([hidden.modules.has('wire.events'), hidden.modules.has('wire.codes'), hidden.whole], [false, true, false]);
+  const hidden = host({ ...wire, names: readPackage(structure, values.replace(' self.delta =', ' self.token = ****'))! });
+  assert.deepEqual([hidden.namesOf('wire.events'), hidden.named('wire.events', 'Closed'), hidden.namesOf('wire.codes')!.has('HIGH')], [null, null, true]);
   for (const answer of ['', '# Read-only output of host host1 for "awk"\n# It shows it\nawk: cannot open /x/RECORD (No such file or directory)\n', structure.slice(0, 30)]) assert.equal(readPackage(answer, values), null);
+});
+
+test('a read goes on where the answer before it was cut off, in lines that the gates take, until all files came whole; the answers together say what one that was not cut says', () => {
+  const files = Object.fromEntries(Array.from({ length: 12 }, (_, n) => [`long/part${String(n).padStart(2, '0')}.py`, `import enum\n\n\nclass Kind${n}:\n    LIMIT = ${n}\n\n    def go${n}(self, a, b=1):\n        self.left${n} = a\n`])), whole = packageAnswers('long-1.0', files);
+  for (const kind of ['structure', 'values'] as const) {
+    const line = packageLine(kind, HOST_FOLDER, 'long-1.0', 21)!, sent = checkReadLine(line, '^[^\\x00-\\x1f\\x7f]{1,400}$');
+    assert.deepEqual([readonlyLinuxProblem(line), sent.ok && sent.line], [null, line]);
+  }
+  assert.deepEqual([packageLine('structure', HOST_FOLDER, 'long-1.0'), packageLine('values', HOST_FOLDER, 'long-1.0')], Object.values(packageLines(HOST_FOLDER, 'long-1.0')!), 'the first read is as it was');
+  assert.equal(packageLine('values', HOST_FOLDER, 'a_long_name_for_it-1.0.0', 10), null, 'with the count this line is too long');
+  /** What an executor gives back that cuts every answer at this length. */
+  const cutAt = (chars: number, kind: 'structure' | 'values'): string[] => {
+    const parts: string[] = [], first = (kind === 'structure' ? whole.structure : packageAnswers('long-1.0', files).structure).slice(0, kind === 'structure' ? chars : undefined);
+    for (let after: number | null = 0; after !== null && parts.length < 20;) { parts.push('# Read-only output of host host1 for "awk"\n# It shows it\n' + packageAnswers('long-1.0', files, after)[kind].slice(0, chars)); after = goesOnAfter(first, parts); }
+    return parts;
+  };
+  const [structure, values] = [cutAt(600, 'structure'), cutAt(420, 'values')], joined = readPackage(structure, values)!, plain = readPackage(whole.structure, whole.values)!;
+  assert.ok(structure.length > 2 && values.length > 2, `${structure.length} and ${values.length} reads`);
+  assert.deepEqual(joined, plain);
+  assert.deepEqual([joined.whole, joined.allGiven], [true, true]);
+  assert.deepEqual([readPackage(structure.slice(0, 2), values)!.whole, readPackage([structure[0]!, structure[2]!], values)!.whole], [false, false], 'a part that is missing leaves the package open');
+  assert.deepEqual([goesOnAfter(whole.structure, [whole.structure]), goesOnAfter(whole.structure, ['']), goesOnAfter('', [whole.structure])], [null, null, null]);
+  const one = packageAnswers('long-1.0', files, 3).values;
+  assert.equal(goesOnAfter(whole.structure, [one.slice(0, 80)]), null, 'one file alone that is longer than an answer');
+});
+
+test('a word that a gateway hides concerns its file, and the classes of the modules that the file imports over all steps where a whole line is hidden; an attribute before the hidden word is there', () => {
+  const files = {
+    'veil/__init__.py': '', 'veil/base.py': 'class Base:\n    def __init__(self): self.one = 1\n', 'veil/middle.py': 'from .base import Base\n\n\nclass Middle(Base):\n    def go(self): pass\n',
+    'veil/keys.py': 'def fill(middle):\n    middle.secret = 1\n    middle.later = 2\n\n\nclass Keys:\n    def go(self): pass\n', 'veil/lazy.py': 'def fill(it):\n    from .middle import Middle\n    it.secret = 1\n    it.later = 2\n',
+    'veil/apart.py': 'from .keys import Keys\n\n\nclass Apart:\n    def go(self): pass\n',
+  }, { structure, values } = packageAnswers('veil-1.0', files), masked = (path: string, from: string, to: string): string => { const at = values.indexOf(`/${path}\n`); return values.slice(0, at) + values.slice(at).replace(from, () => to); };
+  const veil = (text: string): Packages => host({ name: 'veil', version: '1.0', names: readPackage(structure, text)! }), judged = (from: Packages, path: string, name: string): boolean => lacks(path, name, 'later_on', { from });
+  const plain = veil(values), word = veil(masked('veil/keys.py', ' middle.secret =\n', ' middle.secret ****\n')), line = veil(masked('veil/lazy.py', ' it.secret =\n it.later =\n', ' it.secret ****\n ****\n'));
+  assert.deepEqual([['veil.base', 'Base'], ['veil.middle', 'Middle'], ['veil.apart', 'Apart']].map(([path, name]) => [plain, word, line].map((from) => judged(from, path!, name!))), [[true, true, false], [true, true, false], [true, true, true]]);
+  assert.deepEqual([lacks('veil.apart', 'Apart', 'secret', { from: word }), word.namesOf('veil.keys')], [false, null], 'the attribute before the hidden word is given to objects, whatever hides behind it');
 });

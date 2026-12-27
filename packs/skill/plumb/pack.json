@@ -79,6 +79,11 @@
       "size": 295
     },
     {
+      "path": "tables/english.json",
+      "sha256": "ff7e222fa63deb4fa74725282f8382369debb31a66d7b8f74fea2c7567a8a46c",
+      "size": 580
+    },
+    {
       "path": "tools/plumb.cli.json",
       "sha256": "9653f74ca469d36db5e887ebca7bb72a2ce1403a5267453e93560b3ef2bcba42",
       "size": 4570

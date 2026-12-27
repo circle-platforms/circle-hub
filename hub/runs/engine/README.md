@@ -530,9 +530,9 @@ of one run return an existing settled receipt without another validation action.
 except the one nobody has read (see "Only settled results are cached" below).
 
 Each evaluation of one submission and locked pack version now creates a separate subject-builder scope for the whole run
-and a short-lived scope for each item. A scope keys by function identity and SHA-256 of the exact JSON input bytes. It
+and one for each item. A scope keys by function identity and the digest of the input in canonical form. It
 shares successful construction and in-flight construction, gives each check an independent JSON.parse of the cached JSON text, and drops failures so a later check can retry. It never shares across items, submissions, versions or changed
-inputs, and never shares check outcomes. Item scopes are discarded when that item's checks finish. Sandbox isolation,
+inputs, and never shares check outcomes. The scopes are discarded when the checks of the evaluation are done. Sandbox isolation,
 limits, concurrency, MCP timeouts and existing acceptance assertions are unchanged.
 
 Synthetic measurements on two concurrent 67-item submissions, excluding setup and start_run: before, 410 isolated pack
@@ -610,35 +610,68 @@ timeout as a ceiling for a hang or a gross regression; diagnostics report each c
 stop counts, worker count and loadavg. It drains observed server work even after a failing baseline so abandoned work
 cannot poison the next case. Owned load workers have a watchdog and are always terminated during cleanup.
 
-Batches never span users, pack versions, modules or check declarations. A pure module is loaded once in its
-isolated process and each eligible input is invoked and serialized independently, with per-item diagnostics and errors.
-Since decision 240 the inputs of one function are shared out over children by `callOverInputs` (`function-batches.ts`), for the
-subject builders, the check functions and the catalog selection alike (the selection used to start one child for every item, one
-after another). Consecutive inputs go to one child while their serialized JSON stays within 2 MiB and within the call's UTF-8
-input-byte cap: small inputs all go to one child, however many, and large ones to several, which run up to CHECK_PARALLELISM at a
-time inside the existing bounded sandbox pool. A share that is too much for one child runs again in smaller shares, down to one input,
-which keeps its individual error boundary: in two halves when its aggregate output passed the limit (a child reports that at
-once), in as many parts as run at a time when it did not end in time (finding that out costs the whole time limit). The largest
-share that did fit in such a call is kept for that function for an hour, in bytes of input, so the next evaluation starts with
-shares that fit; nothing is kept from a call in which a single input did not end in time by itself, because that input takes
-every share it is in with it and says nothing about the others. An input whose own answer is too large is refused by itself
-inside the child it shares, as before. Until decision 240 such a batch fell back to one
-child for every input and the function was run that way for an hour: on 2026-12-13 one hand-in of 151 plans started 455 children
-and took 732 seconds. Any other failure of a shared child triggers bounded individual calls for that share under the old caps, so
-one bad item cannot hide others. All namespace, tier, output and source checks still run through runCheck. OS/permission/import
-policy, memory, time, input/output and global child-slot caps stay unchanged. Stopping/cancellation is never revived by a rerun.
-Ordinary per-item throws remain per-item outcomes. Skipped checks and failed subject construction explicitly complete their
-collector slot to avoid deadlock.
+Batches never span users, pack versions, modules or check declarations. A pure module is loaded once in its isolated process
+and each eligible input is invoked and serialized independently, with per-item diagnostics and errors. Since decision 240 the
+inputs of one function are shared out over children by `callOverInputs` (`function-batches.ts`), for the subject builders, the
+check functions and the catalog selection alike (the selection used to start one child for every item, one after another).
+Consecutive inputs go to one child while what the inputs after its first add to it stays within 2 MiB and the whole within the
+call's UTF-8 input-byte cap: small inputs all go to one child, however many, and large ones to several, which run up to
+CHECK_PARALLELISM at a time inside the existing bounded sandbox pool. What an input holds alike with one before it adds
+nothing: a child is handed it once ("What several inputs hold alike" in the rules README). A child that has used half its
+time, half of what it may answer or three quarters of its memory gives back what it has answered; the other inputs of its
+share go out in shares of as many as it got through, but in no more shares than run at a time. No input is answered twice for
+that, and nothing is kept from it for the next call. The price: a function that works long on each of a few inputs that hold a
+large member alike answers them one after another in one child until half its time is used, where they used to go out to
+several children at once (measured on 2026-12-24 with 0.7 MB alike: 8 inputs of 0.7 s each took 13 to 17 s, before 2 to 6 s).
+No pack in this repository gets slower by it as a whole. A share that is too much for one child all the same runs again in
+smaller shares, down to one input, which keeps its individual error boundary: in two halves when its aggregate output passed
+the limit (a child reports that at once), in as many parts as run at a time when it did not end in time (finding that out
+costs the whole time limit). The largest share that did fit in such a call is kept for that function for an hour, in bytes
+that the inputs after its first added, so the next evaluation starts with shares that fit; nothing is kept from a call in
+which a single input did not end in time by itself, because that input takes every share it is in with it and says nothing
+about the others. An input whose own answer is too large is refused by itself inside the child it shares, as before. Until
+decision 240 such a batch fell back to one child for every input and the function was run that way for an hour: on 2026-12-13
+one hand-in of 151 plans started 455 children and took 732 seconds. Any other failure of a shared child triggers bounded
+individual calls for that share under the old caps, so one bad item cannot hide others. All namespace, tier, output and source
+checks still run through runCheck. OS/permission/import policy, memory, time, input/output and global child-slot caps stay
+unchanged. Stopping/cancellation is never revived by a rerun. Ordinary per-item throws remain per-item outcomes. Skipped
+checks and failed subject construction explicitly complete their collector slot to avoid deadlock.
 
 What a pure function answered is kept in the Hub process by what went in: the digest of its pack, the function, the objects its
 child shares and the serialized input (as serialized text, at most 256 MiB counted at two bytes a character, the least recently
 used going first; lost at a restart; an answer that cannot be kept is given all the same). An input that
 comes again starts no child: the cases of an earlier hand-in when a later hand-in of the same run brings them again, and every
-input of the recheck before a dispatch. Everything around the function still runs each time (the subject, the claims bound to the
-submission at hand, runCheck's own checks of the answer); only the child is spared. For an input to come again unchanged, a
+input of the recheck before a dispatch. A catalog selection and a subject are kept by the digest of their input in canonical form, for
+the recheck reads the plans as they are stored, with their members in another order than they were handed in; until 2026-12-23 the
+first recheck of every run built all of them again. Everything around the function still runs each time (the subject, the claims bound
+to the submission at hand, runCheck's own checks of the answer); only the child is spared. For an input to come again unchanged, a
 function is given the texts its own subject quotes and no longer whatever other items had quoted before it in the same
 evaluation, which made its input depend on the order and on the other items. The catalog views of one check's items are read as
 one reading of the tree (`KnowledgePort.reading`), so a node, an entry or a composition is read once for all of them.
+
+An item check does not wait for the functions of the check before it, and neither do the subject builders for one another.
+What the checks read (bound sources, quoted fragments, a narrowed view) is read check by check, each for all its items,
+because the reading has one budget; what a check runs then goes on beside the others, in the children the sandbox allows at a
+time (between 2 and 8, by the number of cores). Between two checks the event loop has a turn, so that the Hub goes on
+answering. Results are collected by check and item: the claims of a requirement of the whole run stand in the order of the
+items, and the evidence of retried reads and functions in the order of the checks and builders, whichever ended first. A
+hand-in that is refused because a source cannot be read does not wait for the functions still at work, so its stored action
+does not name the retries these were making. A check that never ends for one case holds up no other check. Of what a check or
+a builder is given, the Hub makes each input, its digest and the digest of each built subject once, for all the checks that
+share it.
+
+Measured on synthetic runs of 24 cases with rules of 1.2 MB and a profile of 1.9 MB, before and after, on a shared Mac at a load of 20 to 40:
+
+| Pack | What is judged | Before | After |
+| --- | --- | --- | --- |
+| `case-compile` 3.40.1 | the workbook, a result of 7.5 MB | 12 to 14 s, 24 children | 6 to 8 s, 12 children |
+| `case-compile` 3.40.1 | the workbook, a result of 15 MB as in real use | 11 s, 43 children | 7 to 8 s, 14 children |
+| `case-compile` 3.40.1 | the plans | 13 s, 18 children | 6.5 s, 12 children |
+| `case-compile` 3.40.1 | the first recheck before the dispatch | 2.2 to 2.6 s, 6 children | 1.3 to 1.6 s, none |
+| `case-compile` 3.39.0 | the workbook, a result of 7.5 MB | 31 s, 90 children | 17 s, 20 children |
+
+The checks of 3.39.0 work the whole workbook out again for every case and check; those of 3.40 share it within a child. The result and the
+errors before and after are the same, member for member, and so is the evidence of the retries, also where one case fails and one check never ends.
 
 Retain-only bound sources preserve their read tier through both runner and Hub readers. They are read once, never
 retried as transient faults, and are passed/stored as credential_unreadable; since decision 161 the missing fact is that
@@ -987,7 +1020,9 @@ predecessor exception requires a workflow declaration that the present format do
 existing predecessor guard, as specified by its task page, and introduces no such declaration.
 
 Shared previews use the same run-bound generated-source accessor for fragment resolution and quotation candidates.
-A shared run never grants knowledge-tree permission: live catalogs are omitted from a preview when its reader cannot
+A preview says what it did not look up (A05 R[0]): no command tree, one that its reader may not read or that is not complete, one that
+the run does not load whole (`loadedCatalogs`: a compile reads parts of it, for its checks alone), and the sources without a text for him
+(`RunScope.unread`). A shared run never grants knowledge-tree permission: live catalogs are omitted from a preview when its reader cannot
 read the product, and tree references still pass the ordinary tree reader. Connector originals retain their own ACLs.
 
 Shared run-detail receipts use only the action codes and their registered descriptions for rejected validations. Instance
@@ -1307,6 +1342,8 @@ A named run that does not exist is `SOURCE_ABSENT`, one the caller cannot see `S
 
 A start without `knowledge_of` is resolved as before, with the same basis texts. The admin call log shows the named run as it was written, like a predecessor (`hub/server/call-diagnostics.ts`).
 
-Left as it was: the start still waits for the current version to be read (`ensureVersionReady`, `SOURCE_RETRYABLE`) although the roots it will lock may not depend on that reading; a run on a kept root still gets the request of W06 R[5] when the current root differs in what the run depends on (reference-only changes no longer write that request, decision 257).
+A start waits for the sources of the current version to be checked (`ensureVersionReady`, at most 45 s, `SOURCE_RETRYABLE`) only where the roots it will lock can depend on that check. When the caller names the build, and the runs this one is bound to by number or the run named with `knowledge_of` settle the roots by the rules above, what the check finds cannot change what this run locks, and it is not asked for (measured 2026-12-23: of the 60 starts of one compile 12 took 47 s on average, nearly all of it this wait). A start whose named runs settle nothing waits as any other, and so does one that names no build, since the build is chosen from what the check leaves.
+
+Left as it was: a run on a kept root still gets the request of W06 R[5] when the current root differs in what the run depends on (reference-only changes no longer write that request, decision 257).
 
 The record of decision 253 said that one compile can then have two roots; the workflow pack compared roots in several places and could not judge such a compile. Those comparisons are deleted (decision 260), and the pin keeps a compile on one tree. Decision 255 (reading a reference at the same path of the locked root) stays for what is cited under another root.

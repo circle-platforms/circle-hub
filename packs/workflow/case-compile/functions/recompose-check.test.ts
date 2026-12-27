@@ -5,6 +5,8 @@ import { fixture } from '../testing/recompose.ts';
 import { assertEnglish } from '../testing/english.ts';
 import { checkRecomposition } from './recompose-check.ts';
 import { reviewSubject } from './recompose-evidence.ts';
+import { subject as recordSubject } from '../recompose/functions/subject.ts';
+import { opened } from '../recompose/functions/text.ts';
 /** Every outcome that is no pass has two readers: the statement is Chinese, for the people on the Hub, and data.english says the same to the recomposer, whose self-check runs this function too. */
 const outcomes = (f: ReturnType<typeof fixture>) => {
   const out = checkRecomposition({ subject: f.subject });
@@ -22,6 +24,18 @@ test('the migrated synthetic complete path has exact original atoms and verified
   assert.deepEqual(out.map(o => o.verdict), ['pass'], JSON.stringify(out));
   assert.match(out[0].statement, /重组结构、原文溯源、输入动作、预期结果判断与后置条件已检查；预置条件状态与缺口是模型判断，交给脚本编写/);
   assert.doesNotMatch(out[0].statement, /四账|四本账/);
+});
+
+// The Hub counts each place that a subject names against what it reads for one hand-in, whether the check reads it or not.
+test('the places in the command tree of a check are not among those that its subject names, and the check reads the tree all the same', () => {
+  const f = fixture(), { catalog } = f.subject as any, named = { ...catalog, entries: catalog.entries.map((entry: any, n: number) => ({ ...entry, reference: `src:${'d'.repeat(64)}/entries/${n}` })) };
+  assert.ok(named.entries.length > 0);
+  const places = (value: unknown): string[] => (typeof value === 'string' ? (/^(?:src|tree|entry|rec):/.test(value) ? [value] : []) : typeof value === 'object' && value !== null ? Object.values(value).flatMap(places) : []);
+  const built = recordSubject({ item: { id: 'one' }, context: { root: named.root }, catalog: named.entries, catalog_complete: true });
+  assert.deepEqual(places(built), []); assert.deepEqual(opened(built.catalog), { root: named.root, entries: named.entries, complete: true });
+  assert.deepEqual(outcomes({ ...f, subject: { ...f.subject, catalog: built.catalog } } as any).map((o: any) => o.verdict), ['pass']);
+  const unread = recordSubject({ item: { id: 'one' }, context: { root: named.root }, catalog: [], catalog_complete: false, catalog_missing: '合成：没有读到', catalog_missing_english: 'synthetic: not read' }), told = checkRecomposition({ subject: { ...f.subject, catalog: unread.catalog } as any }).find((o: any) => o.data?.english?.includes('synthetic: not read'));
+  assert.ok(told?.statement.includes('合成：没有读到'), JSON.stringify(told));
 });
 
 test('recompose projection exposes fields.title from the case intent atom when present', () => {

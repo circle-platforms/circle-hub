@@ -13,7 +13,7 @@ async function world(t:{after:(fn:()=>Promise<void>)=>void},reply:(n:number)=>Re
   const handle=await writePack(kit.packRoot,{id:'synthetic-retry',system:{schema:'system@1',title:'合成读取',roles:[{name:'source'}],auth:{kind:'none'},routes:[{id:'one',role:'source',method,path:'/one',response:'json',max_bytes:1024,read:true}],reads:[{name:'one',external:'fixture:item',request:{route:'one'},...(maxBytes===undefined?{}:{max_bytes:maxBytes})}]}});kit.packs.set(handle);
   const resource=await kit.connectors.admin.addResource(kit.admin,{system_pack:handle.id,name:'合成来源',environment:'test',origins:{source:'http://192.0.2.1'}});
   await kit.records.authorizations.grant(kit.admin, { permission: 'resource_assign', subject: '*', object: resource.id });
-  return {external:()=>kit.connectors.reader.read('fixture:item:sample',{principal:kit.user,purpose:'synthetic retry'}),kit,sleeps,now:()=>now,calls:()=>calls,read:()=>kit.connectors.executeRead(resource.id,'one',{id:'sample'},{principal:kit.user,purpose:'synthetic retry'})};
+  return {external:()=>kit.connectors.reader.read('fixture:item:sample',{principal:kit.user,purpose:'synthetic retry'}),kit,sleeps,now:()=>now,calls:()=>calls,read:(signal?:AbortSignal)=>kit.connectors.executeRead(resource.id,'one',{id:'sample'},{principal:kit.user,purpose:'synthetic retry',signal})};
 }
 for(const status of [429,503])test(`a read retries HTTP ${status}, honors Retry-After and journals every attempt`,async t=>{
   const w=await world(t,n=>new Response(n===1?'{}':'{"ok":true}',{status:n===1?status:200,headers:{'content-type':'application/json','retry-after':'2'}}));
@@ -102,4 +102,13 @@ test('the reader port preserves a determined read failure code together with its
  assert.match(result.manifest??'',/^[0-9a-f]{64}$/);
  const manifest=ReadManifest.parse((await w.kit.records.store.get(result.manifest!))!.body);
  assert.equal(manifest.result,'error');assert.equal(manifest.error_code,'SOURCE_MALFORMED');assert.equal(manifest.requests[0].status,200);assert.ok(manifest.requests[0].artifact);
+});
+
+test('a read nobody waits for any more is not sent again, and one that sent nothing leaves no manifest',async t=>{
+  const gone=new AbortController();
+  const w=await world(t,()=>{gone.abort();throw new Error('synthetic connection failure');});
+  const sent=await w.read(gone.signal);
+  assert.deepEqual([sent.ok,!sent.ok&&sent.code,w.calls(),w.sleeps],[false,'SOURCE_UNREACHABLE',1,[]]);assert.ok(sent.manifest);
+  const unsent=await w.read(gone.signal);
+  assert.deepEqual([unsent.ok,!unsent.ok&&unsent.code,unsent.manifest,w.calls()],[false,'READ_ABANDONED',null,1]);
 });

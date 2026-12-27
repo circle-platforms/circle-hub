@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sha256Hex } from '../records/api.ts';
 import { DIRECTORY_LIMITS, DirectorySourceError, PACK_DIR, booksOf, directoryOf, listedSources, mainsOf, rootId } from '../../packs/skill/adoc-format/api.ts';
+import { mapLimited } from './concurrency.ts';
 import { readSource } from './page.ts';
 import type { SourceLoader } from './sources.ts';
 
@@ -65,6 +66,8 @@ export async function bindDirectorySources(input: {
   mains?: { cli: unknown; app: unknown };
   loader: SourceLoader;
   maxBytes: number;
+  /** Listings, and then files, read at the same time. */
+  concurrency: number;
   next: string;
 }): Promise<DirectoryBind> {
   const declared = declaredDirectory(input.producer);
@@ -87,8 +90,28 @@ export async function bindDirectorySources(input: {
   // because the document cache keys on the parser, never reusing an older recognizer pick for the same bytes. The
   // directory listings themselves keep the media recognizer: they are the connector's own XML/JSON documents.
   const fileParser = declared.many?.parser ?? null;
+  // The listings a walk has named and not read yet do not depend on each other, nor do the files of the group. They are read side by side ahead of the
+  // loops below, which take them in one after the other, so what is bound and which source a refusal names is what reading each in its turn gave. (In
+  // turn, the 40 listings of one line took 80 s, 2026-12-23.) Once one cannot be used, nothing more is read ahead: a read that has not been sent gives
+  // up, one that failed after it is not sent again, and the loops read in its turn what they still come to. The name can differ where the source refuses
+  // the credential (HTTP 401): that stops the credential for every read already begun, so one that comes earlier in the order then fails with it.
+  const ahead = new AbortController();
+  /** Puts into `given` what each read gave, but for the reads that were not begun or may have been given up. */
+  const readAhead = async <T>(ids: readonly string[], read: (id: string) => Promise<T>, usable: (value: T) => boolean, given: Map<string, Promise<T>>): Promise<void> => {
+    await mapLimited(ids, input.concurrency, async (id) => {
+      if (ahead.signal.aborted) return;
+      const value = read(id), good = await value.then(usable, () => false);
+      if (good || !ahead.signal.aborted) given.set(id, value);
+      if (!good) ahead.abort();
+    });
+  };
+  const listings = new Map<string, ReturnType<typeof readSource>>();
   const load = async (id: string): Promise<{ ok: true } | { ok: false; reason: string }> => {
-    const read = await readSource(input.loader, id, input.maxBytes);
+    if (!listings.has(id)) {
+      await readAhead(walk.pending.filter((next) => !listings.has(next)), (next) => readSource(input.loader, next, input.maxBytes, undefined, ahead.signal),
+        ({ page, revision }) => page.ok && revision !== null, listings);
+    }
+    const read = await (listings.get(id) ?? readSource(input.loader, id, input.maxBytes));
     revisions.set(id, read.revision);
     if (!read.page.ok) return { ok: false, reason: read.page.reason ?? '读不出' };
     models.set(id, read.page.model);
@@ -131,10 +154,18 @@ export async function bindDirectorySources(input: {
     if (group.tree.revision !== walk.revision) return fail(rootId(group.directory), `修订号是 ${group.tree.revision}，目录修订号是 ${walk.revision}`);
     for (const id of listedSources(group.directory, group.tree)) if (!seen.has(id)) { seen.add(id); files.push(id); }
   }
+  /** Why a file of the group cannot be used, null when it can. */
+  const problemOf = async (id: string, signal?: AbortSignal): Promise<string | null> => {
+    const read = await readSource(input.loader, id, input.maxBytes, fileParser ?? undefined, signal);
+    if (!read.page.ok) return read.page.reason ?? '读不出';
+    return read.revision === walk.revision ? null : `修订号是 ${read.revision ?? '（无）'}，目录修订号是 ${walk.revision}`;
+  };
+  // Judged as they are read, so that one that cannot be used ends the reading ahead. Only what is wrong with each is kept.
+  const problems = new Map<string, Promise<string | null>>();
+  await readAhead(files, (id) => problemOf(id, ahead.signal), (problem) => problem === null, problems);
   for (const id of files) {
-    const read = await readSource(input.loader, id, input.maxBytes, fileParser ?? undefined);
-    if (!read.page.ok) return fail(id, read.page.reason ?? '读不出');
-    if (read.revision !== walk.revision) return fail(id, `修订号是 ${read.revision ?? '（无）'}，目录修订号是 ${walk.revision}`);
+    const problem = await (problems.get(id) ?? problemOf(id));
+    if (problem !== null) return fail(id, problem);
   }
   const sources: Record<string, string | string[]> = {};
   if (declared.meta) sources[declared.meta.role] = rootId(path);

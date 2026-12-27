@@ -14,7 +14,7 @@ import { describeExpansions, expandValue } from '../functions/length-literals.ts
 import { isPlanIr, lowerIrPlansForSubmit, placeholderRefused, PlanNotLowered } from '../functions/plan-ir.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { replaceFile } from '../functions/whole-file.ts';
-import { sendingOf } from '../functions/sending.ts';
+import { keepUnsent, sendingOf } from '../functions/sending.ts';
 import { envelopeOf } from '../functions/envelope.ts';
 import { DEFAULT_TIMING, readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, getRetrying, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
 import { hubOrigin, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -112,7 +112,7 @@ function earlierBriefOf(version: string | null): EarlierBrief | null {
   const [major, minor] = (/^(\d+)\.(\d+)\.\d+/.exec(version ?? '') ?? []).slice(1).map(Number);
   if (major === undefined || minor === undefined) return null;
   if (major < 3 || (major === 3 && minor < 31)) return '@2';
-  return major === 3 ? ({ 39: '1.3.0', 40: '1.4.0', 41: '1.5.0', 42: '1.6.0', 43: '1.7.0', 44: '1.7.0', 45: '1.7.0', 46: '1.8.0' } as const)[minor] ?? null : null;
+  return major === 3 ? ({ 39: '1.3.0', 40: '1.4.0', 41: '1.5.0', 42: '1.6.0', 43: '1.7.0', 44: '1.7.0', 45: '1.7.0', 46: '1.8.0', 47: '1.9.0' } as const)[minor] ?? null : null;
 }
 
 function applyPre331FidelityMarkers(fidelity: Record<string, unknown>): void {
@@ -216,12 +216,23 @@ export async function submitPlansDir(
   return { expanded, itemsCount: items.length, leftCount: left.length, skippedLabels, text, failed, answerPath };
 }
 
+/**
+ * Whether the Hub lists this job of the run, asked once and in the half minute that a command has left after the longest hand-in. Its list leaves out the job of a hand-in that it refused before it had a workbook to send, and nobody can fetch
+ * that one. Where the list cannot be read, the job is taken for one that is there: the next wait finds out.
+ */
+async function lists(hub: string, bearer: string, run: string, job: string, retry?: RetryControl): Promise<boolean> {
+  try {
+    const listed: unknown = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${hubOrigin(hub)}/run-export/${run}/jobs`, bearer, { ...retry, maxWaitMs: 0, timeoutMs: 20_000 })));
+    return !isRecord(listed) || !Array.isArray(listed.jobs) || listed.jobs.some((one) => isRecord(one) && one.job === job);
+  } catch { return true; }
+}
+
 /** What a tool that hands plans in prints of a failure: the line for people and, of a plan that cannot be lowered, what is wrong with it, which is there in English alone. */
 export const failedHandIn = (error: unknown): string => `${formatClientCallError(error)}\n${error instanceof PlanNotLowered ? `${englishCallError(error)}\n` : ''}`;
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, retry?: RetryControl): Promise<number> {
   try {
-    const parsedArgs = parseCliOptions(argv, { hub: true, run: true, model: true, plans: true, 'timeout-sec': false, 'after-sec': false }, 'node <skill目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>] [--after-sec <秒>]');
+    const parsedArgs = parseCliOptions(argv, { hub: true, run: true, model: true, plans: true, 'timeout-sec': false, 'after-sec': false, returns: false, beside: false }, 'node <skill目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>] [--after-sec <秒>] [--returns <没有发出去时记下答复的回传目录> [--beside <这个运行上一次的回传目录>]]');
     const args = { hub: parsedArgs.hub!, run: parsedArgs.run!, model: parsedArgs.model!, plans: parsedArgs.plans! };
     let timeoutSec: number | undefined;
     if (parsedArgs['timeout-sec'] !== undefined) {
@@ -240,8 +251,15 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     process.stdout.write(`${out.itemsCount} 份自动化用例已交给 Hub 做脚本合并\n${out.text.slice(0, SHOWN_CHARS)}\n${clipped ? `Hub 答复共 ${out.text.length} 字符，全文在 ${out.answerPath}，请分段读完\n` : `全文在 ${out.answerPath}\n`}`);
     if (out.skippedLabels.length) process.stdout.write(SKIPPED_NOTE(out.skippedLabels));
     // The workflow reads it in fields, as the last line.
-    const sending = sendingOf(envelopeOf(out.text));
-    if (sending) process.stdout.write(`${JSON.stringify(sending)}\n`);
+    let sending = sendingOf(envelopeOf(out.text));
+    const keep = async (): Promise<boolean> => parsedArgs.returns !== undefined && await keepUnsent(sending, { run: args.run, returns: parsedArgs.returns, ...(parsedArgs.beside === undefined ? {} : { beside: parsedArgs.beside }) });
+    let kept = await keep();
+    // A job that has not come back before, and never will where the list does not have it: the hand-in is kept as one that made none.
+    if (!kept && parsedArgs.returns !== undefined && sending?.job !== undefined && !await lists(args.hub, bearer, args.run, sending.job, retry)) {
+      const { job: _job, last_check: _last, ...refused } = sending;
+      sending = refused; kept = await keep();
+    }
+    if (sending) process.stdout.write(`${JSON.stringify({ ...sending, ...(kept ? { returns: parsedArgs.returns } : {}) })}\n`);
     if (out.failed) process.stdout.write(kindLine({ kind: 'hub_refused' }));
     return out.failed ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;
   } catch (error) { process.stderr.write(failedHandIn(error)); process.stdout.write(kindLine(failureOf(error))); return clientErrorExitCode(error); }

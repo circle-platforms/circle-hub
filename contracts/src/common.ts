@@ -7,7 +7,7 @@ export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/, 'lowercase hex SHA-256'
 export type Sha256 = z.infer<typeof Sha256>;
 
 /** ISO 8601 in UTC with `Z`; offsets are rejected. */
-export const IsoTime = z.iso.datetime();
+export const IsoTime = z.iso.datetime({ error: (issue) => (issue.code === 'invalid_format' ? 'an ISO 8601 time in UTC with Z, for example 2026-12-25T08:00:00Z' : undefined) });
 export type IsoTime = z.infer<typeof IsoTime>;
 
 /** Lowercase Crockford base-32 ULID: 26 characters without i, l, o, u; the first is 0-7 (128 bits). */
@@ -53,7 +53,7 @@ export type SchemaId = z.infer<typeof SchemaId>;
 
 /** `1.2.3`-style pack version. */
 export const PackVersion = z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/);
-export const PackId = z.string().regex(/^[a-z][a-z0-9-]{1,40}$/);
+export const PackId = z.string().regex(/^[a-z][a-z0-9-]{1,40}$/, 'a pack id without a version: 2 to 41 lowercase letters, digits and hyphens, a letter first');
 
 /** Strict `MAJOR.MINOR.PATCH` version without leading zeros or range operators, for client compatibility floors. */
 export const MinSemverVersion = z
@@ -70,7 +70,7 @@ export type PackEngines = z.infer<typeof PackEngines>;
 /** W3C Trace Context trace-id: 32 lowercase hex characters, not all zero. */
 export const TraceId = z
   .string()
-  .regex(/^[0-9a-f]{32}$/, 'W3C trace-id: 32 lowercase hex characters')
+  .regex(/^[0-9a-f]{32}$/, 'a W3C trace-id: 32 lowercase hex characters')
   .refine((id) => !/^0+$/.test(id), 'the all-zero trace-id is invalid (W3C Trace Context)');
 export type TraceId = z.infer<typeof TraceId>;
 
@@ -123,11 +123,20 @@ export const ErrorClaimFields = {
   hypotheses: z.array(ErrorHypothesis).max(10).optional(),
 };
 
+/**
+ * What the message, the fix and the missing fact of an error say, in English, for a model. The fields beside it stay as a person reads them on the
+ * console and on the command line. The Hub's tools answer a model with the English in their place; a program, whose call preferred a
+ * minimal return, gets both.
+ */
+export const EnglishTexts = z.strictObject({ message: z.string().min(1), fix: z.string().min(1).optional(), missing: z.string().min(1).optional() });
+export type EnglishTexts = z.infer<typeof EnglishTexts>;
+
 /** One protocol error or item-level refutation with its fix (D05). `code` is a protocol code or a namespaced violation code. */
 export const ProtocolError = z.strictObject({
   code: z.string().min(1),
   message: z.string(),
   fix: z.string().optional(),
+  english: EnglishTexts.optional().describe('message, fix and missing in English, where they stand beside it in Chinese; an answer to a model has the English in their place and not this field'),
   recommendation_warrant: z.string().min(1).optional().describe('the versioned component deciding this recommendation, independent of the error claim warrant'),
   path: JsonPointer.optional().describe('JSON Pointer into the call arguments; for submit_result, into the submission'),
   item: ItemId.optional(),

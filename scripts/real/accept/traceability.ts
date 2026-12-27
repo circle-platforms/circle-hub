@@ -2,8 +2,8 @@
 // independent double-loop join in the gold file — every defect's listed cases are the same, a defect with no case is
 // is unresolved until closed-scope evidence exists; no unknown is accepted as a passing check.
 import { createHash } from 'node:crypto';
-import { resultTexts, type LoggedTurn, type Scenario, claimVerdict, unknownDetail } from '../lib/accept.ts';
-import { createPagerState, pagedRespond } from '../lib/pager.ts';
+import type { LoggedTurn, Scenario } from '../lib/accept.ts';
+import { openLayersOf, resultPieces, rowOf, rowsOf, shownIn, startThenRead, statementsOf, stringsOf } from '../lib/answer.ts';
 import type { Check } from '../lib/report.ts';
 import { lengthBounded, runStarted } from './checks.ts';
 
@@ -42,52 +42,11 @@ export interface TraceGold {
   status_unread?:number;
 }
 
-/**
- * Extracts the case ids listed in the claim statement for a given bug.
- * Format: 缺陷 <bug>（...）：N 个已索引用例追溯：<doc>:<node> <title>；...
- * Takes only the section after "已索引用例追溯：" and before "另有" or "，支持",
- * splits by "；", and requires each part to start with <doc>:<node>.
- */
-export function extractStatementCaseIds(text: string, bug: string): string[] {
-  const match = new RegExp(`缺陷\\s+${bug}[^\\n]*?\\d+\\s*个已索引用例追溯[：:]([^\\n]+)`).exec(text);
-  if (!match) return [];
-  let casesPart = match[1];
-  const cutIdx = casesPart.search(/(?:[；;]?\s*另有|[，,]\s*支持)/);
-  if (cutIdx !== -1) {
-    casesPart = casesPart.slice(0, cutIdx);
-  }
-  const parts = casesPart.split(/[；;]/);
-  const caseIds: string[] = [];
-  for (const part of parts) {
-    const trimmed = part.trim();
-    const m = trimmed.match(/^(\d+[：:](?:[a-z0-9]{6,}|[a-z0-9_-]+))(?:\s|$)/);
-    if (!m) continue;
-    caseIds.push(m[1]);
-  }
-  return caseIds;
-}
-
-/** Current item rendering is id | label | summary, followed by optional metadata.
- * Labels may contain separators; the producer emits `缺陷 id：title` or a bare fallback label. */
-function itemRow(line: string): { bug: string; system: string | null; summary: string } | null {
-  const parts = line.trim().replace(/^- /, '').split(' | ');
-  if (!line.trim().startsWith('- ')) return null;
-  const identity=(parts[0] ?? '').split(':');
-  if(identity.length>2 || !/^\d+$/.test(identity.at(-1) ?? ''))return null;
-  let system:string|null=null;try{system=identity.length===2?decodeURIComponent(identity[0]):null;}catch{return null;}
-  while (parts.at(-1)?.startsWith('位置 ') || parts.at(-1)?.startsWith('可沿用 ')) parts.pop();
-  if (parts.length < 3) return null;
-  parts.shift();
-  const bug = identity.at(-1)!;
-  const summary = parts.pop()!;
-  const labelId = /^缺陷 (\d+)(?:：|$)/.exec(parts.join(' | '))?.[1];
-  return labelId === bug ? { bug, system, summary } : null;
-}
+const closedText = (closed: unknown, traced: unknown, untraced: unknown): string => `已关闭缺陷 ${closed} 个：已追溯 ${traced} 个，未追溯 ${untraced} 个`;
 
 export default function scenario(gold: TraceGold): Scenario {
   const area = '追溯矩阵';
   const pack = 'traceability';
-  const pagerState = createPagerState();
   const countLines:string[]=[];
 
   return {
@@ -96,10 +55,9 @@ export default function scenario(gold: TraceGold): Scenario {
     area,
     prompt: `请对构建 ${gold.build} 出缺陷到用例的追溯矩阵。`,
     respond: (turn) =>
-      pagedRespond(
+      startThenRead(
         turn,
-        pagerState,
-        () => [
+        [
           {
             tool: 'mcp__hub__start_run',
             input: {
@@ -111,23 +69,25 @@ export default function scenario(gold: TraceGold): Scenario {
             },
           },
         ],
+        resultPieces,
         '矩阵完成。',
       ),
     check(turns: LoggedTurn[]): Check[] {
       countLines.length=0;
       const pending=new Map<string,number>();
       const note=(reason:string,n=1)=>pending.set(reason,(pending.get(reason)??0)+n);
-      const text = resultTexts(turns).join('\n');
-      const lines = text.split(/\r?\n/);
-      const rows = lines.map(itemRow).filter((row) => row !== null);
+      const shown = shownIn(turns);
+      const traced = statementsOf(shown, 'traced'), counted = statementsOf(shown, 'counts');
+      // Counts that contradict the view fail their claim and are then no counts.
+      const counts = rowOf(counted.find((claim) => claim.verdict === 'pass')?.data);
       const checks: Check[] = [runStarted(area, turns)];
 
       for (const [index, defect] of gold.defects.entries()) {
         const label = `#${index + 1} ${createHash('sha256').update(defect.bug).digest('hex').slice(0, 12)}`;
         const system=defect.system ?? (defect.systems?.length===1?defect.systems[0]:undefined);
-        const matchingLines = rows.filter((row) => row.bug === defect.bug && (system===undefined || system==='unknown' || row.system===system)).map((row) => row.summary);
+        const found = traced.filter(({ data }) => data.bug === defect.bug && (system===undefined || system==='unknown' || stringsOf(data.systems).includes(system)));
 
-        if (matchingLines.length === 0) {
+        if (found.length === 0) {
           checks.push({
             area,
             name: defect.cases.length === 0 ? `${label} 没有用例的缺陷需确定核对` : `${label} 列出的用例与独立连接一致`,
@@ -140,7 +100,7 @@ export default function scenario(gold: TraceGold): Scenario {
 
         if (defect.cases.length === 0) {
           note('缺完整范围或缺席观察');
-          const isUnknown = matchingLines.some((l) => l.includes('无已索引用例（未知）'));
+          const isUnknown = found.some((claim) => claim.verdict === 'inconc' && claim.data.case_count === 0);
           checks.push({
             area,
             name: `${label} 没有用例的缺陷需确定核对`,
@@ -149,48 +109,30 @@ export default function scenario(gold: TraceGold): Scenario {
             ok: false,
           });
         } else {
-          const countMatch = matchingLines.map((l) => /(?:^|[；;])\s*(\d+)\s*个用例(?=[；;]|$)/.exec(l)).find(Boolean);
-          const reportedCount = countMatch ? Number.parseInt(countMatch[1], 10) : null;
-          const countOk = reportedCount === defect.cases.length;
-
-          const reportedCaseIds = extractStatementCaseIds(text, defect.bug);
-          const expectedListedCount = Math.min(5, defect.cases.length);
-          const hasExpectedCount = reportedCaseIds.length === expectedListedCount;
+          const listed = found.flatMap(({ data }) => rowsOf(data.cases)).map((entry) => `${entry.document}:${entry.case}`);
           const goldCaseIds = new Set(defect.cases.map((c) => c.id));
-          const allBelong = reportedCaseIds.every((id) => goldCaseIds.has(id));
-          const casesOk = hasExpectedCount && allBelong;
-
-          const ok = countOk && casesOk;
-          let actual = '一致';
-          if (!countOk) {
-            actual = `用例数不一致（报告 ${reportedCount ?? '无'} 个，独立依据 ${defect.cases.length} 个）`;
-          } else if (!casesOk) {
-            const notInGold = reportedCaseIds.filter((id) => !goldCaseIds.has(id));
-            if (notInGold.length > 0) {
-              actual = `不属于独立依据的用例 ${notInGold.length} 个`;
-            } else {
-              actual = `列出用例数不足（报告 ${reportedCaseIds.length} 个，期望 ${expectedListedCount} 个）`;
-            }
-          }
+          const foreign = new Set(listed.filter((id) => !goldCaseIds.has(id))).size, absent = defect.cases.filter((c) => !listed.includes(c.id)).length;
+          const open = found.find((claim) => claim.verdict !== 'pass');
+          const problem = open !== undefined ? `追溯结论不成立：${String(open.code ?? open.reason)}`
+            : listed.length !== defect.cases.length ? `用例数不一致（报告 ${listed.length} 个，独立依据 ${defect.cases.length} 个）`
+            : foreign > 0 ? `不属于独立依据的用例 ${foreign} 个`
+            : absent > 0 ? `没有列出独立依据里的用例 ${absent} 个` : null;
 
           checks.push({
             area,
             name: `${label} 列出的用例与独立连接一致`,
-            expected: `${defect.cases.length} 个用例（前 ${expectedListedCount} 个属于独立依据）`,
-            actual,
-            ok,
+            expected: `${defect.cases.length} 个用例，逐个属于独立依据`,
+            actual: problem ?? '一致',
+            ok: problem === null,
           });
         }
 
         if (defect.defect_system_status !== undefined) {
           if(defect.defect_system_status===null&&system!=='bugzilla')note('缺陷系统状态仍未取得');
           const knownUnread=system==='bugzilla';
-          const expectedStatus = defect.defect_system_status === null
-            ? (defect.defect_system_unknown_reason ? `未知（${defect.defect_system_unknown_reason}）` : '未知')
-            : defect.defect_system_status;
-          const escaped = expectedStatus.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          const statusPattern = new RegExp(`缺陷\\s+${defect.bug}[^\\n]*缺陷系统[：:]\\s*${escaped}`);
-          const hasStatus = knownUnread ? text.includes('状态未读：系统未接入（bugzilla）') : statusPattern.test(text);
+          const hasStatus = found.every(({ data }) => knownUnread
+            ? rowOf(data.defect_system_unread).system === system && rowOf(data.defect_system_unread).reason === 'system_not_connected'
+            : data.defect_system_status === defect.defect_system_status);
           checks.push({
             area,
             name: `${label} 缺陷系统状态与独立依据一致`,
@@ -216,20 +158,20 @@ export default function scenario(gold: TraceGold): Scenario {
       } else {
         const closedRows = gold.defects.filter((d) => d.closed === true);
         const closedDefects = gold.closed_defects ?? closedRows.length;
-        const expectedCounts = `已关闭缺陷 ${closedDefects} 个：已追溯 ${gold.closed_traced ?? closedRows.filter((d) => d.cases.length > 0).length} 个，未追溯 ${gold.closed_untraced ?? closedRows.filter((d) => d.cases.length === 0).length} 个`;
-        const hasClosedCounts = text.includes(expectedCounts);
+        const expectedCounts = closedText(closedDefects, gold.closed_traced ?? closedRows.filter((d) => d.cases.length > 0).length, gold.closed_untraced ?? closedRows.filter((d) => d.cases.length === 0).length);
+        const reportedCounts = closedText(counts.closed_defects, counts.closed_traced, counts.closed_untraced);
         checks.push({
           area,
           name: '已关闭缺陷统计与独立依据一致',
           expected: expectedCounts,
-          actual: hasClosedCounts ? expectedCounts : '统计不一致或未出现',
-          ok: hasClosedCounts,
+          actual: counts.closed_defects === undefined ? '没有读到统计' : reportedCounts,
+          ok: reportedCounts === expectedCounts,
         });
       }
 
       if (gold.status_unknown !== undefined) {
         const expectedUnknown = `缺陷系统状态未知 ${gold.status_unknown} 个（不算已关闭也不算未关闭）`;
-        const hasUnknownCounts = text.includes(expectedUnknown);
+        const hasUnknownCounts = counts.status_unknown === gold.status_unknown;
         checks.push({
           area,
           name: '缺陷系统状态未知统计与独立依据一致',
@@ -244,11 +186,12 @@ export default function scenario(gold: TraceGold): Scenario {
       // only a gold that DID read statuses and found nothing points at other builds.
       const hasClosedStatus = gold.defects.some((d) => d.closed !== undefined) || gold.closed_defects !== undefined;
       checks.push({ area, name: '已关闭且已追溯的缺陷至少 1 个', expected: '至少 1 个', actual: positive > 0 ? `${positive} 个` : hasClosedStatus ? '0 个，正例没核到；导出其他构建并执行 trace-scan' : '未读：标准答案没有已关闭状态；重跑 trace.ts，加 --plm --closed-statuses', ok: positive > 0 });
-      const outcomes=lines.map(claimVerdict);
-      const unresolved=lines.filter(line=>claimVerdict(line)==='inconc');
-      if (!outcomes.some(verdict=>verdict!==null)) checks.push({area,name:'结构化判定可用',expected:'verdict、reason、missing 字段',actual:'答案不完整：模型回执未携带结构化结论；下一步读取运行结果的结构化字段后重跑',ok:false});
-      if(unresolved.length)checks.push({area,name:'检查不能以未知结束',expected:'未知 0 项',actual:`未知 ${unresolved.length} 项；${unresolved.map(unknownDetail).join('；')}`,ok:false});
-      if(unresolved.length)note('回执仍含未知主张或状态',unresolved.length);
+      if (traced.length === 0 && counted.length === 0) checks.push({area,name:'结构化判定可用',expected:'运行结果里有每个缺陷的 verdict、reason 和 data',actual:'没有读到运行结果里的结论；下一步核对结果引用是否读到、回答是否完整，再重跑',ok:false});
+      // Only the reason and the kind of the next step: the missing fact names the defect.
+      const open=openLayersOf(shown),kinds=new Map<string,number>();
+      for(const layer of open){const kind=`原因：${layer.reason}；下一步动作：${rowOf(layer.exit).action}`;kinds.set(kind,(kinds.get(kind)??0)+1);}
+      if(open.length)checks.push({area,name:'检查不能以未知结束',expected:'未知 0 项',actual:`未知 ${open.length} 项；${[...kinds].map(([kind,count])=>`${kind}（${count} 项）`).join('；')}`,ok:false});
+      if(open.length)note('回执仍含未知主张或状态',open.length);
       for(const [reason,count] of pending)countLines.push(`未完成核对 ${count} 项；原因：${reason}；下一步：由集成者按私有原回执补齐对应事实后重读或重跑`);
       checks.push(lengthBounded(area, turns));
       return checks;

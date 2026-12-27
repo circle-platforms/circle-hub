@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "wecom-robot",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "kind": "system",
   "title": "企业微信智能机器人（系统包）",
   "description": "企业微信智能机器人的只读系统包：通讯录成员与应用群会话两条读路由；发送不在路由里，外发走执行器写声明在部署时登记",
@@ -15,6 +15,11 @@
       "path": "system.json",
       "sha256": "9d7fad0571cba442502e33ed10634e54ed011f6e67e3a61a79a74108776c2ea1",
       "size": 3970
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "14c387807ca38e32dfe9f5546a578e5e82e3a374f15fdb7ac1d088ba40a4193c",
+      "size": 4651
     }
   ]
 }

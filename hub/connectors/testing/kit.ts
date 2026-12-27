@@ -1,6 +1,8 @@
 // A ready test setting for the connectors: a fresh records kit in a temporary PostgreSQL, an admin and a user, the synthetic
 // system packs written to a temp directory behind a fake PacksPort, a captured admin log, an adjustable clock and a
 // connectors instance (more can be made over the same records, as a restarted Hub would).
+import '../../testing/own-folder.ts';
+import '../../testing/quick-sandbox.ts';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

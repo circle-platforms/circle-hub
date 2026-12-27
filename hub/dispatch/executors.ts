@@ -124,6 +124,7 @@ function bookingBehindRefusal(behind: BookingBehind): ProtocolError {
 export class ExecutorRegistry {
     readonly records: RecordsKit;
     private readonly workflowInputs?: WorkflowInputsReader;
+    private readonly checked = new Map<string, ExecutorSource>();
     constructor(records: RecordsKit, workflowInputs?: WorkflowInputsReader) {
       this.records = records;
       this.workflowInputs = workflowInputs;
@@ -227,7 +228,7 @@ export class ExecutorRegistry {
         const bytes = await this.records.objects.get(auth.body.bound);
         if (!bytes)
             throw new Error('执行器源定义字节缺失');
-        const source = this.validate(currentExecutorDefinition(JSON.parse(Buffer.from(bytes).toString()), auth.body.bound));
+        const source = this.checkedOnce(auth.body.bound, bytes);
         if (source.id !== id)
             throw new Error('执行器源定义身份不符');
         return { id, digest: auth.body.bound, source };
@@ -361,6 +362,16 @@ export class ExecutorRegistry {
             throw new ExecutorCredentialError(id,name,error.message);
         throw error;
     } }
+    /** The bytes under a digest never change, so each registered source is checked once; a list of the environments reads every one of them several times. The caller gets a copy of his own. */
+    private checkedOnce(digest: string, bytes: Uint8Array): ExecutorSource {
+        let source = this.checked.get(digest);
+        if (source === undefined) {
+            source = this.validate(currentExecutorDefinition(JSON.parse(Buffer.from(bytes).toString()), digest));
+            if (this.checked.size >= 200) this.checked.delete(this.checked.keys().next().value!);
+            this.checked.set(digest, source);
+        }
+        return structuredClone(source);
+    }
     private validate(input: unknown): ExecutorSource { let parsed; try {
         checkedReferences(input);
         parsed = ExecutorSource.safeParse(input);

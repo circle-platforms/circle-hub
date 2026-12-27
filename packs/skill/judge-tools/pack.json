@@ -64,6 +64,11 @@
       "size": 1694
     },
     {
+      "path": "tables/english.json",
+      "sha256": "7424cffcc2210e39ade22c46e462bf0abd8d31fba5cfb72e8b425066dd82c89c",
+      "size": 675
+    },
+    {
       "path": "tables/judgment-batch.input.schema.json",
       "sha256": "8c50f2b2f2d47c1fe5dd5d6e9424b51527f96f38366e8955ad498e3de0913280",
       "size": 1735

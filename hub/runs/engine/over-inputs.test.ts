@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,8 +33,8 @@ test('small inputs all go to one child, large ones are shared out over a few, an
   assert.deepEqual(doubled(await callOverInputs({ target, inputs: Array.from({ length: 300 }, (_, n) => ({ n: 1000 + n })), ...small.options })), Array.from({ length: 300 }, (_, n) => 2 * (1000 + n)));
   assert.deepEqual(small.children, [300], 'one child, however many small inputs there are');
 
-  // A hundred inputs of 100 KB: more than one child is given, so several children share them, and none takes one input alone.
-  const inputs = Array.from({ length: 100 }, (_, n) => ({ n, pad: 'x'.repeat(100_000) }));
+  // A hundred inputs of 100 KB, no two alike: more than one child is given, so several children share them, and none takes one input alone.
+  const inputs = Array.from({ length: 100 }, (_, n) => ({ n, pad: String(n).repeat(100_000).slice(0, 100_000) }));
   const first = counting();
   assert.deepEqual(doubled(await callOverInputs({ target, inputs, ...first.options, pack })), inputs.map(({ n }) => n * 2));
   assert.ok(first.children.length >= 2 && first.children.length <= 100 / 4, `100 large inputs took ${first.children.length} children`);
@@ -61,16 +62,24 @@ test('small inputs all go to one child, large ones are shared out over a few, an
   assert.deepEqual(unnamed.children, [3, 3]);
 });
 
-test('a share whose answers together pass the output limit of one child is answered by halves, and the next call starts with shares that fit', async () => {
+test('answers that together pass the output limit of one child are given back before they do, and no input is run twice', async () => {
   forgetFunctionResults(); forgetSlowFunctions();
-  const target = { packDir: dir, module: 'wide.ts' };
-  const limits = { outputBytes: 1024 * 1024 };
   const first = counting();
-  const answered = await callOverInputs({ target, inputs: Array.from({ length: 16 }, (_, n) => ({ n })), limits, ...first.options });
+  const answered = await callOverInputs({ target: { packDir: dir, module: 'wide.ts' }, inputs: Array.from({ length: 16 }, (_, n) => ({ n })), limits: { outputBytes: 1024 * 1024 }, ...first.options });
   assert.deepEqual(answered.map((one) => (one.ok ? (one.result.output as { n: number }).n : one.error)), Array.from({ length: 16 }, (_, n) => n));
-  // 16 answers of 300 KB do not fit 1 MiB, nor do 8 or 4: the shares that answered held 2 inputs each.
-  assert.deepEqual(first.children.filter((count) => count <= 2), Array.from({ length: 8 }, () => 2));
-  assert.ok(first.children.includes(16) && first.children.includes(8) && first.children.includes(4), 'the shares that were too much were tried once each: ' + first.children.join(','));
+  // Two answers of 300 KB are more than half of 1 MiB: the first child stops there, and the others go out by twos.
+  assert.deepEqual(first.children, [16, 2, 2, 2, 2, 2, 2, 2]);
+});
+
+test('a share whose last answer passes the output limit is answered by halves, and the next call starts with shares that fit', async () => {
+  forgetFunctionResults(); forgetSlowFunctions();
+  // Every fourth answer fits 1 MiB alone, but not behind the three before it.
+  await writeFile(join(dir, 'fourth.ts'), "export default (input: { n: number }) => ({ n: input.n, text: 'x'.repeat(input.n % 4 === 3 ? 1_040_000 : 5_000) });");
+  const target = { packDir: dir, module: 'fourth.ts' }, limits = { outputBytes: 1024 * 1024 };
+  const first = counting();
+  const answered = await callOverInputs({ target, inputs: Array.from({ length: 4 }, (_, n) => ({ n: 10 + n + 2 })), limits, ...first.options });
+  assert.deepEqual(answered.map((one) => (one.ok ? (one.result.output as { n: number }).n : one.error)), [12, 13, 14, 15]);
+  assert.deepEqual(first.children, [4, 2, 2], 'the share that was too much was tried once');
 
   // What fitted is kept for the function: the next inputs of that size go out in shares of that size at once.
   const next = counting();
@@ -93,8 +102,46 @@ test('an input whose own answer is too large is refused by itself in the child i
 
   const given = counting();
   let stop = false;
-  const partly = await callOverInputs({ target: { packDir: dir, module: 'double.ts' }, inputs: Array.from({ length: 80 }, (_, n) => ({ n, pad: 'x'.repeat(400_000) })), ...given.options,
+  const partly = await callOverInputs({ target: { packDir: dir, module: 'double.ts' }, inputs: Array.from({ length: 80 }, (_, n) => ({ n, pad: String(n).repeat(400_000).slice(0, 400_000) })), ...given.options,
     shared: (count) => ({ ...given.options.shared(count), onAttempt: () => { given.children.push(count); stop = true; } }), stopped: () => stop });
   assert.ok(partly.some((one) => !one.ok), 'what was not started when the call was given up is not answered');
   assert.ok(given.children.length <= CHECK_PARALLELISM, 'no child was started after the call was given up: ' + given.children.join(','));
+});
+
+test('what the inputs hold alike is handed over once, so all of them go to one child, and each call has a value of its own', async () => {
+  forgetFunctionResults(); forgetSlowFunctions();
+  // What a call changes in its input, and where the members stand, shows in what the next one answers.
+  await writeFile(join(dir, 'whole.ts'), "import { createHash } from 'node:crypto'; export default (input: { subject: { book: { rows: string[] } } }) => { const given = createHash('sha256').update(JSON.stringify(input)).digest('hex'); input.subject.book.rows.push('changed'); return given; };");
+  const target = { packDir: dir, module: 'whole.ts' };
+  const inputs = Array.from({ length: 24 }, (_, n) => ({ check: 'c', subject: { item: n, book: { rows: Array.from({ length: 6000 }, (_, row) => `合成行 ${row} "quoted" \\ text`) }, own: `${n}-`.repeat(3000) }, context: { run: 'r' } }));
+  const first = counting();
+  const answered = await callOverInputs({ target, inputs, ...first.options });
+  assert.deepEqual(answered.map((one) => (one.ok ? one.result.output : one.error)), inputs.map((input) => createHash('sha256').update(JSON.stringify(input)).digest('hex')));
+  assert.ok(Buffer.byteLength(JSON.stringify(inputs)) > 2 * 2 * 1024 * 1024, 'written out for every input they would be shared out');
+  assert.deepEqual(first.children, [24]);
+});
+
+test('a child that has used half its time gives back what it has answered, and the rest goes out in shares of that many', async () => {
+  forgetFunctionResults(); forgetSlowFunctions();
+  // The third input takes until the child has run for more than half of its 8 seconds.
+  await writeFile(join(dir, 'third.ts'), 'export default (input: { n: number }) => { while (input.n === 2 && performance.now() < 4100) { /* busy */ } return { doubled: input.n * 2 }; };');
+  const first = counting();
+  const inputs = Array.from({ length: 9 }, (_, n) => ({ n }));
+  assert.deepEqual(doubled(await callOverInputs({ target: { packDir: dir, module: 'third.ts' }, inputs, limits: { timeoutMs: 8000 }, ...first.options })), inputs.map(({ n }) => n * 2));
+  assert.deepEqual(first.children, [9, 3, 3], 'nothing is run twice, and no child ended at its time limit');
+  // It was a moment of one child: the next inputs of the function go out together again.
+  const next = counting();
+  await callOverInputs({ target: { packDir: dir, module: 'third.ts' }, inputs: Array.from({ length: 9 }, (_, n) => ({ n: 10 + n })), limits: { timeoutMs: 8000 }, ...next.options });
+  assert.deepEqual(next.children, [9]);
+});
+
+test('an answer is kept by the identity the caller gives an input, not by the order its members stand in', async () => {
+  forgetFunctionResults(); forgetSlowFunctions();
+  const target = { packDir: dir, module: 'double.ts' }, pack = 'c'.repeat(64);
+  const first = counting(), again = counting(), other = counting();
+  assert.deepEqual(doubled(await callOverInputs({ target, inputs: [{ n: 1, pad: 'a' }, { n: 2, pad: 'b' }], identity: (index) => ['one', 'two'][index], pack, ...first.options })), [2, 4]);
+  assert.deepEqual(doubled(await callOverInputs({ target, inputs: [{ pad: 'b', n: 2 }, { pad: 'a', n: 1 }], identity: (index) => ['two', 'one'][index], pack, ...again.options })), [4, 2]);
+  assert.deepEqual([first.children, again.children], [[2], []]);
+  assert.deepEqual(doubled(await callOverInputs({ target, inputs: [{ pad: 'c', n: 3 }], identity: () => 'three', pack, ...other.options })), [6]);
+  assert.deepEqual(other.children, [1]);
 });

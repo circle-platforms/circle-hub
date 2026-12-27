@@ -2,10 +2,8 @@
 // PostgreSQL (createTestHub), a second listener over the same services that has the console's command bridge (so the console's
 // forms run the very `circle-hub` commands, as a deployed Hub does), and `cli()`, which runs a `circle-hub` command as the
 // administrator the operator token names. Everything is synthetic: names, passwords, packs and the loopback addresses.
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import '../../../../hub/testing/own-folder.ts';
 import { join } from 'node:path';
-import { workflowPack, writePack } from '../../../../hub/runs/packs/testing/builder.ts';
 import { createApp } from '../../../../hub/server/app.ts';
 import { createCommandBridge } from '../../../../hub/server/command-bridge.ts';
 import { SYNTHETIC_CONSOLE_PASSWORD, type TestMcpClient } from '../../../../hub/server/testing.ts';
@@ -15,7 +13,6 @@ import { Browser, visibleText } from './browser.ts';
 
 /** A password every rule of the password page can accept: long, mixed, no name, no sequence, not a common one. */
 export const STRONG_PASSWORD = 'Copper-Harbor-2719-Quill';
-export const INITIAL_PASSWORD_LABEL = '初始密码（仅显示一次，首次登录必须修改）：';
 
 export interface CliRun {
   code: number;
@@ -68,8 +65,6 @@ export interface StoryHub {
   adminBrowser(): Promise<Browser>;
   /** Signs the new member in with the initial password and changes it, as the first sign-in requires; the returned browser holds the session. */
   settle(member: NewMember, password?: string): Promise<Browser>;
-  /** Publishes a synthetic workflow pack to the Hub's pack space. */
-  publishWorkflow(id: string): Promise<void>;
   mcp(token: string): Promise<TestMcpClient>;
   close(): Promise<void>;
 }
@@ -78,12 +73,10 @@ export async function openStoryHub(): Promise<StoryHub> {
   const postgres: TemporaryPostgres = await startPostgres({ socket: true, passwordless: true });
   let hub: TestHub | undefined;
   let app: ReturnType<typeof createApp> | undefined;
-  const scratch: string[] = [];
   const closeAll = async (): Promise<void> => {
     await app?.close().catch(() => undefined);
     await hub?.close().catch(() => undefined);
     await postgres.stop().catch(() => undefined);
-    for (const directory of scratch) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
   };
   try {
     hub = await createTestHub({ postgres, repositoryPacks: false, stubs: false, mindmapSkill: false, workbookSkill: false, xmlSkill: false, htmlSkill: false });
@@ -156,14 +149,6 @@ export async function openStoryHub(): Promise<StoryHub> {
         const again = await person.signIn(member.name, password);
         if (again.status !== 303) throw new Error(`${member.name} could not sign in with the new password: ${again.status}`);
         return person;
-      },
-      async publishWorkflow(id) {
-        const directory = await mkdtemp(join(tmpdir(), 'story-pack-'));
-        scratch.push(directory);
-        const spec = workflowPack({ id, product: { catalogs: [] } });
-        spec.files['knowledge.json'] = { schema: 'knowledge@1', requires: [] };
-        const written = await writePack(join(directory, 'pack'), spec);
-        await testHub.publishPack(written.dir);
       },
       mcp: (token) => testHub.client(token),
       close: closeAll,

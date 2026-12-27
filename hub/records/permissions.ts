@@ -1,6 +1,7 @@
 import type { RunRecord } from '../../contracts/src/run.ts';
 import type { Principal } from './api.ts';
 import { AccessError } from './errors.ts';
+import { withReadScope } from './read-scope.ts';
 import { withRequestPermissions } from './request-permissions.ts';
 
 export function isAdmin(principal: Pick<Principal, 'role'>): boolean {
@@ -37,8 +38,10 @@ export interface MemberCapabilities {
   denials: Array<{ reason: string; nextAction: string }>;
 }
 export interface MemberCapabilitySources {
-  canUsePack(by: Principal, pack: string): Promise<boolean>;
-  publicWorkflowIds(): Promise<readonly string[]>;
+  /** Those of these team packs that the account may use now. */
+  usablePacks(by: Principal, packs: readonly string[]): Promise<ReadonlySet<string>>;
+  /** The ids of the workflows in use that the account may not use. Only their number is told. */
+  unassignedWorkflows(by: Principal): Promise<readonly string[]>;
   packs(by: Principal): Promise<readonly { id: string; version: string; title: string; kind: import('../../contracts/generated/vocabulary.ts').PackKind; space?: string }[]>;
   connections(by: Principal): Promise<readonly { id: string; name: string; systemPack: string; environment: string; enabled: boolean }[]>;
   personalPackUse(by: Principal, owner: string, pack: string): Promise<boolean>;
@@ -67,24 +70,25 @@ export async function memberCapabilities(
       return result;
     }
     result.teams = (await records.teams.memberships(actor, target.id)).map(team => team.name).sort();
-    for (const id of new Set(await sources.publicWorkflowIds())) {
-      if (!await sources.canUsePack(target, id)) result.unassigned_workflows_count += 1;
-    }
-    for (const pack of await sources.packs(target)) {
-      const personal = pack.space !== undefined && pack.space !== 'team';
-      const allowed = personal
-        ? await sources.personalPackUse(target, pack.space!, pack.id)
-        : await sources.canUsePack(target, pack.id);
-      if (!allowed) continue;
-      const item: MemberPackCapability = { name: pack.title, ref: `${pack.id}@${pack.version}` };
-      if (personal) {
-        const owner = await records.principals.get(pack.space!);
-        if (!owner || owner.disabled || owner.deleted_at) continue;
-        item.owner = owner.name;
+    // One view of the packs: the count, the names and the check read the versions in use once.
+    await withReadScope(async () => {
+      result.unassigned_workflows_count = new Set(await sources.unassignedWorkflows(target)).size;
+      const packs = await sources.packs(target);
+      const isPersonal = (pack: { space?: string }): boolean => pack.space !== undefined && pack.space !== 'team';
+      const usable = await sources.usablePacks(target, packs.filter(pack => !isPersonal(pack)).map(pack => pack.id));
+      for (const pack of packs) {
+        const personal = isPersonal(pack);
+        if (!(personal ? await sources.personalPackUse(target, pack.space!, pack.id) : usable.has(pack.id))) continue;
+        const item: MemberPackCapability = { name: pack.title, ref: `${pack.id}@${pack.version}` };
+        if (personal) {
+          const owner = await records.principals.get(pack.space!);
+          if (!owner || owner.disabled || owner.deleted_at) continue;
+          item.owner = owner.name;
+        }
+        if (pack.kind === 'workflow') result.workflows.push(item);
+        if (pack.kind === 'skill') result.skills.push(item);
       }
-      if (pack.kind === 'workflow') result.workflows.push(item);
-      if (pack.kind === 'skill') result.skills.push(item);
-    }
+    });
     for (const connection of await sources.connections(target)) {
       if (!await records.authorizations.canUseResource(target.id, connection.id)) continue;
       if (!connection.enabled) {

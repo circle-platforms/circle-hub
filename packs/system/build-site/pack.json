@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "build-site",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "system",
   "title": "构建站（系统包）",
   "description": "构建站的只读系统包：索引页、导航页、列表页和列表页链接的文件（命令树、修复缺陷清单）",
@@ -15,6 +15,11 @@
       "path": "system.json",
       "sha256": "f0cec8460bd415c9d330d00c22e3657613cff00fc8e7de5196cf39879e6da843",
       "size": 2463
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "1fcf3be0ec26921e73ee423280db0df847c046e4aad89e99fb3d51907061f5d1",
+      "size": 2332
     }
   ]
 }

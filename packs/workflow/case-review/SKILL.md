@@ -12,7 +12,7 @@ You are the first reviewer (test-list-review). Write findings and one level. You
 - subject is `agile:mindmap:<文档编号>` or an uploaded KityMinder export. If it is missing, ask. Do not guess.
 - build and version, when used, sit on start_run beside pack, product and inputs. Not in parameters.
 - A case is a node with a non-empty resource, or priority 2 and a child on the team template. Children are expectations. The item id is `<文档编号>:<节点编号>`. `case_rule: "tagged"` keeps only tagged cases.
-- At most 100 items. Split a larger map by `block` (a subtree) or, when a group exceeds 100, has no smaller group, or cases sit outside groups, by `slice` (`{"from":1,"to":100}`, next from 101). They may combine. No overlap. Each block is its own review and verification. The last step opens the report. 不分块也开 case-review-report (one verifications row). The Hub takes the worst block.
+- At most 100 items. Split a larger map by `block` (a subtree) or, when a group exceeds 100, has no smaller group, or cases sit outside groups, by `slice` (`{"from":1,"to":100}`, next from 101). They may combine. No overlap. Each block is its own review and verification. The last step opens the report: open case-review-report also when the map is not split (one verifications row). The Hub takes the worst block.
 
 ## 2. Evidence, six groups in order
 
@@ -51,7 +51,7 @@ critical only P6–P7, major only P3–P5, minor only P0–P2. The Hub checks th
 
 ## 5. Submit and repair
 
-`submit_result` once. `context` is the SHA-256 (64 hex) of the case text and quotations; a later edit elsewhere can carry the finding. A refused submission or a returned finding (wrong present/absent, command not in the case, no quotation, only a clue, missing location) is fixed from the receipt, two rounds per requirement. A new review sets `predecessor` to the previous run. An item offered as “可沿用 rec:…” is `reuse` with no slots: `{"item":"<编号>","handling":"handled","reuse":"<那个 rec: 引用>"}`. The Hub checks the item and the quotation, carries the findings, and reruns the checks.
+`submit_result` once. `context` is the SHA-256 (64 hex) of the case text and quotations; a later edit elsewhere can carry the finding. A refused submission or a returned finding (wrong present/absent, command not in the case, no quotation, only a clue, missing location) is fixed from the receipt, two rounds per requirement. A new review sets `predecessor` to the previous run. An item that has `reuse` (a `rec:` reference) in the start answer can be handed in with it and without slots: `{"item":"<id>","handling":"handled","reuse":"<that rec: reference>"}`. The Hub checks the item and the quotation, carries the findings, and reruns the checks.
 
 ## 6. Submission shape
 
@@ -61,13 +61,13 @@ Keep every field name. The full example is examples/submit-result.json.
 {"run":"run_01m5h9zm2nhzbz2hrfjfb6azta","model":"alpha-drafter 1.0 (scripted, temperature 0)","items":[{"item":"900103:imyvp5mr10r6","handling":"handled","context":"<64 hex>","slots":{"findings":[{"text":"只测了一个越界值","code":"edge_case_gap","rank":"minor","location":"src:<摘要>","quotes":[{"reference":"src:<摘要>","text":"<逐字引文>"}],"commands":[{"command":"<命令行>"}]}]}}],"cross_item":[{"epistemic":"model_judgment","statement":"等级理由：……；证据缺口：……","grounds":["src:<摘要>"],"code":"level","rank":"P2"}]}
 ```
 
-## 7. 报告
+## 7. Report
 
 After verification open case-review-report. One accepted `rec:` per block. Same target. precondition_priority stays frozen. Copy the Hub code and level. Do not override. Repair an entry in no block, or not delivered, before the report. The input blocks alone are not the whole map.
 
-Read #/items/0/fields/review_tables with get_nodes, every next page included. Paste each page 原样. If it does not fit, follow review_counts.characters, paste only complete sub-item tables, end the GFM table with a blank line, and mark 部分 with the counts. Then “## 评审意见”. Do not recopy cases or findings, and do not add a suggestion. Last line: 控制台运行页.
+Read #/items/0/fields/review_tables with get_nodes and paste it as it stands. If it does not fit, follow review_counts.characters, paste only complete sub-item tables, end the GFM table with a blank line, and say with the counts that it is a part (section 4 of case-review-report has the line). Then “## 评审意见”. Do not recopy cases or findings, and do not add a suggestion. Last line: the console run page.
 
-## 参数
+## Parameters
 
 stories, bugs. id_ranges, bare_ids. spec_search, strategy_search, history_search, max_terms. case_rule, case_priority, group_priority, precondition_priority. block, slice.
 

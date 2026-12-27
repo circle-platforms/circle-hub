@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, reachedNoDevice, settledDispatch, neverReachedBed, notProven, unexecutedRows, isUnproven, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
+import { culprits, executionRefusals, factForModel, failed, failureLine, parseRunJobs, ranJob, reachedNoDevice, settledDispatch, neverReachedBed, notProven, unexecutedRows, isUnproven, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import {
   DEFAULT_TIMING,
@@ -31,14 +31,14 @@ import { misreadChecks } from '../functions/host-reply.ts';
 import { hostDevices, sessionRejections } from '../functions/session-rejections.ts';
 
 function roundStatus(round: { unsent: number; ended: boolean; rows: readonly Record<string, unknown>[] }): string | null {
-  if (!round.rows.length) return round.unsent ? `有 ${round.unsent} 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写：按 missing_facts 的原因和下一步处理` : null;
+  if (!round.rows.length) return round.unsent ? `Jobs that did not reach a device: ${round.unsent}. This is no round of test execution, and no plan is written again for it. The reasons and the next steps are in missing_facts` : null;
   if (!round.ended) return null;
   const blamed = culprits(round.rows), total = round.rows.length;
   const wrong = round.rows.filter((row) => failed(row, blamed)).length, open = round.rows.filter((row) => row.verdict !== 'pass').length - wrong;
-  if (wrong) return `这一轮测试执行 ${total} 条里 ${wrong} 条未通过`;
+  if (wrong) return `Test cases of this round that failed: ${wrong} of ${total}`;
   const lacking = round.rows.filter(isUnproven).length;
-  if (open) return `这一轮测试执行 ${total} 条里 ${open} 条${lacking === open ? '没有得出结论，Hub 没能证实它们的结果' : '的报告不完整、没有得出结论'}${open < total ? `，其余 ${total - open} 条通过` : ''}`;
-  return `这一轮测试执行 ${total} 条全部通过`;
+  if (open) return `Test cases of this round without a conclusion, because ${lacking === open ? 'the Hub could not prove their results' : 'their report is incomplete'}: ${open} of ${total}${open < total ? `. Passed: ${total - open}` : ''}`;
+  return `All ${total} test cases of this round passed`;
 }
 
 const SOURCE = /^src:([0-9a-f]{64})$/;
@@ -372,7 +372,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         ...(pollIntervalSeconds !== undefined ? { poll_interval_seconds: pollIntervalSeconds } : {}),
       },
       response: {
-        outcomes, ...(unsent.length ? { unsent: unsent.length } : {}), missing_facts: missing, ...(next ? { message: next } : {}), run: args.run, out: resolve(args.out),
+        outcomes, ...(unsent.length ? { unsent: unsent.length } : {}), missing_facts: missing.map(factForModel), ...(next ? { message: next } : {}), run: args.run, out: resolve(args.out),
         jobs: jobs.length, ended, verdicts, files: outputs.length, withheld, syntax_rejected: refused, execution_refused: unexecuted,
         ...(unreached ? { not_executed: unreached } : {}), ...(aborted ? { aborted } : {}), pass_review: passReview,
       },

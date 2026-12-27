@@ -7,10 +7,13 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { formatCallErrorEnglish } from '../../../contracts/generated/protocol.ts';
 import { KNOWLEDGE_GRANT_ACTION, KnowledgeGrantActionSchema } from '../../../contracts/generated/vocabulary.ts';
+import { quoted } from '../../../contracts/src/english.ts';
 import type { UpgradeExecutorHooks, VersionServerClient } from '../version-server/api.ts';
 import { AutomationPlatformStore, type PlatformToolResult, type PrecheckProbeInput, type RecheckProbeSnapshot } from './store.ts';
 import { argumentRefusal, publishedSchema } from './argument-problems.ts';
+import { nameForPrecheckKey } from './precheck.ts';
 import { AutomationBedInventorySchema, CallerIdentitySchema, CaseRequirementSpecSchema, MatchNeedInputSchema, type CallerIdentity } from './types.ts';
 
 // What a call is parsed with is what tools/list shows: a model that is told only `object` can only guess.
@@ -50,6 +53,10 @@ const ProgramReceiptSchema = z.looseObject({
   certificate_sha256: z.string().regex(/^[0-9a-f]{64}$/).describe('SHA-256 of the certificate the program presents, 64 lower-case hexadecimal digits'),
 });
 const RECEIPT_SCHEMA = publishedSchema(ProgramReceiptSchema);
+
+/** What a client is told of this server when it connects. */
+export const COMPONENT_INSTRUCTIONS = `Always respond to the user in Chinese. These tools manage the test environments of this Hub: whose they are, who holds them now, and whether one is ready for a compile or a test execution.
+The server answers in English, so tell the user in Chinese what it says, add nothing to it and leave nothing out. A name or a passage in “…” was written by somebody: pass it on as it is.`;
 
 export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   {
@@ -331,9 +338,9 @@ function mcpReply(result: PlatformToolResult) {
   if (Array.isArray(result.data.verified_services))
     for (const row of result.data.verified_services) add(row.reference, row.name);
   if (Array.isArray(result.data.verified_bed_checks))
-    for (const row of result.data.verified_bed_checks) for (const ref of row.references) add(ref, row.title_zh);
-  if (references.size) content.push({ type: 'text', text: '供模型引用\n' + [...references].map(
-    ([ref,names]) => [...names].join('、')+' '+ref).join('\n') });
+    for (const row of result.data.verified_bed_checks) for (const ref of row.references) add(ref, nameForPrecheckKey(row.key));
+  if (references.size) content.push({ type: 'text', text: 'References\n' + [...references].map(
+    ([ref,names]) => [...names].join(', ')+' '+ref).join('\n') });
   return {
     isError: false,
     content,
@@ -371,7 +378,7 @@ async function authenticateRequest(req: IncomingMessage, deps: AutomationServerD
 const manifest = JSON.parse(readFileSync(new URL('./pack.json', import.meta.url), 'utf8')) as { id: string; version: string };
 
 export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, info = { name: manifest.id, version: manifest.version }): Server {
-  const server = new Server(info, { capabilities: { tools: {} } });
+  const server = new Server(info, { capabilities: { tools: {} }, instructions: COMPONENT_INSTRUCTIONS });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: AUTOMATION_PLATFORM_TOOL_DEFINITIONS.map((tool) => ({ ...tool })),
@@ -380,7 +387,7 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     try {
       if (!deps.caller) {
-        return mcpReply({ ok: false, code: 'permission_denied', text: '无权限：未提供有效认证令牌，拒绝执行自动化平台操作。' });
+        return mcpReply({ ok: false, code: 'permission_denied', text: formatCallErrorEnglish('permission_denied', 'The request has no valid access token') });
       }
       const caller = deps.caller;
       const name = request.params.name;
@@ -388,10 +395,10 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
       if (args.caller !== undefined) {
         const claimed = CallerIdentitySchema.safeParse(args.caller);
         if (!claimed.success) {
-          return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：caller 身份对象字段不合要求。请检查调用者身份字段后重试。' });
+          return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/caller does not have the fields of a caller') });
         }
         if (!callerMatches(caller, claimed.data)) {
-          return mcpReply({ ok: false, code: 'permission_denied', text: '无权限：传入的 caller 身份与当前认证令牌所属账户不符，拒绝冒名调用。', data: { count: 0, beds: [] } });
+          return mcpReply({ ok: false, code: 'permission_denied', text: formatCallErrorEnglish('permission_denied', '/caller is not the account of the access token, and a call is answered as the owner of its token'), data: { count: 0, beds: [] } });
         }
       }
 
@@ -436,15 +443,15 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
       }
 
       if (name === 'bed/program') {
-        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/program 需要 bed_id（环境登记的名字）。请写上后重试。' });
+        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/bed_id is required: the name with which the environment is registered') });
         // The line as printed ("RECEIPT {…}") or the object in it: either way it is parsed as the object.
         let receipt: unknown = args.receipt;
         if (typeof receipt === 'string') {
           const text = receipt.trim().replace(/^RECEIPT\s*/, '');
-          try { receipt = JSON.parse(text); } catch { return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：/receipt 不是安装命令输出的 RECEIPT 那一行（RECEIPT 后面是一个 JSON 对象）。请把那一行原样填进 receipt。' }); }
+          try { receipt = JSON.parse(text); } catch { return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/receipt is not the RECEIPT line of the install command. After RECEIPT it has one JSON object', 'Fill in that line as it was printed') }); }
         }
         if (receipt !== null && typeof receipt === 'object' && (receipt as { ok?: unknown }).ok === false) {
-          return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：这份回执写的是安装没有成功（ok 为 false），不能用来登记。请看安装命令输出里 STOP 或“停止”那一行写的原因，改正后重新执行安装命令，再把新的 RECEIPT 填进 receipt。' });
+          return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/receipt says that the install did not succeed (ok is false), so it registers nothing', 'Correct what the line with STOP in the output says, run the same command again, and fill in the new RECEIPT line') });
         }
         const parsed = ProgramReceiptSchema.safeParse(receipt);
         if (!parsed.success) return mcpReply(argumentRefusal('receipt', parsed.error, receipt));
@@ -458,12 +465,12 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
           target_id: args.target_id,
           op: args.op,
         });
-        if (!parsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/share 需要 bed_id、target_id（用户或团队的编号或名字）与 op，target_kind 可写可不写。请检查参数后重试。' });
+        if (!parsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', 'bed/share needs bed_id, target_id (the id or the name of a user or of a team) and op. target_kind may be left out') });
         return mcpReply(await deps.store.shareAsync(caller, parsed.data));
       }
 
       if (name === 'bed/acquire') {
-        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/acquire 需要指定 bed_id。请选择要预订的环境后重试。' });
+        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/bed_id is required') });
         const needParsed = args.need === undefined ? undefined : MatchNeedInputSchema.safeParse(args.need);
         if (needParsed && !needParsed.success) return mcpReply(argumentRefusal('need', needParsed.error, args.need));
         const reqsParsed = args.case_requirements === undefined ? undefined : z.array(CaseRequirementSpecSchema).safeParse(args.case_requirements);
@@ -480,13 +487,13 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
       }
 
       if (name === 'bed/release') {
-        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/release 需要指定 bed_id。请填写环境编号后重试。' });
+        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/bed_id is required') });
         return mcpReply(await deps.store.releaseAsync(caller, { bed_id: args.bed_id, ...(typeof args.booking_id === 'string' ? { booking_id: args.booking_id } : {}) }));
       }
 
       if (name === 'bed/force_release') {
         if (typeof args.bed_id !== 'string' || args.bed_id === '' || typeof args.reason !== 'string' || args.reason.trim() === '') {
-          return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/force_release 必须给出 bed_id 和非空 reason。请补全理由后重试。' });
+          return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/bed_id is required, and /reason is required and not empty') });
         }
         return mcpReply(
           await deps.store.forceReleaseAsync(caller, {
@@ -500,27 +507,27 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
 
       if (name === 'bed/unregister') {
         const parsed = z.strictObject({ bed_id: z.string().min(1), reason: z.string().trim().min(1).max(500) }).safeParse({ bed_id: args.bed_id, reason: args.reason });
-        if (!parsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/unregister 需要 bed_id（环境登记的名字）和 reason（注销的理由，照用户的话写，不能为空，最多 500 个字符）。请改正后重试。' });
+        if (!parsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/bed_id is required, and /reason is required: why the environment is unregistered, in the words of the user, 1 to 500 characters') });
         return mcpReply(await deps.store.unregisterAsync(caller, parsed.data));
       }
 
       if (name === 'bed/recheck') {
-        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/recheck 需要指定 bed_id。请填写环境编号后重试。' });
+        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/bed_id is required') });
         return mcpReply(await deps.store.recheckAsync(caller, { bed_id: args.bed_id, ...(args.probe !== null && typeof args.probe === 'object' ? { probe: args.probe as RecheckProbeSnapshot } : {}) }));
       }
 
       if (name === 'bed/precheck') {
-        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/precheck 需要指定 bed_id。请填写环境编号后重试。' });
+        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/bed_id is required') });
         return mcpReply(await deps.store.precheck(caller, { bed_id: args.bed_id, ...(args.probe !== null && typeof args.probe === 'object' ? { probe: args.probe as PrecheckProbeInput } : {}) }));
       }
 
       if (name === 'bed/repair') {
-        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/repair 需要指定 bed_id。请填写环境编号后重试。' });
+        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/bed_id is required') });
         return mcpReply(await deps.store.repair(caller, { bed_id: args.bed_id, ...(args.probe !== null && typeof args.probe === 'object' ? { probe: args.probe as PrecheckProbeInput } : {}) }));
       }
 
       if (name === 'bed/clean') {
-        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/clean 需要指定 bed_id。请填写环境编号后重试。' });
+        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/bed_id is required') });
         return mcpReply(
           await deps.store.clean(caller, {
             bed_id: args.bed_id,
@@ -534,7 +541,7 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
 
       if (name === 'bed/onboarding_progress') {
         if (typeof args.bed_id !== 'string' || args.bed_id === '' || (args.action !== 'get' && args.action !== 'set' && args.action !== 'reset')) {
-          return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/onboarding_progress 需要 bed_id 和 action（get/set/reset）。' });
+          return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/bed_id is required, and /action must be "get", "set" or "reset"') });
         }
         return mcpReply(
           await deps.store.onboardingProgress(caller, {
@@ -550,10 +557,10 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
 
       if (name === 'bed/upgrade') {
         if (typeof args.bed_id !== 'string' || args.bed_id === '' || typeof args.target_build !== 'string' || args.target_build === '') {
-          return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/upgrade 需要提供 bed_id 与 target_build。请填写参数后重试。' });
+          return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', '/bed_id and /target_build are required') });
         }
         if (!deps.versionClient || !deps.upgradeExecutor) {
-          return mcpReply({ ok: false, code: 'temporarily_unavailable', text: '暂时不可用：自动化平台尚未配置版本服务器或升级执行钩子。请先接入版本服务器组件后再升级。' });
+          return mcpReply({ ok: false, code: 'temporarily_unavailable', text: formatCallErrorEnglish('temporarily_unavailable', 'This component has no version server and no way to install a build', 'An administrator connects a version server to it') });
         }
         const upgraded = await deps.store.upgrade(caller, {
           bed_id: args.bed_id,
@@ -568,13 +575,13 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
         return mcpReply(upgraded);
       }
 
-      return mcpReply({ ok: false, code: 'invalid_parameters', text: `参数无效：未知工具 ${name}。请从 tools/list 列出的工具中选择调用。` });
+      return mcpReply({ ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', `There is no tool ${quoted(name)}`, 'Call one of the tools of tools/list') });
     } catch (error) {
       const errorType = error instanceof Error && error.name ? error.name : 'ToolError';
       return mcpReply({
         ok: false,
         code: 'temporarily_unavailable',
-        text: `暂时不可用：环境未知，自动化平台执行工具时发生异常（${errorType}），未放行本次操作。请检查连接和状态后重试。`,
+        text: formatCallErrorEnglish('temporarily_unavailable', `The tool stopped with ${errorType}. The state of the environment is not known`),
       });
     }
   });

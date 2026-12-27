@@ -469,10 +469,11 @@ describe('the claim guard: a claim by a non-administrator is asked of the assemb
 
   test('the guard is given the prefix, the declared prefix, the owner and who claims, and its sentence refuses the claim whole', async () => {
     const asked: unknown[] = [];
-    const s = new LeaseService(db, { now: clock('2026-11-28T09:00:00Z'), claimGuard: async (claim) => { asked.push(claim); return '合成：这个环境是管理员的，没有分配给你'; } });
+    const s = new LeaseService(db, { now: clock('2026-11-28T09:00:00Z'), claimGuard: async (claim) => { asked.push(claim); return { message: '合成：这个环境是管理员的，没有分配给你', english: { message: 'Synthetic: not assigned to you' } }; } });
     const refused = await s.register(input);
     assert.ok(!refused.ok && refused.code === 'LEASE_UNAVAILABLE');
     assert.equal(refused.message, '合成：这个环境是管理员的，没有分配给你');
+    assert.equal(refused.english.message, 'Synthetic: not assigned to you', 'what the guard says reaches the claimant in both languages');
     assert.deepEqual(asked, [{ prefix: 'guarded/a/', declaredPrefix: 'guarded/', owner: claimant.user, by: claimant.user }]);
     assert.deepEqual(await s.registrations('guarded/'), [], 'nothing was registered');
     assert.deepEqual(await s.actionLog('guarded/'), [], 'and no action record was written');
@@ -489,7 +490,7 @@ describe('the claim guard: a claim by a non-administrator is asked of the assemb
 
   test('an administrator is not asked and not stopped, and the same service refuses the member who is asked', async () => {
     let calls = 0;
-    const s = new LeaseService(db, { now: clock('2026-11-28T09:00:00Z'), claimGuard: async () => { calls += 1; return '合成：不给'; } });
+    const s = new LeaseService(db, { now: clock('2026-11-28T09:00:00Z'), claimGuard: async () => { calls += 1; return { message: '合成：不给', english: { message: 'Synthetic: no' } }; } });
     const byAdmin = await s.register({ prefix: 'guarded/b/', declaredPrefix: 'guarded/', owner: claimant.user, by: 'usr_0123456789abcdefghjkmnpqb2', admin: true, reason: '管理员登记给用户' });
     assert.ok(byAdmin.ok);
     assert.equal(calls, 0, 'the guard is not asked for an administrator');

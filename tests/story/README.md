@@ -2,8 +2,9 @@
 
 Acceptance tests written from the owner's goal page before the implementation exists. The page tells one story in 19
 steps, from installing Circle to a member's bot compiling on the Hub machine, and lists the situations each step can meet
-with the effect the person should see. There is one test file per step, and every test name starts with the case number
-of its situation, `S<step>-<ordinal>`, so a red test names the situation that is not delivered yet.
+with the effect the person should see. There is about one test file per step (steps 01 to 04 share the Hub of
+`step-03-members.test.ts`), and every test name starts with the case number of its situation, `S<step>-<ordinal>`, so a red
+test names the situation that is not delivered yet.
 
 A test is in one of three states:
 
@@ -26,7 +27,7 @@ A test is in one of three states:
 Each file starts its own temporary PostgreSQL and Hub:
 
 ```sh
-TZ=UTC node --test --test-concurrency=1 tests/story/step-04-login.test.ts
+TZ=UTC node --test --test-concurrency=1 tests/story/step-03-members.test.ts
 ```
 
 The files run with the acceptance suite (`ACCEPTANCE_PATTERNS` of `tools/run-acceptance-tests.ts`, decision 217). A

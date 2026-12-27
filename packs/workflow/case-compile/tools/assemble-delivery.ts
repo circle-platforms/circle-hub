@@ -16,9 +16,10 @@ import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejecti
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
 import { deliveryEvidence, didNotPass, everRan, lastExecuted, passedTogether, type ExecutedWorkbook, undosOf, asCounted, defectWritten, leftAsDefect, leftAsUnsupported, leftForConflict, leftUnsolved, MAX_ROUNDS, totalsOf, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, JUDGE_LINE, junitXmlReport, repeatsLine, openedJudge, auditSaidOf, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, caseRecord, countsOf, listLines, unpassedRows, neverSent, toReview, neverReachedBed, parseSuccessors, unsentOf, type Unsent, type DefectRuling, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type DeliveryGround, type Dispatch, type Ended, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type RecordedEnds, type Repeats, type ReportInput, type RowAudit, type Runs, type ScopeSummary } from '../functions/delivery.ts';
 import { disagreementsOf } from '../functions/open-issues.ts';
-import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, rulingGone, sentWorkbooks, usedRounds, type CaseView, type StateView } from '../functions/round-position.ts';
+import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, ofMap, rulingGone, runsWithoutJob, sentWorkbooks, usedRounds, type CaseView, type StateView } from '../functions/round-position.ts';
 import { asTheyRan, passVolumeOf } from '../functions/put-together.ts';
 import { whyDelivered } from '../functions/whole-run.ts';
+import { plainWords } from '../functions/plan-defaults.ts';
 import { COMPILE_FAULTS, notAgainWords, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { RECORDED_CAUSE, stopCause, stopJudged } from '../functions/root-cause.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
@@ -30,7 +31,7 @@ import { fetchLate } from '../functions/refresh-late.ts';
 import { recompositionRecordOf, type RunLate } from '../functions/late.ts';
 import { readBatchRuns } from '../functions/batch-runs.ts';
 import { keptBooks, passShowsNothing } from '../functions/device-runs.ts';
-import { analysisOf, countOf, failedBefore as failedBeforeOf, nextOf as comesNext } from '../functions/device-defect.ts';
+import { analysisOf, blindFinding, countOf, failedBefore as failedBeforeOf, nextOf as comesNext } from '../functions/device-defect.ts';
 import { openAtEnd } from '../functions/open-settings.ts';
 import { faultNote, faultSaid } from '../functions/plan-fault.ts';
 import { repliesOfOthers, runnerSaid } from '../functions/runner-said.ts';
@@ -72,9 +73,7 @@ function givenBooking(values: Record<string, string>): GivenBooking | null {
 }
 
 const REASON_CHARS = 600, EVIDENCE_CHARS = 300, NOTE_CHARS = 3000;
-const REFERENCE_RE = /(?:run|usr|exe)_[a-z0-9]{26}\b|(?:src|rec):[a-f0-9]{64}|tree:[a-f0-9]{64}(?:\/[^\s，；。]+)?/gu;
 const clipText = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars - 1)}…` : text);
-const plainWords = (text: string): string => text.replace(REFERENCE_RE, '（对应记录见机器资料）').replace(/\s+/g, ' ').trim();
 const readJsonOrNull = async (path: string): Promise<unknown> => { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } };
 const lastOwnLine = (texts: readonly string[]): string | undefined => {
   for (const text of texts) {
@@ -128,7 +127,8 @@ function causeAtEnd(c: CaseView, last: CaseNote | null): { root_cause?: string; 
 }
 /** A case that has not run since the compile went on under a newer pack: its runs before that, and what the last analysis of them said. */
 function ranBeforeNote(c: CaseView, ran: number, last: CaseNote | null, over: boolean): NotedEnd {
-  const reason = stopReason(c), { ended, ...cause } = causeAtEnd(c, last);
+  // An analysis of its runs before says nothing of a workbook that was not sent.
+  const reason = stopReason(c), { ended, ...cause } = c.excluded?.startsWith(notAgainWords('not_sent')) ? endOf(c) : causeAtEnd(c, last);
   return { ...(ended ? { ended } : {}), note: {
     judged: clipText(`没有得出结论：这条测试用例在升级编译工作流以前测试执行过 ${ran} 次，升级以后没有再测试执行。停下的原因（取自编译流水线的记录）：${reason}${last ? `。当时模型的失败分析：${last.judged}` : ''}`, NOTE_CHARS),
     cause: `升级编译工作流以后没有再测试执行：${reason}`,
@@ -477,6 +477,15 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       if (neverReachedBed(run, jobs)) { unsent.push(unsentOf(run, jobs)); continue; }
       given.set(run, settledDispatch(run, jobs));
     }
+    const pipelineState = args.state ? await readJsonOrNull(args.state) : null, state = isRecord(pipelineState) ? pipelineState as unknown as StateView : null;
+    const inputsOf = (plan: RunInputs) => ({ run: plan.run, result: plan.result, submission: plan.submission, contract: plan.originals.contract, profile: plan.originals.profile, inventory: plan.originals.inventory });
+    const recipesOf = (plan: RunInputs) => satisfiedRecipes(inputsOf(plan));
+    // A workbook that the Hub never made a job of is in none of its exports. The plans of its cases were written all the same, and go into the file of those that did not pass. Newest first: where the cases of one were merged anew, the last one counts.
+    for (const { run, plan_run, sha256, missing_facts } of state ? (await runsWithoutJob(state)).reverse() : []) {
+      if (given.has(run) || unsent.some((one) => one.run === run)) continue;
+      const items = recipesOf(await planOf(plan_run)).map((recipe) => String(recipe.fields.autoid)), sent = new Set([...given.values(), ...unsent].flatMap((one) => one.items));
+      if (items.some((autoid) => !sent.has(autoid))) unsent.push({ run, plan_run, sha256, items, missing_facts });
+    }
 
     const keys = new Set<string>(), roots = new Set<string>(), started = new Map<string, string>(), planRuns = new Map<string, string>();
     const runOf = async (run: string): Promise<Record<string, unknown>> => {
@@ -503,7 +512,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         .filter((m) => m.key === primaryKey)
         .flatMap((m) => ((Array.isArray(m.run.items) ? m.run.items : []).map(autoidOf).filter((id): id is string => id !== null))),
     );
-    const pipelineState = args.state ? await readJsonOrNull(args.state) : null, state = isRecord(pipelineState) ? pipelineState as unknown as StateView : null;
     // From its second batch on a compile has a recomposition run for each batch (functions/batch-runs.ts): the plan runs of such a
     // batch carry that run's record where the others carry the record of the run the compile was opened with. A run of all batches together carries that of the one run that has their records, and the state keeps the ones before it.
     const compileKeys = new Set<string>([...readBatchRuns(resolve(args.open)).values()].map((runs) => runs.recompose_record).concat(state?.recomposed_together?.before ?? []));
@@ -616,6 +624,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     }
     const compiledIds = new Set([...dispatches, ...unsent].flatMap((d) => d.items));
     const excluded = [...new Set([...plans.values()].flatMap((p) => excludedOf(p.run)))].filter((id) => !compiledIds.has(id));
+    // The compile itself opens each later run without the cases that have left it. Those have a row in its state; a case that the user left out has none, and without a state nobody can tell them apart.
+    const leftOutByUser = state ? excluded.filter((id) => !state.cases.some((c) => c.autoid === id)) : [];
     for (const d of [...dispatches, ...unsent]) for (const item of (plans.get(d.plan_run)!.run.items as unknown[]) ?? []) {
       const autoid = autoidOf(item); if (!autoid || !isRecord(item)) continue;
       const original = planOriginal(item); if (original) originals[autoid] = original;
@@ -667,8 +677,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       const sentAs = await sentWorkbooks(pipelineState as unknown as StateView), kept = await Promise.all(dispatches.map(async (d) => [d, await readFile(sentAs.get(d.run) ?? '').catch(() => null)] as const));
       if (kept.every(([d, bytes]) => bytes !== null && sha256(bytes) === d.sha256)) for (const [d, bytes] of kept) asItRan.set(d.run, bytes!);
     }
-    const inputsOf = (plan: RunInputs) => ({ run: plan.run, result: plan.result, submission: plan.submission, contract: plan.originals.contract, profile: plan.originals.profile, inventory: plan.originals.inventory });
-    const recipesOf = (plan: RunInputs) => satisfiedRecipes(inputsOf(plan));
     const workbookBindings = new Map<string, { sha256: string; autoids: string[] }>();
     for (const dispatch of [...dispatches, ...unsent]) {
       let binding = workbookBindings.get(dispatch.plan_run);
@@ -731,13 +739,14 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const setAside = dispatches.filter((d) => state?.whole_aside?.includes(d.run));
     // Every plan that passes has passed by now. Of a case that ended without a solution though an analysis laid its failure on the device, the report says whether passed plans of its kind make settings that its own does not (functions/open-settings.ts).
     // Which ones is written into no file: the last reply has them (pipeline.ts left-open).
-    const other: NonNullable<ReportInput['other_settings']> = {}, counted: NonNullable<ReportInput['counted']> = {}, notAgain: NonNullable<ReportInput['not_again']> = {}, unsettled: string[] = [];
+    const other: NonNullable<ReportInput['other_settings']> = {}, counted: NonNullable<ReportInput['counted']> = {}, notAgain: NonNullable<ReportInput['not_again']> = {}, unanswered: NonNullable<ReportInput['unanswered']> = {}, unsettled: string[] = [];
     for (const [c, open] of state ? await openAtEnd(state) : []) if (open?.length !== 0) other[c.autoid] = open === null ? null : true;
     for (const c of state?.cases ?? []) if (c.stage === 'excluded') {
       if (c.not_again !== undefined) notAgain[c.autoid] = notAgainWords(c.not_again);
       const shown = leftAsDefect(c.excluded) ? undefined : await countOf(state!, c), count = leftUnsolved(c.excluded) ? shown : undefined;
       // It is out for another reason, and the runs of its last plan have not settled what an analysis laid on the device: a single pass is no pass there either.
       if (leftUnsolved(c.excluded) || c.again !== undefined || shown && comesNext(shown) !== 'passed') unsettled.push(c.autoid);
+      if (leftUnsolved(c.excluded) && await blindFinding(state!, c)) unanswered[c.autoid] = true;
       if (count) counted[c.autoid] = { runs: count.defect.runs, failed: count.defect.failed, ...(count.defect.runs_in_all === undefined ? {} : { runs_in_all: count.defect.runs_in_all }), complete: count.complete };
     }
     // What the compile ended as a defect of the device, with what its runs showed (functions/device-defect.ts).
@@ -918,8 +927,9 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       const gaps = found.gaps.filter((gap) => gap.requirement !== 'workbook_verified');
       return gaps.length ? { ...found, gaps, attributions: [...new Set(gaps.flatMap((gap) => gap.attribution ? [gap.attribution] : []))] } : undefined;
     };
-    // The cases the pipeline stopped and left out before a plan of theirs was accepted: its state file is the record.
-    const unwritten = new Set<string>([...left.keys()].filter((autoid) => !compiledIds.has(autoid)));
+    // The cases the pipeline stopped and left out before a plan of theirs was accepted: its state file is the record. So it is of one whose workbooks the Hub made no job of, whatever it is out for: it can have left for something else since.
+    const hadJob = new Set([...dispatches, ...unsent.filter((one) => one.job !== undefined)].flatMap((d) => d.items));
+    const unwritten = new Set<string>([...[...left.keys()].filter((autoid) => !hadJob.has(autoid)), ...leftOutByUser]);
     const byHand = new Map((state?.cases ?? []).flatMap((c) => { const words = c.stage === 'excluded' ? defectWritten(c.excluded) : undefined; return words === undefined ? [] : [[c.autoid, words] as const]; }));
     const settled = closeUnrun(closed.cases.map(outcome => ({ ...outcome, ...(byHand.has(outcome.autoid) ? { written: byHand.get(outcome.autoid)! } : {}), ...(outcome.status !== 'accepted' && everRan(made?.runs[outcome.autoid]) ? { runs: made!.runs[outcome.autoid]! } : {}), ...(made?.ran_before[outcome.autoid] ? { ran_before: made.ran_before[outcome.autoid] } : {}), ...(made?.said_before[outcome.autoid] ? { said_before: made.said_before[outcome.autoid] } : {}), ...(made?.ended[outcome.autoid] ? { ended: made.ended[outcome.autoid] } : {}), ...(made?.passed_too[outcome.autoid] ? { passed_too: made.passed_too[outcome.autoid] } : {}), ...(made?.claims_by_program[outcome.autoid] ? { claims_by_program: made.claims_by_program[outcome.autoid] } : {}), ...(basisFor(outcome) ? { basis: basisFor(outcome) } : {}) })), facts, notes, conflictGround, unwritten, made?.rulings, made?.unsupported, defects, made?.ends);
     assembly.cases = asCounted(settled.cases).map(outcome => {
@@ -992,7 +1002,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const later_reads = Object.fromEntries(assembly.cases.flatMap((c): Array<[string, LaterRead[]]> => { const run = c.status === 'accepted' ? c.history.findLast((h) => h.verdict === 'pass')?.run : undefined, reads = run === undefined ? undefined : later.get(auditKey(run, c.autoid)); return reads ? [[c.autoid, reads]] : []; }));
     const advice = Object.fromEntries((state?.cases ?? []).flatMap((c) => (c.audit_advice === undefined ? [] : [[c.autoid, c.audit_advice] as const]))), wentBack = Object.fromEntries((state?.cases ?? []).flatMap((c) => (c.went_back === undefined ? [] : [[c.autoid, c.went_back] as const])));
     const leftOpen = await unsettledOf((state?.cases ?? []).filter((c) => inScope.includes(c.autoid)));
-    const input: ReportInput = { judge, ...(Object.keys(leftOpen).length ? { unsettled: leftOpen } : {}), ...(Object.keys(advice).length ? { audit_advice: advice } : {}), ...(Object.keys(wentBack).length ? { went_back: wentBack } : {}), ...(Object.keys(auditSaid).length ? { audit_said: auditSaid } : {}), ...(Object.keys(absentIn).length ? { absent_only: absentIn } : {}), ...(Object.keys(uncheckedIn).length ? { undo_unchecked: uncheckedIn } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(made && Object.keys(made.failed_before).length ? { failed_before: made.failed_before } : {}), ...(Object.keys(other).length ? { other_settings: other } : {}), ...(Object.keys(counted).length ? { counted } : {}), ...(Object.keys(notAgain).length ? { not_again: notAgain } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(later_reads).length ? { later_reads } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(disagreements).length ? { disagreements } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(whole === undefined ? {} : { whole }) };
+    const of_map = ofMap(primaryMeta?.run);
+    const input: ReportInput = { judge, ...(of_map === undefined ? {} : { of_map }), ...(Object.keys(leftOpen).length ? { unsettled: leftOpen } : {}), ...(Object.keys(advice).length ? { audit_advice: advice } : {}), ...(Object.keys(wentBack).length ? { went_back: wentBack } : {}), ...(Object.keys(auditSaid).length ? { audit_said: auditSaid } : {}), ...(Object.keys(absentIn).length ? { absent_only: absentIn } : {}), ...(Object.keys(uncheckedIn).length ? { undo_unchecked: uncheckedIn } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(made && Object.keys(made.failed_before).length ? { failed_before: made.failed_before } : {}), ...(Object.keys(other).length ? { other_settings: other } : {}), ...(Object.keys(unanswered).length ? { unanswered } : {}), ...(Object.keys(counted).length ? { counted } : {}), ...(Object.keys(notAgain).length ? { not_again: notAgain } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(later_reads).length ? { later_reads } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(disagreements).length ? { disagreements } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded: leftOutByUser, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(whole === undefined ? {} : { whole }) };
     // delivery-input.json is the report input as it is now, with the artifacts it will be listed with: a final step over several scopes reads it back (assemble-scopes.ts).
     input.artifacts = [...outputs.map(output => output.name), ...WRITTEN_REPORT_FILES, ...(args['keep-input'] === undefined ? [] : [REPORT_FILES.input])];
     const keptInput = args['keep-input'] === undefined ? null : keptInputBytes(input);
@@ -1005,6 +1016,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const summary = {
       schema: 'case-delivery@1', generator: GENERATOR, name: input.name, generated_at: now().toISOString(), build: input.build, judge, judge_line: JUDGE_LINE, totals: assembly.totals,
       progress,
+      ...(of_map === undefined ? {} : { mind_map: of_map }),
       verdict_summary: assemblyVerdictSummary(assembly.cases, input),
       ...(scopeSummary ? {
         scope: { source: 'hub_run_parameters', words: scopeSummary.words, cases: scopeSummary.cases },

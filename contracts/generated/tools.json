@@ -115,6 +115,28 @@
               "fix": {
                 "type": "string"
               },
+              "english": {
+                "description": "message, fix and missing in English, where they stand beside it in Chinese; an answer to a model has the English in their place and not this field",
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "fix": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "missing": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "message"
+                ],
+                "additionalProperties": {}
+              },
               "recommendation_warrant": {
                 "description": "the versioned component deciding this recommendation, independent of the error claim warrant",
                 "type": "string",
@@ -1083,6 +1105,11 @@
             "observations"
           ],
           "additionalProperties": {}
+        },
+        "context_unread": {
+          "description": "The bookings and the builds on the devices could not be read, so context is absent and not empty; the reason is in the call log of the Hub",
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -1178,7 +1205,7 @@
               "type": "string",
               "maxLength": 2000,
               "pattern": "^\\/(?:(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*)?$",
-              "description": "Knowledge tree path in canonical text, as the Hub writes it (percent escapes kept verbatim); / is the root"
+              "description": "Tree path of the team directory"
             },
             "client_key": {
               "type": "string",
@@ -1204,7 +1231,7 @@
           "pattern": "^[A-Za-z0-9+/]*={0,2}$",
           "contentEncoding": "base64",
           "contentMediaType": "application/octet-stream",
-          "description": "The file to upload. Give the local path; the client sends the file bytes."
+          "description": "The file to upload: its local path in a client that sends the file itself, its content in base64 in any other client."
         },
         "share_entry": {
           "description": "Submit one caller-owned verified entry to team knowledge; optional team_path chooses the team directory, otherwise the personal path; records the target and returns a merged/rejected receipt without an approval queue",
@@ -1218,7 +1245,7 @@
               "type": "string",
               "maxLength": 8192,
               "pattern": "^\\/(?:(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*)?$",
-              "description": "Knowledge tree path in canonical text, as the Hub writes it (percent escapes kept verbatim); / is the root"
+              "description": "Tree path of the entry, as the Hub wrote it"
             },
             "entry": {
               "type": "string",
@@ -1228,7 +1255,7 @@
               "type": "string",
               "maxLength": 8192,
               "pattern": "^\\/(?:(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*)?$",
-              "description": "Knowledge tree path in canonical text, as the Hub writes it (percent escapes kept verbatim); / is the root"
+              "description": "Tree path of the team directory"
             }
           },
           "required": [
@@ -1250,7 +1277,7 @@
               "type": "string",
               "maxLength": 8192,
               "pattern": "^\\/(?:(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*)?$",
-              "description": "Knowledge tree path in canonical text, as the Hub writes it (percent escapes kept verbatim); / is the root"
+              "description": "Tree path of the entry, as the Hub wrote it"
             },
             "entry": {
               "type": "string",
@@ -1260,7 +1287,7 @@
               "type": "string",
               "maxLength": 8192,
               "pattern": "^\\/(?:(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*)?$",
-              "description": "Knowledge tree path in canonical text, as the Hub writes it (percent escapes kept verbatim); / is the root"
+              "description": "Tree path of the team directory"
             }
           },
           "required": [
@@ -1471,6 +1498,28 @@
               },
               "fix": {
                 "type": "string"
+              },
+              "english": {
+                "description": "message, fix and missing in English, where they stand beside it in Chinese; an answer to a model has the English in their place and not this field",
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "fix": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "missing": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "message"
+                ],
+                "additionalProperties": {}
               },
               "recommendation_warrant": {
                 "description": "the versioned component deciding this recommendation, independent of the error claim warrant",
@@ -2567,6 +2616,28 @@
               },
               "fix": {
                 "type": "string"
+              },
+              "english": {
+                "description": "message, fix and missing in English, where they stand beside it in Chinese; an answer to a model has the English in their place and not this field",
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "fix": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "missing": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "message"
+                ],
+                "additionalProperties": {}
               },
               "recommendation_warrant": {
                 "description": "the versioned component deciding this recommendation, independent of the error claim warrant",
@@ -5123,6 +5194,80 @@
             "additionalProperties": {}
           }
         },
+        "done": {
+          "description": "What the Hub did itself when it accepted the run, for a run that is done by that: there is nothing to verify",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notices": {
+          "description": "What the user has to know of the version that the run reads: a manual that is not published with his choices, the sources he set for it",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source_context": {
+          "description": "The sources that the run expected and does not have",
+          "type": "object",
+          "properties": {
+            "unavailable": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "external": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "expected",
+                      "subject",
+                      "artifact_under_verification",
+                      "reported_actual",
+                      "republished",
+                      "hint",
+                      "request_text"
+                    ]
+                  }
+                },
+                "required": [
+                  "external",
+                  "role"
+                ],
+                "additionalProperties": {}
+              },
+              "description": "The objects of other systems that could not be read when the run was opened"
+            },
+            "gaps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ],
+                "additionalProperties": {}
+              },
+              "description": "What the function of the workflow that names the expected sources reported"
+            }
+          },
+          "required": [
+            "unavailable",
+            "gaps"
+          ],
+          "additionalProperties": {}
+        },
         "local_tools": {
           "description": "the tools/ files of the pack this run froze; absent when it ships none. An answer-level fact: the run record itself never changes",
           "type": "object",
@@ -5209,7 +5354,7 @@
   {
     "name": "get_nodes",
     "title": "Read knowledge nodes",
-    "description": "Read a permitted pack file with pack, pack_space and file, or personal/team knowledge nodes and immutable references. Without run, search and scope find visible knowledge as leads. With run, search is rejected: read exact addresses from the frozen versions. upload_file with personal_entry stores a caller-authored note or verified entry. Use call_query with exact original arguments to check your own long start_run or get_nodes call without rerunning it. Use observability to list retained Hub calls or inspect their trace steps and usage.",
+    "description": "Read a permitted pack file with pack, pack_space and file, or personal/team knowledge nodes and immutable references. Without run, search finds visible knowledge as leads, in a scope or below paths. With run, search is rejected: read exact addresses from the frozen versions. upload_file with personal_entry stores a caller-authored note or verified entry. Use call_query with exact original arguments to check your own long start_run or get_nodes call without rerunning it. Use observability to list retained Hub calls or inspect their trace steps and usage.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -5365,7 +5510,7 @@
           ]
         },
         "search": {
-          "description": "Full-text knowledge search without run only; results are leads, never task evidence",
+          "description": "Full-text knowledge search without run only; results are leads, never task evidence. The text of an entry does not name its version, its path does: paths keeps a search to one version",
           "type": "string",
           "minLength": 1,
           "maxLength": 200
@@ -5391,7 +5536,7 @@
           "pattern": "^[0-9a-f]{64}$"
         },
         "paths": {
-          "description": "Subtrees to read: node paths copied verbatim from get_nodes or from a tree reference, for example / or /commands/show",
+          "description": "Subtrees to read: node paths copied verbatim from get_nodes or from a tree reference, for example / or /commands/show. With search: only the entries at or below these paths are searched. The path of an entry names its product and version line, its text does not",
           "maxItems": 256,
           "type": "array",
           "items": {
@@ -5511,6 +5656,28 @@
               },
               "fix": {
                 "type": "string"
+              },
+              "english": {
+                "description": "message, fix and missing in English, where they stand beside it in Chinese; an answer to a model has the English in their place and not this field",
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "fix": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "missing": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "message"
+                ],
+                "additionalProperties": {}
               },
               "recommendation_warrant": {
                 "description": "the versioned component deciding this recommendation, independent of the error claim warrant",
@@ -6189,7 +6356,7 @@
           "additionalProperties": {}
         },
         "warnings": {
-          "description": "Unavailable knowledge search scopes omitted from the matches; never claim a complete search while warnings are present",
+          "description": "What was asked for and is not in the answer: a path that is not there or may not be read, a part of the knowledge that was not read or searched. Never claim a complete read or search while warnings are present",
           "maxItems": 100,
           "type": "array",
           "items": {
@@ -6204,6 +6371,28 @@
               },
               "fix": {
                 "type": "string"
+              },
+              "english": {
+                "description": "message, fix and missing in English, where they stand beside it in Chinese; an answer to a model has the English in their place and not this field",
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "fix": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "missing": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "message"
+                ],
+                "additionalProperties": {}
               },
               "recommendation_warrant": {
                 "description": "the versioned component deciding this recommendation, independent of the error claim warrant",
@@ -6383,6 +6572,7 @@
           }
         },
         "matches": {
+          "description": "One page of what a search found. coverage has the entries listed up to this page (examined) and all that were found (total, absent while a part was not searched); its note names each version line and space that was searched, with the number of entries found there",
           "type": "array",
           "items": {
             "type": "object",
@@ -15088,10 +15278,6 @@
               },
               "feeding_complete": {
                 "type": "boolean"
-              },
-              "feeding_structure": {
-                "description": "The knowledge-structure@1 contract document (the feeding shapes beside seedlings, kb-feeding), returned on the root path `/` so the model reads the one shape it may feed against; not part of the root digest",
-                "type": "string"
               }
             },
             "required": [
@@ -15351,11 +15537,16 @@
         "text": {
           "type": "string",
           "minLength": 1,
-          "description": "The exact value or quotation to resolve, copied verbatim"
+          "description": "The command, quotation or reference to check, copied verbatim"
         },
         "expect": {
-          "description": "What it should resolve to, for example command or quotation",
-          "type": "string"
+          "description": "What text is: a command, a quotation from a source, or a reference. The words to check go into text. When omitted, all three are tried",
+          "type": "string",
+          "enum": [
+            "command",
+            "quotation",
+            "reference"
+          ]
         }
       },
       "required": [
@@ -15427,6 +15618,28 @@
               },
               "fix": {
                 "type": "string"
+              },
+              "english": {
+                "description": "message, fix and missing in English, where they stand beside it in Chinese; an answer to a model has the English in their place and not this field",
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "fix": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "missing": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "message"
+                ],
+                "additionalProperties": {}
               },
               "recommendation_warrant": {
                 "description": "the versioned component deciding this recommendation, independent of the error claim warrant",
@@ -16419,6 +16632,28 @@
               "fix": {
                 "type": "string"
               },
+              "english": {
+                "description": "message, fix and missing in English, where they stand beside it in Chinese; an answer to a model has the English in their place and not this field",
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "fix": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "missing": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "message"
+                ],
+                "additionalProperties": {}
+              },
               "recommendation_warrant": {
                 "description": "the versioned component deciding this recommendation, independent of the error claim warrant",
                 "type": "string",
@@ -16807,6 +17042,28 @@
                   },
                   "fix": {
                     "type": "string"
+                  },
+                  "english": {
+                    "description": "message, fix and missing in English, where they stand beside it in Chinese; an answer to a model has the English in their place and not this field",
+                    "type": "object",
+                    "properties": {
+                      "message": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "fix": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "missing": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "message"
+                    ],
+                    "additionalProperties": {}
                   },
                   "recommendation_warrant": {
                     "description": "the versioned component deciding this recommendation, independent of the error claim warrant",
@@ -24341,6 +24598,17 @@
                           "text": {
                             "type": "string"
                           },
+                          "english": {
+                            "description": "What text says, in English, where the check gave it",
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "pointer": {
+                            "description": "Where the claim stands, as in the result",
+                            "type": "string",
+                            "maxLength": 8192,
+                            "pattern": "^(?:\\/(?:[^~/]|~[01])*)*$"
+                          },
                           "verdict": {
                             "type": "string",
                             "enum": [
@@ -24473,8 +24741,8 @@
               "text": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 800,
-                "description": "What happened or what is missing, in the user language"
+                "maxLength": 4000,
+                "description": "What happened or what is missing"
               }
             },
             "required": [

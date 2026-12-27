@@ -15,9 +15,11 @@ import { isRecord } from './text.ts';
 export const MAX_WHOLE_RUNS = 3;
 /** Whether there is no further run of all cases after one that did not pass. This is the one place that says so: a limit by the time on the devices takes the place of the number here. */
 export const lastWholeRun = (whole: Pick<WholeRun, 'n'>): boolean => whole.n >= MAX_WHOLE_RUNS;
+/** Whether there was no run of all cases for the one reason that the Hub gave no judgement of their records: a later launch asks it once more before it delivers. */
+export const unjudgedTogether = (whole: Pick<WholeRun, 'n' | 'result' | 'why'>): boolean => whole.n === 0 && whole.result === 'none' && whole.why?.kind === 'unjudged';
 /** Why the batches are delivered, or some of them, each in the workbook in which it passed as a whole. `time`: one would take longer than a job may, `seconds` with the fifth more, and `more` than that where it is not known how long one of them took. `cut`: the executor ended the whole run at its time limit. `refused`: the Hub did not judge
  * the workbook of all cases correct, or opened no run for it. `unsent`: it never reached the devices; until 3.46 that ended the run of all cases. `workbooks`: how many it takes to hold the cases, where one does not. */
-export type NotWhole = { kind: 'time'; seconds: number; limit: number; workbooks?: number; more?: true } | { kind: 'cut'; limit: number } | { kind: 'rows' } | { kind: 'refused' | 'unsent'; said: string };
+export type NotWhole = { kind: 'time'; seconds: number; limit: number; workbooks?: number; more?: true } | { kind: 'cut'; limit: number } | { kind: 'rows' } | { kind: 'refused' | 'unjudged' | 'unsent'; said: string };
 /**
  * Where a case that goes into a whole run had passed before: the returns of that run, the part of its batch, and a copy of its plan. `before`: that was under an earlier version of the pack. `part` is the workbook of the whole run it
  * goes into, and `alone` says that no other batch is in that one.
@@ -152,7 +154,7 @@ export function whyDelivered(whole: WholeRun, workbooks: number, name: (k: strin
   if (workbooks < 2) return undefined;
   const { why, passed } = whole, books = wholeBooks(whole), ruled = Object.keys(whole.ruled ?? {}).filter(delivered), missed = `${whole.missed.length ? `合在一起执行时没有通过的用例：${whole.missed.map(name).join('、')}。` : ''}${ruled.length ? `其中用户认定是设备缺陷的：${ruled.map(name).join('、')}。它们分开执行时通过，照常交付。` : ''}`;
   if (whole.result === 'failed' && why?.kind !== 'cut') {
-    const then = why?.kind === 'refused' ? '；再合成的 Excel 没有通过检查' : why?.kind === 'unsent' ? '；再合成的 Excel 没有发到设备' : '';
+    const then = why?.kind === 'refused' ? '；再合成的 Excel 没有通过检查' : why?.kind === 'unjudged' ? '；再合成的 Excel，Hub 两次都没有给出检查结论' : why?.kind === 'unsent' ? '；再合成的 Excel 没有发到设备' : '';
     return `把${together(books)}执行了 ${whole.not_passed ?? 0} 次，${passed ? `只有 ${passed} 份全部通过` : '没有一次全部通过'}${then}。${passed ? '其余用例' : ''}交付的是分开执行时通过的 Excel。${why?.kind === 'time' ? whyNotWhole(why) : ''}${missed}`;
   }
   if (why) return `${whyNotWhole(why, books)}${missed}`;
@@ -170,6 +172,7 @@ export function whyNotWhole(why: NotWhole, books = 1): string {
     }
     case 'cut': return `${together(books)}执行时，${books > 1 ? '有的' : ''}到了这套测试环境一次执行的时限 ${within(why.limit)} 分钟还没有执行完。`;
     case 'rows': return ONE_IS_FULL;
+    case 'unjudged': return books > 1 ? `${together(books)}以后，有的 Hub 两次都没有给出检查结论，没有执行。` : 'Hub 两次都没有给出全部用例合在一起的检查结论，所以没有合在一起执行。';
     case 'refused': case 'unsent': { const what = why.kind === 'refused' ? '没有通过检查' : '没有发到设备'; return books > 1 ? `${together(books)}以后，有的${what}，没有执行。` : `全部用例合在一起的 Excel ${what}，所以没有合在一起执行。`; }
   }
 }

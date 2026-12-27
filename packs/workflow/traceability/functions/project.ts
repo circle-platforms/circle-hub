@@ -105,7 +105,7 @@ export function projectItems(input: unknown, limits: Partial<ProjectLimits> = {}
     warnings.push({ code: `${PACK}.view_truncated`, message: `缺陷索引视图被截断：只有列出的 ${Object.keys(defects.keys).length} 个缺陷进入矩阵（视图声明共 ${defects.total_keys} 个）` });
   }
   if (cases.truncated) {
-    warnings.push({ code: `${PACK}.view_truncated`, message: `用例索引视图被截断：只有列出的用例进入矩阵，“未追溯”的缺陷可能比结果里更多` });
+    warnings.push({ code: `${PACK}.view_truncated`, message: `用例索引视图被截断：只有列出的用例进入矩阵，“未追溯”的缺陷实际可能比结果里少` });
   }
 
   const source = defects.digest;

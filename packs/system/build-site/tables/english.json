@@ -1,0 +1,13 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "构建站的只读系统包：索引页、导航页、列表页和列表页链接的文件（命令树、修复缺陷清单）": "Read-only system pack of the build site: the index page, the navigation pages, the listing pages and the files that the listing pages link (command trees, lists of fixed defects)",
+    "构建站的只读访问（匿名、明文 HTTP、页面多为 ISO-8859-1）：索引页、导航页和列表页读作 buildsite:listing:<页面名>（index 指资源设置 index_page 里配置的索引页），列表页链接的文件读作 buildsite:file:<链接>（命令树 XML、修复缺陷清单 HTML）。只有读路由，没有写路由。": "Read-only access to the build site (anonymous, plain HTTP, most pages in ISO-8859-1). The index page, a navigation page or a listing page is read as buildsite:listing:<page name>. The page name index stands for the index page that the resource setting index_page configures. A file that a listing page links is read as buildsite:file:<link> (a command tree in XML, a list of fixed defects in HTML). There are only read routes. There is no write route.",
+    "构建站上列表页所在的目录：页面读作 <基础地址>/<页面名>.html，文件按页面上的链接读（必须在基础地址之下）": "The directory on the build site that has the listing pages. A page is read as <base address>/<page name>.html. A file is read by its link on the page. The link must lead to a place below the base address",
+    "基础地址下的一个页面（索引页、导航页或列表页）": "One page below the base address (the index page, a navigation page or a listing page)",
+    "列表页链接的 XML 文件（命令树）": "An XML file that a listing page links (a command tree)",
+    "列表页链接的 HTML 文件（修复缺陷清单）": "An HTML file that a listing page links (a list of fixed defects)",
+    "一个页面：索引页（index）、导航页或列表页，按页面名读": "One page, read by its page name: the index page (page name index), a navigation page or a listing page",
+    "列表页链接的一个文件，按链接读（.xml 读作 XML，.html 读作网页）": "One file that a listing page links, read by its link (.xml is read as XML, .html as a web page)"
+  }
+}

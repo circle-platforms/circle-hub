@@ -2,6 +2,7 @@
 // directory), but every command that would download or install something, or change a service, is a stand-in that only writes
 // down that it was called and fails. A run therefore shows what the installer tried to do without doing any of it, and an
 // installer that goes past a refusal it should have made leaves a line in `attempts()`. No network is reached.
+import '../../../../hub/testing/own-folder.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';

@@ -4,7 +4,6 @@
 // invented and addresses are from 192.0.2.0/24.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { labelOf } from '../../../contracts/generated/vocabulary.ts';
 import { localMinute } from './occupancy-text.ts';
 import { AutomationPlatformStore } from './store.ts';
 import type { AutomationBedInventory, CallerIdentity, StoredBedRecord } from './types.ts';
@@ -45,7 +44,7 @@ function scene() {
 }
 
 /** The line of a listing that names an environment. */
-const lineOf = (text: string, bed: string): string => text.split('\n').find((line) => line.startsWith(bed + '：')) ?? '';
+const lineOf = (text: string, bed: string): string => text.split('\n').find((line) => line.startsWith(bed + ': ')) ?? '';
 
 test('target builds cover every dispatch device, including for partial selection and an existing booking', async () => {
   const need = { target_build: 'Rel_SYN_1' };
@@ -94,8 +93,7 @@ describe('a member who holds the environment and asks for it again is handed his
     assert.equal(again.data.booking_id, booking);
     assert.equal(again.data.already_held, true);
     assert.equal(again.data.holder, '成员乙');
-    assert.equal(again.text, '当前账户已经预订着环境 bed-a（预订号 ' + booking + '，自 ' + localMinute(String(first.data.since)) + ' 起）：这次沿用这一份，没有再订。');
-    assert.doesNotMatch(again.text, /已被占用|force_release/);
+    assert.equal(again.text, 'You hold the environment bed-a already (booking ' + booking + ', since ' + localMinute(String(first.data.since)) + '). That booking stands, and nothing was booked again.');
     assert.equal(store.getRaw('bed-a')?.occupancy?.booking_id, booking, 'still the same booking');
     assert.equal(store.getRaw('bed-a')?.occupancy?.since, first.data.since, 'and the time he took it is not moved');
     assert.deepEqual(store.auditLog.filter((entry) => entry.action === 'acquire').map((entry) => entry.detail.booking_id), [booking], 'one booking was made, and asking again is not another');
@@ -138,7 +136,7 @@ describe('a member who holds the environment and asks for it again is handed his
     const other = await store.acquireAsync(HOLDER, { bed_id: 'bed-a', booking_id: 'run_chosen_2' });
     assert.equal(other.ok, false);
     assert.equal(other.ok ? '' : other.code, 'invalid_parameters');
-    assert.match(other.text, /^参数无效：/);
+    assert.match(other.text, /^Invalid parameters: /);
     assert.ok(other.text.includes('run_chosen_1'), 'it says which booking he holds');
     assert.equal(store.getRaw('bed-a')?.occupancy?.booking_id, 'run_chosen_1');
   });
@@ -151,9 +149,7 @@ describe('a member who holds the environment and asks for it again is handed his
     const gap = await store.acquireAsync(HOLDER, { bed_id: 'bed-a', need: { devices: { dut: 3 } } });
     assert.equal(gap.ok, false);
     assert.equal(gap.ok ? '' : gap.code, 'invalid_parameters');
-    assert.match(gap.text, /能力不足/);
-    assert.match(gap.text, new RegExp('仍预订着它（预订号 ' + booking + '）'));
-    assert.doesNotMatch(gap.text, /未占用环境/, 'he does hold it: the refusal does not say that nothing is held');
+    assert.match(gap.text, new RegExp('does not fit the need: .* You still hold it \\(booking ' + booking + '\\)'), 'he does hold it, and the refusal says so');
     assert.equal(gap.ok ? undefined : gap.data?.booking_id, booking);
     assert.equal(store.getRaw('bed-a')?.occupancy?.booking_id, booking, 'the booking was not touched');
     const cases = [
@@ -222,13 +218,12 @@ describe('what a member sees of the booking in a list and in a match', () => {
     const fits = store.match(HOLDER, { devices: { dut: 1 } });
     assert.ok(fits.ok, fits.text);
     assert.deepEqual(fits.data.own_bookings, [{ bed_id: 'bed-a', booking_id: booking, since, eligible: true }]);
-    assert.match(fits.text, new RegExp('当前账户已预订着：bed-a（预订号 ' + booking + '，自 ' + localMinute(since) + ' 起，能力符合，直接沿用这份预订，不用再订）'));
+    assert.match(fits.text, new RegExp('Your bookings: bed-a \\(booking ' + booking + ', since ' + localMinute(since) + '; it fits: use it, and do not book again\\)'));
     assert.equal(fits.data.available_count, 0, 'the count of what is free is what it was: his own booking is not free');
     const misfit = store.match(HOLDER, { devices: { dut: 3 } });
     assert.ok(misfit.ok, misfit.text);
     assert.deepEqual(misfit.data.own_bookings, [{ bed_id: 'bed-a', booking_id: booking, since, eligible: false }]);
-    assert.match(misfit.text, new RegExp('bed-a（预订号 ' + booking + '，自 .* 起，但能力不符合这次的需求）'));
-    assert.doesNotMatch(misfit.text, /直接沿用/);
+    assert.match(misfit.text, new RegExp('bed-a \\(booking ' + booking + ', since .*; it does not fit this need\\)'));
   });
 
   test('a match of a member who holds nothing says nothing of bookings; when nothing is free the occupied environments are told by who holds them and since when, as local time', async () => {
@@ -239,16 +234,14 @@ describe('what a member sees of the booking in a list and in a match', () => {
     const seen = store.match(COLLEAGUE);
     assert.ok(seen.ok, seen.text);
     assert.deepEqual(seen.data.own_bookings, []);
-    assert.doesNotMatch(seen.text, /已预订着/);
+    assert.doesNotMatch(seen.text, /Your bookings/);
     const since = '2026-11-29 16:00';
-    assert.match(seen.text, new RegExp('占用明细（无排队）：bed-a 由 成员乙 自 ' + since + ' 起占用（已持续 8100 秒）；bed-b 由 成员甲 自 ' + since + ' 起占用（已持续 8100 秒）'));
+    assert.match(seen.text, new RegExp('In use, and there is no queue: bed-a by “成员乙” since ' + since + ' \\(8100 seconds\\); bed-b by “成员甲” since ' + since + ' \\(8100 seconds\\)'));
     assert.doesNotMatch(seen.text, /T\d\d:\d\d:\d\d/, 'no instant in UTC with milliseconds');
   });
 });
 
 describe('the text of the list names each environment with its state, who holds it and since when', () => {
-  const AVAILABLE = labelOf('environment_state', 'available');
-  const IN_USE = labelOf('environment_state', 'in_use');
 
   test('one line each, in the words of the environment states; his own booking is said to be his own and the others are named', async () => {
     const { store, advance } = scene();
@@ -257,12 +250,12 @@ describe('the text of the list names each environment with its state, who holds 
     const other = store.listAnswer(COLLEAGUE);
     assert.ok(other.ok);
     assert.equal(other.data.count, 2, 'bed-a is his by a share, bed-b by his team; bed-c is nobody\'s but the owner\'s');
-    assert.equal(other.text.split('\n')[0], '当前账户能用的测试环境共 2 套：');
-    assert.equal(lineOf(other.text, 'bed-a'), 'bed-a：' + IN_USE + '，由 成员乙 占用，自 2026-11-29 16:00 起');
-    assert.equal(lineOf(other.text, 'bed-b'), 'bed-b：' + AVAILABLE + '，现在没有人占用');
+    assert.equal(other.text.split('\n')[0], '2 test environments that you may use:');
+    assert.equal(lineOf(other.text, 'bed-a'), 'bed-a: in use by “成员乙” since 2026-11-29 16:00.');
+    assert.equal(lineOf(other.text, 'bed-b'), 'bed-b: free.');
     const own = store.listAnswer(HOLDER);
     assert.ok(own.ok);
-    assert.equal(own.text, ['当前账户能用的测试环境共 1 套：', 'bed-a：' + IN_USE + '，是当前账户自己预订的，自 2026-11-29 16:00 起'].join('\n'));
+    assert.equal(own.text, ['1 test environment that you may use:', 'bed-a: in use by you since 2026-11-29 16:00.'].join('\n'));
     assert.doesNotMatch(own.text, /run_|usr_|192\.0\.2\./, 'no number and no address in the sentence: they are in the data');
     assert.equal(own.data.count, 1);
     assert.equal(Array.isArray(own.data.beds), true);
@@ -273,9 +266,7 @@ describe('the text of the list names each environment with its state, who holds 
     const none = store.listAnswer(OUTSIDER);
     assert.ok(none.ok);
     assert.equal(none.data.count, 0);
-    assert.match(none.text, /^当前账户现在没有能用的测试环境。/);
-    assert.match(none.text, /登记/);
-    assert.match(none.text, /分配/);
+    assert.match(none.text, /^There is no test environment that you may use\./);
     assert.doesNotMatch(none.text, /bed-/);
   });
 });
@@ -306,7 +297,7 @@ describe('a member is told about the holder of an environment only as far as his
     };
     store.seed(record);
   }
-  const SINCE = /自 .* 起|已持续|\d{4}-\d{2}-\d{2}|T\d\d:\d\d/;
+  const SINCE = / since | seconds|\d{4}-\d{2}-\d{2}|T\d\d:\d\d/;
 
   test('a list and a match show what is assigned to him or his team, with who holds it and since when, and not a word of the others', async () => {
     const { store } = scene();
@@ -322,7 +313,7 @@ describe('a member is told about the holder of an environment only as far as his
     const shown = store.listAnswer(COLLEAGUE);
     assert.ok(shown.ok);
     assert.deepEqual((shown.data.beds as Array<{ bed_id: string }>).map((bed) => bed.bed_id), ['bed-a', 'bed-b']);
-    assert.match(lineOf(shown.text, 'bed-a'), /由 成员甲 占用，自 2026-11-29 16:00 起/);
+    assert.match(lineOf(shown.text, 'bed-a'), /by “成员甲” since 2026-11-29 16:00/);
     assert.equal(shown.text.includes('bed-c'), false);
     const matched = store.match(COLLEAGUE);
     assert.ok(matched.ok);
@@ -349,7 +340,7 @@ describe('a member is told about the holder of an environment only as far as his
       assert.equal(refused.ok, false, what);
       assert.equal(refused.ok ? '' : refused.code, 'permission_denied', what);
       assert.match(refused.text, /成员甲/, what + ': whose it is');
-      assert.match(refused.text, /现在由 成员甲 占着/, what + ': who holds it');
+      assert.match(refused.text, /held by “成员甲”/, what + ': who holds it');
       assert.doesNotMatch(refused.text, SINCE, what + ': not since when, not for how long');
       assert.equal(JSON.stringify(refused.ok ? {} : refused.data ?? {}).match(SINCE), null, what + ': nor in the data');
     }
@@ -362,7 +353,7 @@ describe('a member is told about the holder of an environment only as far as his
     const claiming = await store.registerAsync(COLLEAGUE, { inventory: inventory('bed-a') });
     assert.equal(claiming.ok, false);
     assert.equal(claiming.ok ? '' : claiming.code, 'permission_denied');
-    assert.match(claiming.text, /已归属 成员甲（正由 成员甲 自 .* 起占用）/);
+    assert.match(claiming.text, /belongs to “成员甲” already\. It is in use by “成员甲” since /);
   });
 
   test('an environment the Hub knows through executors and somebody holds: the member it is not given to is told who holds it and nothing more; the member it is given to is told since when', async () => {
@@ -371,12 +362,12 @@ describe('a member is told about the holder of an environment only as far as his
     const stranger = await store.registerAsync(OUTSIDER, { inventory: inventory('declared-bed') });
     assert.equal(stranger.ok, false);
     assert.equal(stranger.ok ? '' : stranger.code, 'permission_denied');
-    assert.match(stranger.text, /^无权限：/);
-    assert.match(stranger.text, /主人：管理员；现在由 成员乙 占着/);
+    assert.match(stranger.text, /^Permission denied: /);
+    assert.match(stranger.text, /owner “管理员”, held by “成员乙”/);
     assert.doesNotMatch(stranger.text, SINCE);
     const given = await store.registerAsync(COLLEAGUE, { inventory: inventory('declared-bed') });
     assert.equal(given.ok, false);
     assert.equal(given.ok ? '' : given.code, 'occupied');
-    assert.match(given.text, /成员乙 自 .* 起占用/);
+    assert.match(given.text, /by “成员乙” since /);
   });
 });

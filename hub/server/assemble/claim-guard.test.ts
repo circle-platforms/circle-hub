@@ -10,7 +10,7 @@ import { LeaseService } from '../../leases/api.ts';
 import { ExecutorRegistry } from '../../dispatch/api.ts';
 import { definition } from '../../dispatch/testing/definition.ts';
 import { openTestRecords } from '../../testing/records.ts';
-import { coveringExecutors, createClaimGuard, notGivenSentence, unassignedOwners } from './claim-guard.ts';
+import { coveringExecutors, createClaimGuard, notGiven, unassignedOwners } from './claim-guard.ts';
 
 async function world(t: import('node:test').TestContext) {
   const records = await openTestRecords();
@@ -36,7 +36,7 @@ test('a member who was not given the environment cannot register its name, and s
   await w.records.authorizations.assignResource(w.admin, w.executor.id, w.friend.id);
   const refused = await w.claim(w.member, 'synthetic-bed');
   assert.ok(!refused.ok && refused.code === 'LEASE_UNAVAILABLE');
-  assert.equal(refused.message, notGivenSentence('synthetic-bed'));
+  assert.equal(refused.message, notGiven('synthetic-bed').message);
   assert.deepEqual(await w.leases.registrations('bed/'), [], 'nothing was registered');
   assert.ok(!refused.message.includes(w.executor.id), 'the answer names no executor');
   // Without the registration the member owns no prefix: the rule that lets an owner assign an executor does not apply to him.
@@ -82,7 +82,7 @@ test('an executor an administrator registered and gave to nobody is not claimed 
   for (const who of [w.member, w.stranger]) {
     const refused = await w.claim(who, 'synthetic-bed');
     assert.ok(!refused.ok && refused.code === 'LEASE_UNAVAILABLE');
-    assert.equal(refused.message, notGivenSentence('synthetic-bed'));
+    assert.equal(refused.message, notGiven('synthetic-bed').message);
     assert.ok(!refused.message.includes(w.executor.id), 'the answer names no executor');
   }
   assert.deepEqual(await w.leases.registrations('bed/'), [], 'nothing was registered');
@@ -135,10 +135,10 @@ test('the binding flow keeps working: a member registers a new name, the executo
   const guard = createClaimGuard({ records: w.records, executors: w.registry });
   const again = { prefix: 'bed/fresh-bed/', declaredPrefix: 'bed/' };
   assert.equal(await guard({ ...again, owner: w.member.id, by: w.member.id }), null, 'he may use the executor, so claiming the name again passes');
-  assert.equal(await guard({ ...again, owner: w.friend.id, by: w.friend.id }), notGivenSentence('fresh-bed'), 'a colleague who was not given it is stopped');
+  assert.deepEqual(await guard({ ...again, owner: w.friend.id, by: w.friend.id }), notGiven('fresh-bed'), 'a colleague who was not given it is stopped');
   const colleague = await w.claim(w.friend, 'fresh-bed');
   assert.ok(!colleague.ok);
-  assert.equal(colleague.message, notGivenSentence('fresh-bed'));
+  assert.equal(colleague.message, notGiven('fresh-bed').message);
   assert.deepEqual((await w.leases.registrations('bed/')).map((row) => [row.prefix, row.owner]), [['bed/fresh-bed/', w.member.id]], 'the registration is still his alone');
   // Sharing is the assignment of the executor, which the owner makes: the colleague then may use it.
   await w.records.authorizations.assignResource(w.member, made.id, w.friend.id);
@@ -157,8 +157,8 @@ test('a disabled or unknown account claims nothing', async (t) => {
   const w = await world(t);
   await w.records.principals.setDisabled(w.admin, w.stranger.id, true);
   const guard = createClaimGuard({ records: w.records, executors: w.registry });
-  assert.match(String(await guard({ prefix: 'bed/free/', declaredPrefix: 'bed/', owner: w.stranger.id, by: w.stranger.id })), /不能登记环境/);
-  assert.match(String(await guard({ prefix: 'bed/free/', declaredPrefix: 'bed/', owner: 'usr_0123456789abcdefghjkmnpqrs', by: 'usr_0123456789abcdefghjkmnpqrs' })), /不能登记环境/);
+  assert.match((await guard({ prefix: 'bed/free/', declaredPrefix: 'bed/', owner: w.stranger.id, by: w.stranger.id }))?.message ?? '', /不能登记环境/);
+  assert.match((await guard({ prefix: 'bed/free/', declaredPrefix: 'bed/', owner: 'usr_0123456789abcdefghjkmnpqrs', by: 'usr_0123456789abcdefghjkmnpqrs' }))?.message ?? '', /不能登记环境/);
 });
 
 test('the administrator report lists the owners who were never given the executor that covers their prefix, and no one else', async (t) => {

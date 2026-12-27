@@ -58,7 +58,7 @@ test('a colleague is named by his name or by his number, and both give him the e
   assert.deepEqual(await w.sees(w.friend), []);
   const byName = await w.store.shareAsync(w.caller(w.owner), { bed_id: 'bed-x', target_kind: 'user', target_id: w.friend.name, op: 'grant' });
   assert.ok(byName.ok, byName.text);
-  assert.match(byName.text, new RegExp('已授权 用户 ' + w.friend.name + ' 使用环境 bed-x'));
+  assert.match(byName.text, new RegExp('bed-x is shared with the user “' + w.friend.name + '”'));
   assert.deepEqual(await w.sees(w.friend), ['bed-x']);
   assert.deepEqual(await w.sees(w.outsider), []);
   assert.ok((await w.store.shareAsync(w.caller(w.owner), { bed_id: 'bed-x', target_kind: 'user', target_id: w.friend.name, op: 'revoke' })).ok);
@@ -80,8 +80,8 @@ test('a name that is nobody\'s is refused as not existing and nothing is granted
     const told = await w.store.shareAsync(w.caller(w.owner), { bed_id: 'bed-x', ...(kind === undefined ? {} : { target_kind: kind }), target_id: '没有这个人', op: 'grant' });
     assert.ok(!told.ok, String(kind));
     assert.equal(told.code, 'not_found');
-    assert.match(told.text, /^不存在：没有叫 没有这个人 的/);
-    assert.match(told.text, /没有分享给任何人/);
+    assert.match(told.text, /^Not found: There is no .* called “没有这个人”/);
+    assert.match(told.text, /shared with nobody/);
   }
   assert.deepEqual(w.store.getRaw('bed-x')?.shared_users, []);
   assert.deepEqual(w.store.getRaw('bed-x')?.shared_teams, []);
@@ -93,7 +93,7 @@ test('a team is named by its name, and only its members see the environment', as
   await w.records.teams.add(w.admin, team.id, w.friend.id);
   const told = await w.store.shareAsync(w.caller(w.owner), { bed_id: 'bed-x', target_kind: 'team', target_id: '合成团队', op: 'grant' });
   assert.ok(told.ok, told.text);
-  assert.match(told.text, /已授权 团队 合成团队 使用环境 bed-x/);
+  assert.match(told.text, /bed-x is shared with the team “合成团队”/);
   // The member sees what his team was given: his identity carries his teams, as the Hub's own resolution of the token gives them.
   await w.store.refresh();
   assert.deepEqual(w.store.list({ ...w.caller(w.friend), teams: [team.id] }).map((bed) => bed.bed_id), ['bed-x']);
@@ -107,7 +107,7 @@ test('a name that is both a member and a team asks which; saying which settles i
   const asked = await w.store.shareAsync(w.caller(w.owner), { bed_id: 'bed-x', target_id: '甲乙同名', op: 'grant' });
   assert.ok(!asked.ok);
   assert.equal(asked.code, 'invalid_parameters');
-  assert.match(asked.text, /既是一位用户，又是一个团队/);
+  assert.match(asked.text, /is the name of a user and of a team/);
   assert.match(asked.text, /target_kind/);
   assert.deepEqual(w.store.getRaw('bed-x')?.shared_users, []);
   assert.ok((await w.store.shareAsync(w.caller(w.owner), { bed_id: 'bed-x', target_kind: 'user', target_id: '甲乙同名', op: 'grant' })).ok);
@@ -115,8 +115,8 @@ test('a name that is both a member and a team asks which; saying which settles i
   const onlyATeam = await w.records.teams.create(w.admin, '只有团队');
   const hint = await w.store.shareAsync(w.caller(w.owner), { bed_id: 'bed-x', target_kind: 'user', target_id: '只有团队', op: 'grant' });
   assert.ok(!hint.ok);
-  assert.match(hint.text, /没有叫 只有团队 的用户/);
-  assert.match(hint.text, /有一个团队叫这个名字/);
+  assert.match(hint.text, /There is no user called “只有团队”/);
+  assert.match(hint.text, /A team has this name/);
   assert.ok(onlyATeam.id.startsWith('tm_'));
 });
 
@@ -144,7 +144,7 @@ test('an environment the Hub knows through executors, given to a member, is in h
   assert.deepEqual(await w.sees(w.outsider), []);
   assert.deepEqual(await w.sees(w.owner), ['bed-x'], 'a member sees his own registrations and what he was given, not what was given to others');
   const listed = w.store.list(w.caller(w.friend))[0]!;
-  assert.deepEqual([listed.owner, listed.ips, listed.installed_builds], ['管理员', ['192.0.2.30', '192.0.2.31'], ['Rel_X_1']]);
+  assert.deepEqual([listed.owner, listed.ips, listed.installed_builds], ['an administrator', ['192.0.2.30', '192.0.2.31'], ['Rel_X_1']]);
   assert.deepEqual((await w.store.refresh(), w.store.list(w.caller(w.admin, true)).map((bed) => bed.bed_id)), ['bed-x', 'declared-bed'], 'an administrator sees all');
   // It goes away from the list when the Hub does not know it any more.
   w.scripted.known.length = 0;

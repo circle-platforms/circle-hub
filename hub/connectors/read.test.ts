@@ -700,11 +700,11 @@ test('the reader port retains the 404 manifest and returns a determined absence'
  const manifest=ReadManifest.parse(record!.body);assert.equal(manifest.external,result.id);assert.equal(manifest.result,'completed');assert.equal(manifest.error_code,null);assert.equal(manifest.requests.at(-1)?.status,404);
 });
 
-for (const refusals of [1, 2] as const) {
-  test(`a sandbox that cannot run the plan function ${refusals === 1 ? 'once is retried inside the Hub and the retry is noted' : 'twice ends in its own code whose fix does not blame the pack'} (decision 114)`, async (t) => {
+for (const [refusals, cause] of [[1, 'resident_observation_unavailable'], [2, 'resident_observation_unavailable'], [1, 'SANDBOX_TIMEOUT'], [2, 'SANDBOX_TIMEOUT']] as const) {
+  test(`a sandbox that does not run the plan function to its end (${cause}) ${refusals === 1 ? 'once is retried inside the Hub and the retry is noted' : 'twice ends in its own code, which may be asked again and whose fix does not blame the pack'} (decision 114)`, async (t) => {
     let refused = 0;
     const wrapped: PackFunctionRunner = async (_target, _input, kind) => {
-      if (kind === 'plan' && refused < refusals) { refused++; throw new SandboxError('SANDBOX_UNAVAILABLE', { reason: 'resident_observation_unavailable' }); }
+      if (kind === 'plan' && refused < refusals) { refused++; throw cause === 'SANDBOX_TIMEOUT' ? new SandboxError(cause, { limit: 'time' }) : new SandboxError('SANDBOX_UNAVAILABLE', { reason: cause }); }
       if (kind === 'plan') return { requests: [{ key: 'original', route: 'list', params: { path: 'spec' } }], done: true };
       return { artifacts: [{ name: 'content', media_type: 'text/plain', text: 'synthetic listing' }] };
     };
@@ -714,16 +714,25 @@ for (const refusals of [1, 2] as const) {
     const manifest = await w.k.records.store.get<{ reason: string | null; warnings: string[] }>((read as { manifest: string }).manifest);
     if (refusals === 1) {
       success(read);
-      assert.ok(manifest?.body.warnings.some((warning) => /第一次没能在沙箱里运行完（resident_observation_unavailable），服务内重试一次成功/.test(warning)), JSON.stringify(manifest?.body.warnings));
+      assert.ok(manifest?.body.warnings.some((warning) => warning.includes(`第一次没能在沙箱里运行完（${cause}），服务内重试一次成功`)), JSON.stringify(manifest?.body.warnings));
       return;
     }
     failure(read, /两次都没能在沙箱里运行完/);
     assert.equal(manifest?.body.reason, 'SANDBOX_UNAVAILABLE');
     const exit = readExit('SANDBOX_UNAVAILABLE').caller!;
+    assert.equal(exit.protocol, 'SOURCE_RETRYABLE');
     assert.equal(exit.message, 'Hub 的沙箱这次没能运行系统包函数（不是函数的错）');
     assert.doesNotMatch(exit.fix, /系统包负责人/);
   });
 }
+
+test('a function that used up its processor time failed by itself: it is not asked again, and the answer is a fault that stays', async (t) => {
+  let asked = 0;
+  const w = await world(t, { callFunction: async () => { asked++; throw new SandboxError('SANDBOX_TIMEOUT', { limit: 'cpu' }); } });
+  const read = await w.k.connectors.reader.read('manual:spec-search:sandbox-cpu', w.ctx);
+  failure(read, /FUNCTION_FAILED/);
+  assert.deepEqual([asked, readExit('FUNCTION_FAILED').caller!.protocol], [1, 'SOURCE_READ_FAILED']);
+});
 
 /** A record of the same bytes that a newer scanner wrote with a hit: the newest scanner's scans of the bytes decide (B02 R[4]). */
 async function newerScannerHit(w: World, artifact: SourceArtifact): Promise<void> {

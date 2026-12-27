@@ -12,7 +12,7 @@ import type { AnalysedRun, AskedCommand } from '../functions/analyst-task.ts';
 import { commandPath, nodeBlock, policyOf, type BriefKnowledge } from '../functions/authoring-brief.ts';
 import { plansIn, readPlaces } from '../functions/device-runs.ts';
 import type { DeviceCall } from '../functions/packet-facts.ts';
-import { lastManaged } from '../functions/last-round.ts';
+import { failedReplies, lastManaged } from '../functions/last-round.ts';
 import { callName, extractCaseDeviceEvidence, parsePriorPlanSnapshot, scriptHost, type DeviceReturnEvidence, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { isRecord } from '../functions/text.ts';
 import { deviceLineOf, hostShellOf } from '../functions/profile.ts';
@@ -92,13 +92,14 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const profile = await text(join(dirname(returns), 'plan-run', 'sources', 'profile.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null), allowed = isRecord(profile) && Array.isArray(profile.allowed) ? profile.allowed.filter(isRecord) : [], onHost: OnHost = hostShellOf({ allowed: allowed as never });
   const idle: OnHost = (object, method) => { const roles = Object.values(allowed.find((one) => one.object === object && one.method === method)?.parameters ?? {}).map(String); return roles.length > 0 && roles.every((role) => role === 'wait' || role.startsWith('cell_')); };
   const facts = callFacts(allowed as never, isRecord(record) ? record.command_policy : undefined), sent = plan ? planSent(plan.text, onHost, facts) : null;
-  let device_calls: DeviceCall[] = [], evidence: DeviceReturnEvidence | null = null, counted: NonNullable<FailurePacketInput['counted']> = [];
+  let device_calls: DeviceCall[] = [], evidence: DeviceReturnEvidence | null = null, counted: NonNullable<FailurePacketInput['counted']> = [], replies: NonNullable<FailurePacketInput['replies']> = [];
   try {
     evidence = extractCaseDeviceEvidence({ round: params.round, returnsIndex: index, caseIds: new Set([String(row.item)]), sessionTexts, logText: log?.text ?? null, logPath: log?.file ?? null, ...(params.markers ? { markers: params.markers } : {}), priorPlan: snapshot && { ...snapshot, planRun: typeof job.plan_run === 'string' ? job.plan_run : '' }, deviceLine: deviceLineOf({ allowed: allowed as never }), facts });
     if (snapshot && sessionTexts.size) counted = evidence?.counted?.map(({ expect, ...found }) => {
       const { text, quoteText = '', op, count, min, max, after, output } = snapshot!.expects[expect - 1]!;
       return { number: after === undefined ? `[block ${snapshot!.blocks.findIndex((block) => block.id === output) + 1}]` : `[${after}]`, check: { text: text || quoteText, op, count, min, max }, found };
     }) ?? [];
+    if (evidence && snapshot && log) replies = failedReplies(log.text, snapshot, evidence, sessionTexts);
     if (evidence && snapshot && sessionTexts.size) device_calls = deviceCalls(snapshot, evidence, onHost, idle, readPlaces(params.knowledge, policyOf(isRecord(record) ? record.command_policy : undefined)));
   } catch { /* The sessions are not those of this plan. */ }
   // The cases of this round whose failed check looks for the same text in the output of the same kind of command.
@@ -159,7 +160,7 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const rounds: PacketRound[] = (params.priorRounds ?? []).map((r) => ({ round: r.round, verdict: r.deviceEvidence?.verdict ?? 'no device verdict on record', ...(r.attribution ? { analysis: { kind: 'unconfirmed' as const, judged: r.attribution.judged, ...(r.attribution.cause ? { cause: r.attribution.cause } : {}), remedy: r.attribution.remedy } } : {}) }));
   const packet = buildFailurePacket({
     pack: params.pack, autoid: String(row.item), round: params.round, verificationRun: String(job.verification_run ?? index.run ?? ''), job: String(job.job ?? ''), verdict: String(row.verdict ?? ''),
-    log, sessions, rejected, basis, ...(notLookedFor === undefined ? {} : { not_looked_for: notLookedFor }), plan, sent, programs: snapshot?.texts ?? [], device_calls, counted, commands, batch: rows.length > 1 ? { of: rows.length - 1, failed: rows.filter((r) => r !== row && r.verdict !== 'pass').length, ...(sameCheck.length ? { same_check: sameCheck.slice(0, 12) } : {}) } : null, same_command: [...read.values()].filter((one) => one.failed.length + one.passed.length > 0), rounds,
+    log, sessions, rejected, basis, ...(notLookedFor === undefined ? {} : { not_looked_for: notLookedFor }), plan, sent, programs: snapshot?.texts ?? [], device_calls, counted, replies, commands, batch: rows.length > 1 ? { of: rows.length - 1, failed: rows.filter((r) => r !== row && r.verdict !== 'pass').length, ...(sameCheck.length ? { same_check: sameCheck.slice(0, 12) } : {}) } : null, same_command: [...read.values()].filter((one) => one.failed.length + one.passed.length > 0), rounds,
   });
   const problems = packetProblems(packet, (file) => { const at = inside(file); if (at === null) return null; try { return readFileSync(at, 'utf8'); } catch { return null; } });
   if (problems.length) return { skipped: problems.join('; ') };

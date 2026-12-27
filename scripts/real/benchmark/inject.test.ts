@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { getInterpreter } from '../../../hub/rules/api.ts';
+import { tagSpelling } from '../../../packs/workflow/case-review/functions/checks.ts';
+import { toStructureSubjects } from '../../../packs/workflow/case-review/functions/subject.ts';
+import { parseText, project, table } from '../../../packs/workflow/case-review/testing/test-support.ts';
+import { fixtureText } from '../../../tests/fixtures/mindmaps/index.ts';
 import { INJECT_KINDS, injectDefects, type MapNode, type MindMap } from './inject.ts';
 
 // Invented mind map: a document root, two groups, cases with tags and one expected result each; some negative.
@@ -106,4 +111,37 @@ test('negative removal uses exact declared resource values and preserves undecla
  const result=injectDefects(map,{documentId:'7',seed:1,counts:{remove_negative:1}});
  assert.deepEqual(result.map.root.children?.map(node=>node.data.resource),[['Negative'],['[negative]'],['负向']]);
  assert.equal(map.root.children?.length,4);
+});
+
+/** What the literal checks of case-review say of a map: the codes of the refutations of each case, by item id. */
+function literalCodes(map: MindMap): Map<string, string[]> {
+  const items = project(parseText(JSON.stringify(map)).model, '900103').items.map((item) => ({ ...item, location: `src:${'c'.repeat(64)}/kityminder@1/${item.location.selector}` }));
+  const subject = { subjects: toStructureSubjects(items) };
+  const structure = getInterpreter('structure@1');
+  assert.ok(structure);
+  const outcomes = [
+    ...['structure.json', 'structure-node-ids.json'].flatMap((name) => structure.run({ interpreter: 'structure@1', table: table(name), subject, context: { pack: 'case-review' } })),
+    ...tagSpelling({ subject }),
+  ].filter((outcome) => outcome.verdict === 'fail');
+  return new Map(items.map((item) => [item.id, [...new Set(outcomes.filter((outcome) => outcome.item === item.id).map((outcome) => String(outcome.code)))].sort()]));
+}
+
+test('the literal checks of case-review newly flag every structural defect put into a real-shaped map, and nothing for a second expected result', () => {
+  const whole = JSON.parse(fixtureText('review-150.km.json')) as MindMap;
+  const before = literalCodes(whole);
+  assert.ok([...before.values()].some((codes) => codes.length > 0), 'the untouched map has advisory findings of its own');
+  // Seed 8 places the defects on cases without a finding of the same code.
+  const five = injectDefects(whole, { documentId: '900103', seed: 8, counts: { duplicate_title: 1, empty_title: 1, bad_priority: 1, no_expected: 1, empty_expected: 1 } });
+  assert.deepEqual([five.shortfalls, five.truth.length], [[], 5]);
+  const after = literalCodes(five.map);
+  assert.equal(after.size, before.size + 1, 'the copy of duplicate_title is one case more');
+  for (const { kind, item } of five.truth) {
+    const fresh = after.get(item as string)?.filter((code) => !(before.get(item as string) ?? []).includes(code));
+    assert.ok(fresh && fresh.length > 0, `${kind} on ${item} is newly flagged`);
+  }
+  // tables/structure.json asks for at least one expected result and sets no upper bound.
+  const two = injectDefects(whole, { documentId: '900103', seed: 22, counts: { two_expected: 1 } });
+  assert.deepEqual([two.shortfalls, two.truth.map((defect) => defect.kind)], [[], ['two_expected']]);
+  const item = two.truth[0]!.item as string;
+  assert.deepEqual(literalCodes(two.map).get(item), before.get(item));
 });

@@ -78,7 +78,10 @@ interface BookingDiagnosis {
   missing_resources:number|null;
   declared_device_count:number|null;
 }
-export interface JobStatus { call_error_category?:CallErrorCategory|null; submission_verified?:boolean; booking?:BookingDiagnosis; error_code?:ActionBody['error_code']; member_missing_facts?:Array<{fact:string;next_action:string}>;device_return?:string;request_id?:string;rejection_stage?:string;not_sent?:boolean;report_pending?:boolean;qualifier_marks?:QualifierMark[]; admin_release?:ReleaseCheck[];admin_release_missing?:boolean; unprobed_devices?:Array<{index:number;type:string|null}>; unjudged?:Array<{step:string;seat?:string;check?:string;pointer?:string}>; failed_checks?:Array<{step:string;seat?:string;check?:string;missing_fact:string;next_action:string}>; failed_conditions?:Array<{pointer:string;operator:string}>; requests?:Array<{id:string;question_sha256:string|null;deadline:string|null}>; marks?:EffectMark[];disposition?:Disposition;decided_by?:string;decided_at?:string; rounds?: Array<{ round: number; verdict: Verdict; reason?: Reason }>; reason?: string; job: string; phase: string; outcome: EffectOutcome; frozen: boolean; result?: string; events: number; next_action?: string; missing_fact?: string; }
+/** What an unmet condition of the environment check read and what it asks for: for the administrator, whose command it is that shows it. */
+export interface ConditionReading {pointer:string;read:string;expected:string}
+const shortJson=(value:unknown):string=>{const text=value===undefined?'没有这一项':JSON.stringify(value);return text.length>400?`${text.slice(0,400)}…（共 ${text.length} 字符）`:text;};
+export interface JobStatus { call_error_category?:CallErrorCategory|null; submission_verified?:boolean; booking?:BookingDiagnosis; error_code?:ActionBody['error_code']; member_missing_facts?:Array<{fact:string;next_action:string}>;device_return?:string;request_id?:string;rejection_stage?:string;not_sent?:boolean;report_pending?:boolean;qualifier_marks?:QualifierMark[]; admin_release?:ReleaseCheck[];admin_release_missing?:boolean; condition_readings?:ConditionReading[]; unprobed_devices?:Array<{index:number;type:string|null}>; unjudged?:Array<{step:string;seat?:string;check?:string;pointer?:string}>; failed_checks?:Array<{step:string;seat?:string;check?:string;missing_fact:string;next_action:string}>; failed_conditions?:Array<{pointer:string;operator:string}>; requests?:Array<{id:string;question_sha256:string|null;deadline:string|null}>; marks?:EffectMark[];disposition?:Disposition;decided_by?:string;decided_at?:string; rounds?: Array<{ round: number; verdict: Verdict; reason?: Reason }>; reason?: string; job: string; phase: string; outcome: EffectOutcome; frozen: boolean; result?: string; events: number; next_action?: string; missing_fact?: string; }
 interface ReturnedPiece {name:string;text:string|null;}
 interface ExecutionReadback {continuity:boolean;drift?:boolean;lease_interrupted?:boolean;intent:string}
 const operationDefinition = (d:ExecutorDefinition) => ({target:d.target,endpoint:d.endpoint,ca:d.ca,resources:[...d.resources].sort(),manifest_sha256:d.manifest_sha256,actor_header:d.actor?.header.toLowerCase() ?? null,slot:d.proof.slot,payload_argument:d.payload_argument,submit:{tool:d.calls.submit.tool,arguments:d.calls.submit.arguments}});
@@ -180,6 +183,7 @@ export class DispatchService {
   #asking = new Map<string, Promise<void>>();
   #bookingReadings = new AsyncLocalStorage<deviceOperations.RecentReadings>();
   #closing: Promise<void> | null = null;
+  #preparing = 0;
   constructor(options: DispatchOptions) {
     this.redactor=options.redactor??new Redactor();
     this.options = options; this.now = options.now ?? (() => new Date());
@@ -234,11 +238,13 @@ export class DispatchService {
     const note=end?.body.detail.admin_release_sha256;
     if(typeof note==='string'){try{const bytes=await this.options.records.objects.get(note);if(!bytes||sha256Hex(bytes)!==note)throw new Error('missing');adminRelease=JSON.parse(new TextDecoder().decode(bytes)).checks;}catch{adminReleaseMissing=true;}}
     if(end?.body.detail.admin_release_missing===true)adminReleaseMissing=true;
+    const conditionReadings:ConditionReading[]=[];
+    for(const event of events){const sha=event.body.detail.condition_readings_sha256;if(typeof sha!=='string')continue;const bytes=await this.options.records.objects.get(sha).catch(()=>null);if(bytes&&sha256Hex(bytes)===sha)conditionReadings.push(...JSON.parse(new TextDecoder().decode(bytes)) as ConditionReading[]);}
     const roundRefusal=[...events].reverse().find(event=>event.body.detail.phase==='round'&&event.body.detail.not_started===true&&event.body.error_code);
     const rounds=roundRecords(events).filter(e=>typeof e.body.detail.verdict==='string').map(e=>({round:Number(e.body.detail.round),verdict:e.body.detail.verdict as Verdict,...(typeof e.body.detail.reason==='string'?{reason:e.body.detail.reason as Reason}:{})})).sort((a,b)=>a.round-b.round);
     const deviceReturn=projectedResult(events)?.body.detail.device_return;
     const category=end?.body.detail.call_error_category;
-    return { job,...(category===null||isCallErrorCategory(category)?{call_error_category:category}:{}),...(end?.body.detail.submission_verified===true?{submission_verified:true}:{}),...(booking?{booking}:{}),...((end?.body.error_code??roundRefusal?.body.error_code)?{error_code:end?.body.error_code??roundRefusal?.body.error_code}:{}),...(memberFacts.length?{member_missing_facts:memberFacts}:{}),...(typeof deviceReturn==='string'?{device_return:deviceReturn}:{}),...(pendingReport?{report_pending:true}:{}),...(modelPremises?.length?{qualifier_marks:['conditional_on_judgment' as const]}:{}),...(adminRelease?{admin_release:adminRelease}:{}),...(adminReleaseMissing?{admin_release_missing:true}:{}),...(rounds.length?{rounds}:{}),...(unprobed?.length?{unprobed_devices:unprobed}:{}),...(failedChecks.length?{failed_checks:failedChecks}:{}),...(unjudged.length?{unjudged}:{}),...(failedConditions.length?{failed_conditions:failedConditions}:{}),requests:openRequests(events).map(e=>({id:e.digest,question_sha256:typeof e.body.detail.question_sha256==='string'?e.body.detail.question_sha256:null,deadline:typeof e.body.detail.deadline==='string'?e.body.detail.deadline:null})),marks,...(isDisposition(choice)?{disposition:choice}:{}),...(typeof decision?.body.detail.decided_by==='string'?{decided_by:decision.body.detail.decided_by}:{}),...(typeof decision?.body.detail.decided_at==='string'?{decided_at:decision.body.detail.decided_at}:{}), ...(typeof end?.body.detail.public_reason === 'string' ? {reason:end.body.detail.public_reason} : {}),...(typeof intent?.body.detail.request_id==='string'?{request_id:intent.body.detail.request_id}:{}),...(rejectionStage!==undefined?{rejection_stage:rejectionStage}:{}),...((end?.body.detail.phase==='complete'||end?.body.detail.correctable===true)&&end.body.detail.outcome==='not_dispatched'&&end.body.detail.submit_invoked===false?{not_sent:true}:{}), phase: String(events.at(-1)!.body.detail.phase),
+    return { job,...(category===null||isCallErrorCategory(category)?{call_error_category:category}:{}),...(end?.body.detail.submission_verified===true?{submission_verified:true}:{}),...(booking?{booking}:{}),...((end?.body.error_code??roundRefusal?.body.error_code)?{error_code:end?.body.error_code??roundRefusal?.body.error_code}:{}),...(memberFacts.length?{member_missing_facts:memberFacts}:{}),...(typeof deviceReturn==='string'?{device_return:deviceReturn}:{}),...(pendingReport?{report_pending:true}:{}),...(modelPremises?.length?{qualifier_marks:['conditional_on_judgment' as const]}:{}),...(adminRelease?{admin_release:adminRelease}:{}),...(adminReleaseMissing?{admin_release_missing:true}:{}),...(conditionReadings.length?{condition_readings:conditionReadings}:{}),...(rounds.length?{rounds}:{}),...(unprobed?.length?{unprobed_devices:unprobed}:{}),...(failedChecks.length?{failed_checks:failedChecks}:{}),...(unjudged.length?{unjudged}:{}),...(failedConditions.length?{failed_conditions:failedConditions}:{}),requests:openRequests(events).map(e=>({id:e.digest,question_sha256:typeof e.body.detail.question_sha256==='string'?e.body.detail.question_sha256:null,deadline:typeof e.body.detail.deadline==='string'?e.body.detail.deadline:null})),marks,...(isDisposition(choice)?{disposition:choice}:{}),...(typeof decision?.body.detail.decided_by==='string'?{decided_by:decision.body.detail.decided_by}:{}),...(typeof decision?.body.detail.decided_at==='string'?{decided_at:decision.body.detail.decided_at}:{}), ...(typeof end?.body.detail.public_reason === 'string' ? {reason:end.body.detail.public_reason} : {}),...(typeof intent?.body.detail.request_id==='string'?{request_id:intent.body.detail.request_id}:{}),...(rejectionStage!==undefined?{rejection_stage:rejectionStage}:{}),...((end?.body.detail.phase==='complete'||end?.body.detail.correctable===true)&&end.body.detail.outcome==='not_dispatched'&&end.body.detail.submit_invoked===false?{not_sent:true}:{}), phase: String(events.at(-1)!.body.detail.phase),
       outcome: riskDisposed ? 'unknown' : end?.body.detail.outcome==='not_dispatched' && end.body.detail.submit_invoked===false ? 'not_dispatched' : end && retrySafeOutcome(end.body.detail.outcome) ? end.body.detail.outcome as EffectOutcome : unknown || missingReceipt || (intent && !receipt && !unsentRound) ? 'unknown' : end?.body.detail.outcome === 'not_dispatched' ? 'not_dispatched' : end ? 'effective' : intent ? 'issued' : 'not_dispatched',
       frozen: unknown || missingReceipt, ...(typeof result?.body.detail.reference === 'string' ? { result: result.body.detail.reference } : {}), events: events.length, ...(gap||missingFact ? { missing_fact:[missingFact,gap?.missing_fact].filter(Boolean).join('；') } : {}),
       ...(gap?{next_action:String(gap.next_action)}:pendingReport&&!unknown&&!missingReceipt?{next_action:typeof end?.body.detail.next_action==='string'?end.body.detail.next_action:`circle-hub job resume ${job}；只读补报告，不重新提交`}:riskDisposed ? {next_action:'处置已完成，原效果保留未知；后续作业须重新核验与授权，不能将原请求当作未执行重新提交'} : unknown || missingReceipt ? { next_action: typeof uncertainty?.body.detail.next_action==='string'?uncertainty.body.detail.next_action:`circle-hub job resume ${job}；只读原请求，不重新提交` } : typeof end?.body.detail.next_action === 'string' ? { next_action: end.body.detail.next_action } : !isDone(events) ? { next_action: `circle-hub job resume ${job}` } : {}) };
@@ -518,7 +524,12 @@ export class DispatchService {
    * hub_template job itself for the runner's run; a named administrator stays responsible for an unknown outcome. Exactly one
    * enabled executor of the run's pack must release; none or several start nothing and say why. The byte and budget guards of
    * dispatch refuse a repeat, so an accepted submission dispatches at most once. */
-  async dispatchAccepted(run: string, onReserved?: (job: string, executor: string) => void): Promise<{ started: boolean; executor?: string; status?: JobStatus; reason?: string; member_missing_facts?:Array<{fact:string;next_action:string}>; call_error_category?:CallErrorCategory|null; checks?: ReleaseCheck[]; error_code?:BoundaryFailure['code']; outcome?:EffectOutcome }> {
+  async dispatchAccepted(run: string, onReserved?: (job: string, executor: string) => void): ReturnType<DispatchService['releaseAndDispatch']> {
+    const checked = this.beginPreparing();
+    try { return await this.releaseAndDispatch(run, onReserved, checked); } finally { checked(); }
+  }
+  /** `checked` is called when the one executor is found: the dispatch counts for itself. */
+  private async releaseAndDispatch(run: string, onReserved: ((job: string, executor: string) => void) | undefined, checked: () => void): Promise<{ started: boolean; executor?: string; status?: JobStatus; reason?: string; member_missing_facts?:Array<{fact:string;next_action:string}>; call_error_category?:CallErrorCategory|null; checks?: ReleaseCheck[]; error_code?:BoundaryFailure['code']; outcome?:EffectOutcome }> {
     const admin = (await this.options.records.principals.list()).find((p) => isAdmin(p) && !p.disabled);
     if (!admin) return { started: false, reason: '没有在职管理员负责作业未知结果的处置，Hub 不自动派发；等管理员开通账号' };
     const detail = await this.options.runs.getRun(admin, run);
@@ -612,8 +623,9 @@ export class DispatchService {
     }
     const chosen = released[0];
     try {
-      const status = await this.dispatch(admin, run, chosen.id, (job) => onReserved?.(job, chosen.id), { initiatedBy: detail.run.runner });
-      return { started: true, executor: chosen.id, status };
+      const dispatched = this.dispatch(admin, run, chosen.id, (job) => onReserved?.(job, chosen.id), { initiatedBy: detail.run.runner });
+      checked();
+      return { started: true, executor: chosen.id, status: await dispatched };
     } catch (error) {
       log('error', `${chosen.id}: ${described(error)}`);
       const memberFailure = error instanceof TargetOccupiedError
@@ -631,7 +643,19 @@ export class DispatchService {
     }
   }
 
+  /** Whether a dispatch is at its checks, with nothing sent yet. They read every case of the workbook, and what can wait lets them go first (RunsEngineDeps.dispatch). */
+  preparing(): boolean { return this.#preparing > 0; }
+  /** Counts one until the answer is called, once or more. */
+  private beginPreparing(): () => void {
+    let open = true; this.#preparing++;
+    return () => { if (open) { open = false; this.#preparing--; } };
+  }
   async dispatch(by: Principal, run: string, executor: string, onReserved?: (job: string) => void, options: { initiatedBy?: string } = {}): Promise<JobStatus> {
+    const sent = this.beginPreparing();
+    try { return await this.dispatchAndObserve(by, run, executor, onReserved, options, sent); } finally { sent(); }
+  }
+  /** `sent` is called when the workbook has gone out; the answer comes when the execution has ended. */
+  private async dispatchAndObserve(by: Principal, run: string, executor: string, onReserved: ((job: string) => void) | undefined, options: { initiatedBy?: string }, sent: () => void): Promise<JobStatus> {
     await this.registry.admin(by);
     const registered = await this.registry.get(executor);
     if (!registered?.definition.enabled) throw new Error('执行器不可用或已禁用');
@@ -729,10 +753,21 @@ export class DispatchService {
       await this.registry.admin(by);
       const ownerNow = await this.options.records.principals.get(input.user);
       if (!ownerNow || ownerNow.disabled) throw new Error('发起用户已经不可用；未提交');
-      let fresh:HolderSnapshot[];try{fresh=await this.holders(input.ancestors,input.user,d.resources,d.submit_timeout_ms+d.max_run_ms);}catch{throw new EffectBoundaryError(deny(5,'LEASE_EXPIRED','资源租约已到期或不再覆盖窗口；请恢复租约并重证基线'));}
-      if (!this.sameFences(initial, fresh)) throw new EffectBoundaryError(deny(5,'FENCING_STALE','派发前围栏已变；请重新证明基线'));
+      let fresh = await this.stillCovered(input, d, initial);
       const currentProof = await verifyInput(by,run,d,this.options.records,this.options.runs,this.options.workflows,this.now());
       if(!same({...input,result:null},{...currentProof,result:null}))throw new InputVerificationError('只读检查期间这个运行的最新核验结果改变了，没有提交');
+      const finalBoundary={...gate.context,
+        lease:async()=>{if(!pulse?.held())return {ok:false,code:'LEASE_EXPIRED',message:'目标租约心跳或确认时效中断；请恢复租约并重证基线'};const current=await this.options.leases.holderSnapshot(d.resources);return this.sameFences(initial,current)?{ok:true}:{ok:false,code:'FENCING_STALE',message:'Hub 围栏改变；请重证基线后开新修订'};},
+        content:async proof=>!!source?.bytes&&proof.sha256===input.sha256&&verifiedContent(source.bytes,input.sha256,source.mediaType),audience:async()=>!d.calls.submit.write?.audience} satisfies import('./boundary.ts').BoundaryContext;
+      const boundary=await checkEffectBoundary(finalBoundary);
+      if(!boundary.ok||boundary.checked!==9){const failure=boundary.ok?incompleteEffectBoundary(boundary):boundary;await stop();await this.release(binding,session,remote);return this.boundaryRefused(by,binding,failure);}
+      if(multi && !roundAllowed(round, policy)){await stop();await this.release(binding,session,remote);return this.boundaryRefused(by,binding,deny(4,'EFFECT_BUDGET_EXHAUSTED',`第 ${round} 轮超过冻结次数或效果行的重复预算；请开始新修订`,boundary.row));}
+      const { dispatchItems, reused: reusedItems } = multi
+        ? { dispatchItems: [...input.items], reused: [] }
+        : await selectDispatchSubset(this.options.records, this.options.runs, this, by, gate.detail.run, input);
+      // The time in which the request has to go out runs from here. What takes longer the more cases there are is done by now, the checks of the pack over all of them above all: while they counted, the five minutes were over
+      // before a workbook of 138 cases was sent (2026-12-26).
+      fresh = await this.stillCovered(input, d, initial);
       const notAfter = new Date(this.now().getTime() + d.submit_timeout_ms).toISOString();
       const sequence = attempts.length ? Number(attempts[0].body.detail.sequence) : (await this.options.records.store.findMany({ kind: 'action', key: 'dispatch.lineage', values: [input.lineage] })).filter(e => (e.body as Record<string, unknown>)?.detail && ((e.body as { detail: Record<string, unknown> }).detail.phase === 'intent')).length + 1;
       const key = attempts.length ? String(attempts[0].body.detail.intent_key) : digestOfValue([input.lineage, input.item, d.proof.slot, multi ? round : sequence]);
@@ -752,17 +787,8 @@ export class DispatchService {
         if(declaration.conditional_write)context.before_state=actual;
       };
       await readBeforeState();
-      const finalBoundary={...gate.context,
-        lease:async()=>{if(!pulse?.held())return {ok:false,code:'LEASE_EXPIRED',message:'目标租约心跳或确认时效中断；请恢复租约并重证基线'};const current=await this.options.leases.holderSnapshot(d.resources);return this.sameFences(initial,current)?{ok:true}:{ok:false,code:'FENCING_STALE',message:'Hub 围栏改变；请重证基线后开新修订'};},
-        content:async proof=>!!source?.bytes&&proof.sha256===input.sha256&&verifiedContent(source.bytes,input.sha256,source.mediaType),audience:async()=>!d.calls.submit.write?.audience} satisfies import('./boundary.ts').BoundaryContext;
-      const boundary=await checkEffectBoundary(finalBoundary);
-      if(!boundary.ok||boundary.checked!==9){const failure=boundary.ok?incompleteEffectBoundary(boundary):boundary;await stop();await this.release(binding,session,remote);return this.boundaryRefused(by,binding,failure);}
-      if(multi && !roundAllowed(round, policy)){await stop();await this.release(binding,session,remote);return this.boundaryRefused(by,binding,deny(4,'EFFECT_BUDGET_EXHAUSTED',`第 ${round} 轮超过冻结次数或效果行的重复预算；请开始新修订`,boundary.row));}
       const intentSemantics:{effect_class:EffectClass;retry_safety:RetrySafety;signing:Signing}={effect_class:d.calls.submit.write?.effect_class??'job',retry_safety:d.calls.submit.write?.retry_safety??'unsafe',signing:d.calls.submit.write?.signing??'service_on_behalf'};
       const precheckSources=[...new Set((await this.journal.events(binding.job)).filter(e=>e.body.detail.phase==='precheck.execution' || e.body.detail.phase==='precheck.evaluated' || /^precheck\.[0-9]+$/.test(String(e.body.detail.phase)) || e.body.detail.phase==='device_probe').flatMap(e=>e.body.inputs))];
-      const { dispatchItems, reused: reusedItems } = multi
-        ? { dispatchItems: [...input.items], reused: [] }
-        : await selectDispatchSubset(this.options.records, this.options.runs, this, by, gate.detail.run, input);
       const submitContext = dispatchItems.length < input.items.length ? { ...context, items: dispatchItems } : context;
       const actionDigest = digestOfValue({ content: input.sha256, tool: d.calls.submit.tool, arguments: session.prepareSubmit(submitContext) });
       if(!pulse.held())throw new Error('目标租约中断或近期确认已过期；恢复租约后重新预检，尚未提交');
@@ -787,8 +813,8 @@ export class DispatchService {
         if (!intent.created) throw new Error('这份字节已经写过意图；未重复提交');
       });
       flags.intended = true;
-      if (this.now().getTime() >= Date.parse(notAfter)) { await this.notSent(binding,session,remote,stop,'意图后派发窗口已过，尚未调用提交');return this.status(by,binding.job); }
-      if (!this.sameFences(fresh, await this.options.leases.holderSnapshot(d.resources))) { await this.notSent(binding,session,remote,stop,'意图后围栏改变，尚未调用提交');return this.status(by,binding.job); }
+      if (this.now().getTime() >= Date.parse(notAfter)) { await this.notSent(binding,session,remote,stop,'准备时间超过了这次派发的时限，测试执行没有发出','可以直接原样重新提交原提交；再次出现时请管理员检查执行端和上机前检查为什么这么慢');return this.status(by,binding.job); }
+      if (!this.sameFences(fresh, await this.options.leases.holderSnapshot(d.resources))) { await this.notSent(binding,session,remote,stop,'准备期间测试环境的预订到期或换了持有者，测试执行没有发出','检查测试环境的预订是否还在自己名下并且没有到期，必要时重新预订，再原样重新提交原提交');return this.status(by,binding.job); }
       if(!pulse.held() || this.now().getTime()>=Date.parse(notAfter)) { await stop();await this.release(binding,session,remote);await this.journal.append(binding,'complete','validate','completed',{done:true,outcome:'not_dispatched',submit_invoked:false,public_reason:'目标租约确认失效，尚未调用提交',next_action:'恢复目标租约后重新预检与派发'});return this.status(by,binding.job); }
       // Signals must not cancel an in-flight effect; SIGKILL is recovered from the already committed intent.
       const ignore = () => {}; process.on('SIGINT', ignore); process.on('SIGTERM', ignore); process.on('SIGHUP',ignore);
@@ -813,7 +839,7 @@ export class DispatchService {
             throw error; // Only the first invocation's failure can classify whether the original effect was sent.
           }
         }
-      } finally { process.off('SIGINT', ignore); process.off('SIGTERM', ignore); process.off('SIGHUP',ignore); }
+      } finally { sent(); process.off('SIGINT', ignore); process.off('SIGTERM', ignore); process.off('SIGHUP',ignore); }
       const accepted = !answer.tool_error && mapped(d.receipt.map, at(answer.value, d.receipt.acceptance)) === 'accepted';
       const remoteId = at(answer.value, d.receipt.id);
       // A direct refusal need not echo the payload. A contradictory echo cannot discharge this intent.
@@ -844,7 +870,7 @@ export class DispatchService {
     } catch (error) {
       if(error instanceof EffectBoundaryError&&!flags.intended&&!eventOf(await this.journal.events(binding.job),'intent')){await stop();if(remote)await this.release(binding,session,remote);return this.boundaryRefused(by,binding,error.failure);}
       if (flags.intended || eventOf(await this.journal.events(binding.job), 'intent')) {
-        if((!flags.submitInvoked || error instanceof SubmissionNotSentError || error instanceof InvocationDefinitionError) && remote) {await this.notSent(binding,session,remote,stop,'当前进程证明未调用提交或未写出请求字节',error instanceof SubmissionNotSentError?[error.source]:[]);return this.status(by,binding.job);}
+        if((!flags.submitInvoked || error instanceof SubmissionNotSentError || error instanceof InvocationDefinitionError) && remote) {await this.notSent(binding,session,remote,stop,'连接执行端失败，测试执行的请求没有写出','请管理员检查执行端是否可达，恢复后原样重新提交原提交',error instanceof SubmissionNotSentError?[error.source]:[]);return this.status(by,binding.job);}
         const events = await this.journal.events(binding.job);
         const receipt = receiptOf(events);
         const canQuery = Boolean(d.reconciliation && d.calls.query);
@@ -965,8 +991,18 @@ export class DispatchService {
     catch { if(reportRefresh)await this.journal.append(binding,'report_wait','read','error',{report_pending:true,missing_fact:'原执行已结束，报告只读补取尚未成功；未重新提交',next_action:`恢复只读通道后 circle-hub job resume ${job}`});else await this.pendingRead(binding); return this.status(by, job); }
     finally { await stop(); }
   }
+  /**
+   * A decision holds the job as a read of it does. On 2026-12-25 a read that the maintenance pass had begun before a reconcile failed after it: the finished job was unknown again, and its device
+   * stayed blocked. Somebody else at work on the job is told and not waited for: a result alone may take minutes to read.
+   */
   async dispose(by: Principal, job: string, options: { choice: Disposition; remote_id?: string | number; reason?: string; acceptPossibleDuplicateEffects?: boolean }): Promise<JobStatus> {
     await this.registry.admin(by);
+    const unlock = await this.options.records.store.tryHold(`dispatch.observation:${job}`);
+    if (!unlock) throw new Error(`作业 ${job} 正在读取中，这次没有处置它；请稍后再执行一次同样的命令`);
+    try { return await this.disposeHeld(by, job, options); }
+    finally { await unlock(); }
+  }
+  private async disposeHeld(by: Principal, job: string, options: Parameters<DispatchService['dispose']>[2]): Promise<JobStatus> {
     const binding = { ...await this.journal.binding(job), acting_by: by.id }; const events = await this.journal.events(job);
     if (isDone(events) && !isFrozen(events)) return this.status(by, job);
     const requestRefs=openRequests(events).map(e=>`rec:${e.digest}`);
@@ -987,7 +1023,7 @@ export class DispatchService {
         original_outcome: receiptOf(events) && !isFrozen(events) ? 'issued' : 'unknown', effect_mark: 'disposed', ...(confirmed ? {} : { next_action: '仍冻结；需要管理员对账或显式确认接受可能重复执行的副作用' }) },[],requestRefs);
       return this.status(by, job);
     }
-    if(eventOf(events,'probe_intent'))return this.resume(by,job);
+    if(eventOf(events,'probe_intent'))return this.resumeHeld(by,job);
     const known=receiptOf(events)?.body.detail.remote_id;
     const remoteId=options.remote_id ?? known;
     if(known!==undefined && options.remote_id!==undefined && !same(known,remoteId))throw new Error('已有原回执，不能改绑为其他远端编号；请按原作业对账');
@@ -1016,10 +1052,11 @@ export class DispatchService {
     const answers=snapshot ?? openRequests(await this.journal.events(binding.job)).map(e=>`rec:${e.digest}`);
     await this.journal.append(binding,phase,action,result,{...detail,answers,answer_source:typeof detail.decided_by==='string'?{user:detail.decided_by,at:detail.decided_at}:{component:'dispatch@1',at:this.now().toISOString()}},[...new Set([...inputs,...answers])]);
   }
-  private async notSent(binding:JobBinding,client:RpcClient,lease:RemoteLease,stop:()=>Promise<void>,reason:string,sources:string[]=[]):Promise<void> {
+  /** Nothing went out. The reason names what was in the way and the next step who can remove it: a start again without that ends at the same place. */
+  private async notSent(binding:JobBinding,client:RpcClient,lease:RemoteLease,stop:()=>Promise<void>,fact:string,next_action:string,sources:string[]=[]):Promise<void> {
     await stop();await this.release(binding,client,lease);
     const intent=eventOf(await this.journal.events(binding.job),'intent');
-    await this.journal.append(binding,'complete','validate','completed',{done:true,outcome:'not_dispatched',submit_invoked:false,public_reason:reason,next_action:'当前进程证明未发出；恢复前提后可开启下一请求尝试'},[...(intent?[`rec:${intent.digest}`]:[]),...sources]);
+    await this.journal.append(binding,'complete','validate','completed',{done:true,outcome:'not_dispatched',submit_invoked:false,public_reason:fact,missing_fact:fact,next_action,member_missing_facts:[{fact,next_action}]},[...(intent?[`rec:${intent.digest}`]:[]),...sources]);
   }
   private async checkContinuity(binding:JobBinding,d:ExecutorDefinition,client:RpcClient,lease:RemoteLease):Promise<void> {
     try {
@@ -1238,6 +1275,14 @@ export class DispatchService {
     const missing = keys.filter(key => !held(key));
     return { rows, missing: missing.length ? missing : rows.length !== keys.length ? keys : [] };
   }
+  /** The leases of the devices, when they are the ones of before and last for the whole execution from now on. */
+  private async stillCovered(input: NonNullable<JobBinding['input']>, d: ExecutorDefinition, before: readonly HolderSnapshot[]): Promise<HolderSnapshot[]> {
+    let rows: HolderSnapshot[];
+    try { rows = await this.holders(input.ancestors, input.user, d.resources, d.submit_timeout_ms + d.max_run_ms); }
+    catch { throw new EffectBoundaryError(deny(5, 'LEASE_EXPIRED', '资源租约已到期或不再覆盖窗口；请恢复租约并重证基线')); }
+    if (!this.sameFences(before, rows)) throw new EffectBoundaryError(deny(5, 'FENCING_STALE', '派发前围栏已变；请重新证明基线'));
+    return rows;
+  }
   private async holders(ancestors: string[], user: string, keys: string[], requiredMs: number): Promise<HolderSnapshot[]> {
     const { rows, missing } = await this.coverage(ancestors, user, keys, requiredMs);
     if (missing.length) {
@@ -1329,7 +1374,7 @@ export class DispatchService {
       const managed = binding.input?.execution_contexts && Object.hasOwn(binding.input.execution_contexts,id);
       const sessions = (relay || managed) && d.result.sessions ? at(row, d.result.sessions) : undefined;
       const evidence: { log?: string; sessions?: Record<string, string> } = {};
-      if (typeof log === 'string' && log) { const saved = await save(id, '日志', log, 'log.txt', relay); if (saved) evidence.log = saved; }
+      if (typeof log === 'string' && log) { const saved = await save(id, 'log', log, 'log.txt', relay); if (saved) evidence.log = saved; }
       if (object(sessions)) for (const [index, [name, text]] of Object.entries(sessions).entries()) if (typeof text === 'string' && text) { const saved = await save(id, sourceName(name, index), text, sourceName(name, index), relay); if (saved) (evidence.sessions ??= Object.create(null))[name] = saved; }
       if (evidence.log || evidence.sessions) found.set(id, evidence);
     }
@@ -1338,15 +1383,15 @@ export class DispatchService {
   private saveText(binding: JobBinding, source: string, text: string, name: string) {
     return this.options.records.artifacts.ingest({ bytes: new TextEncoder().encode(text), mediaType: 'text/plain; charset=utf-8', origin: { generated: { generator: 'dispatch@1', inputs: [source] } }, author: { user: null }, provenanceType: 'projected', visibility: { readers: [binding.user], admins: true, packs: [], shareable: false }, name });
   }
+  /** What the devices gave back, as one text for the model that finds out why an item did not pass: in English around what the devices printed. */
   private async deviceReturn(binding: JobBinding, source: string, rows: ReadonlyArray<{ item: string; verdict: Verdict }>, returned: ReadonlyMap<string, readonly ReturnedPiece[]>): Promise<string | undefined> {
-    const label = (row: { verdict: Verdict }) => labelOf('verdict', row.verdict);
-    const lines = [`作业 ${binding.job} 的设备返回。逐条结论：`, ...rows.map(row => `${row.item}：${label(row)}`)];
+    const lines = [`Returned by the devices for the job ${binding.job}. The verdict of each item:`, ...rows.map(row => `${row.item}: ${row.verdict}`)];
     const written = new Map<string, string>();
     for (const row of rows) for (const piece of returned.get(row.item) ?? []) {
-      const head = `==== ${row.item}（${label(row)}）${piece.name} ====`;
-      if (piece.text === null) { lines.push('', head, '（Hub 的凭据扫描扣住了这一段，这里不引用；管理员能在原件里看）'); continue; }
+      const head = `==== ${row.item} (${row.verdict}) ${piece.name} ====`;
+      if (piece.text === null) { lines.push('', head, '(The credential scan of the Hub holds this part back, so it is not quoted here. An administrator can read it in the original)'); continue; }
       const first = written.get(piece.text);
-      if (first !== undefined) { lines.push('', head, `（和上面 ${first} 相同）`); continue; }
+      if (first !== undefined) { lines.push('', head, `(The same as ${first} above)`); continue; }
       written.set(piece.text, `${row.item} ${piece.name}`);
       lines.push('', head, piece.text);
     }
@@ -1384,6 +1429,8 @@ export class DispatchService {
     throw new Error('原作业只读查询待恢复');
   }
   private async pendingRead(binding: JobBinding): Promise<void> {
+    // The Hub is stopping and has closed what it reads the job with. That says nothing of the job or of its lease: the next start reads on (resumeOpenJobs) and asks the target whether the lease was held all the time.
+    if (this.#closing !== null) return;
     const cycles=(await this.journal.events(binding.job)).filter(e=>e.body.detail.phase==='read_pending').length+1;
     await this.journal.append(binding, 'read_pending', 'read', 'error', { cycle:cycles, missing_fact: '已有受理回执，原作业状态或结果原件尚未完整取得或保存；不是未执行',  next_action: `只读未成功；修复连接、读取声明或本地存储后运行 circle-hub job resume ${binding.job}；不能重新提交` });
     await this.journal.append(binding, 'heartbeat', 'lease', 'error', {op:'extend' satisfies LeaseOp, lease_interrupted: true, note: '命令暂停，目标租约连续性未证实；恢复时只读原作业' });
@@ -1407,6 +1454,7 @@ export class DispatchService {
     return ok && reading.matched === true;
   }
   private async assessConditions(binding:JobBinding,conditions:ExecutorDefinition['conditions'],response:Exchange,context:Record<string,unknown>,phase:string):Promise<boolean> {
+    const readings:ConditionReading[]=[];
     const checks=conditions.map(c=>{
       const operator=Object.hasOwn(c,'equals')?'equals':c.at_least!==undefined?'at_least':'sha256';
       const declared=operator==='equals'?c.equals:operator==='at_least'?c.at_least:c.sha256;
@@ -1414,11 +1462,14 @@ export class DispatchService {
       if(runBound(declared).some(key=>context[key]===undefined))return {pointer:c.pointer,operator,expected_sha256:null,matched:null,judged:false};
       let expected:unknown;let matched=false;
       try{expected=bind(declared,context);matched=this.conditions([c],response.value,context);}catch{}
+      if(!matched)readings.push({pointer:c.pointer,read:shortJson(at(response.value,c.pointer)),expected:shortJson(expected)});
       return {pointer:c.pointer,operator,expected_sha256:expected===undefined?null:digestOfValue(expected),matched};
     });
     const matched=checks.length>0 && checks.every(c=>c.matched===true || 'judged' in c);
     const memberFacts = checks.filter(check=>check.matched===false).map(readConditionFact);
-    await this.journal.append(binding,phase,'validate','completed',{matched:checks.length?matched:null,conditions:checks,...(!matched?{member_missing_facts:memberFacts.length?memberFacts:[{fact:'环境只读检查缺少可采用的声明条件',next_action:'请管理员补齐该环境的只读检查声明后重新核验'}],missing_fact:'条件没有满足或缺少期望绑定；见未匹配的指针和运算符',next_action:'检查受限原件和声明条件后重跑预检，未提交'}:{})},[response.source]);
+    // The record says the pointer and the operator, which members read. What was read stands in an object of its own, for the administrator (circle-hub job status).
+    const kept = readings.length ? { condition_readings_sha256: (await this.options.records.objects.put(canonicalBytes(readings),'application/json')).sha256 } : {};
+    await this.journal.append(binding,phase,'validate','completed',{matched:checks.length?matched:null,conditions:checks,...kept,...(!matched?{member_missing_facts:memberFacts.length?memberFacts:[{fact:'环境只读检查缺少可采用的声明条件',next_action:'请管理员补齐该环境的只读检查声明后重新核验'}],missing_fact:'条件没有满足或缺少期望绑定；见未匹配的指针和运算符',next_action:'检查受限原件和声明条件后重跑预检，未提交'}:{})},[response.source]);
     return matched;
   }
   private conditions(conditions: ExecutorDefinition['conditions'], value: unknown, context: Record<string, unknown>): boolean {
@@ -1582,7 +1633,7 @@ export class DispatchService {
     try {
       const bytes = await read(document);
       if (!bytes) return unknown;
-      return await this.queued(executor.id, async () => {
+      return await this.queued(executor, async () => {
         const current = await lookup();
         if (current?.executor.resolved_digest !== executor.resolved_digest || current.documents.inputs[rule.slot] !== document) return null;
         if ((await this.activeLeaseJobs(d.resources)).length) return null;
@@ -1609,14 +1660,19 @@ export class DispatchService {
 
   private async askDevice(by: Principal, run: string, target: DeviceHelpTarget): Promise<DeviceHelpResult> { return deviceOperations.askDevice.call(this.deviceContext(), by, run, target); }
 
-  private async queued<T>(executor: string, work: () => Promise<T>): Promise<T> {
-    const before = this.#asking.get(executor) ?? Promise.resolve();
+  /**
+   * One reading at a time for each gateway, whatever executor it goes through: a gateway has one lease for each test environment, and the devices and the test hosts of an environment are two executors behind the same
+   * gateway. Side by side the second reading was given the lease of the first, and lost it when the first was done.
+   */
+  private async queued<T>(executor: Pick<RegisteredExecutor, 'definition'>, work: () => Promise<T>): Promise<T> {
+    const gateway = new URL(executor.definition.endpoint).origin;
+    const before = this.#asking.get(gateway) ?? Promise.resolve();
     let done!: () => void;
     const tail = before.then(() => new Promise<void>((resolve) => { done = resolve; }));
-    this.#asking.set(executor, tail);
+    this.#asking.set(gateway, tail);
     await before;
     try { return await work(); }
-    finally { done(); if (this.#asking.get(executor) === tail) this.#asking.delete(executor); }
+    finally { done(); if (this.#asking.get(gateway) === tail) this.#asking.delete(gateway); }
   }
 
   private async askSeat(by: Principal, run: string, registered: RegisteredExecutor, seat: NonNullable<ExecutorDefinition['probes']>['seats'][number], target: DeviceHelpTarget, asked: AskedLine): Promise<DeviceHelpResult> { return deviceOperations.askSeat.call(this.deviceContext(), by, run, registered, seat, target, asked); }
@@ -2062,13 +2118,18 @@ export class DispatchService {
   }): Promise<JobStatus|BoundaryFailure> {
     const { by, run, binding, d, gate, source, initial, input, registered, session, remote, pulse, round, deviceIdentity, flags } = args;
     const context: Record<string, unknown> = { ...this.context(binding), lease_id: remote.id, lease_token: remote.token, payload_base64: Buffer.from(source?.bytes ?? []).toString('base64') };
-    let fresh: HolderSnapshot[];
-    try { fresh = await this.holders(input.ancestors, input.user, d.resources, d.submit_timeout_ms + d.max_run_ms); }
-    catch { throw new EffectBoundaryError(deny(5, 'LEASE_EXPIRED', '资源租约已到期或不再覆盖窗口；请恢复租约并重证基线')); }
-    if (!this.sameFences(initial, fresh)) throw new EffectBoundaryError(deny(5, 'FENCING_STALE', '派发前围栏已变；请重新证明基线'));
+    let fresh = await this.stillCovered(input, d, initial);
     const currentProof = await verifyInput(by, run, d, this.options.records, this.options.runs, this.options.workflows, this.now());
     if (!same({ ...input, result: null }, { ...currentProof, result: null })) throw new InputVerificationError('只读检查期间这个运行的最新核验结果改变了，没有提交');
     if (input.execution_contexts && !await this.certified(binding,d,session,'execution_contexts')) throw new InputVerificationError('执行器当前版本的执行上下文未经认证');
+    const finalBoundary = { ...gate.context,
+      lease: async () => { if (!pulse.held()) return { ok: false as const, code: 'LEASE_EXPIRED', message: '目标租约心跳或确认时效中断；请恢复租约并重证基线' }; const current = await this.options.leases.holderSnapshot(d.resources); return this.sameFences(initial, current) ? { ok: true as const } : { ok: false as const, code: 'FENCING_STALE', message: 'Hub 围栏改变；请重证基线后开新修订' }; },
+      content: async proof => !!source?.bytes && !!source.mediaType && proof.sha256 === input.sha256 && verifiedContent(source.bytes, input.sha256, source.mediaType),
+      audience: async () => !d.calls.submit.write?.audience } satisfies import('./boundary.ts').BoundaryContext;
+    const boundary = await checkEffectBoundary(finalBoundary);
+    if (!boundary.ok || boundary.checked !== 9) { const failure = boundary.ok ? incompleteEffectBoundary(boundary) : boundary; return failure; }
+    // As in the first round, the time in which the request has to go out runs from here, when the checks of all cases are done.
+    fresh = await this.stillCovered(input, d, initial);
     const notAfter = new Date(this.now().getTime() + d.submit_timeout_ms).toISOString();
     const sequence = (await this.options.records.store.findMany({ kind: 'action', key: 'dispatch.lineage', values: [input.lineage] })).filter(event => (event.body as { detail?: { phase?: string } }).detail?.phase === 'intent').length + 1;
     const attempt = 1;
@@ -2078,12 +2139,6 @@ export class DispatchService {
     let request;
     try { request = await this.snapshotRequest(binding, d, session, context); }
     catch (error) { return deny(3, 'EFFECT_RELEASE_UNMET', precheckFailure(error, 'precheck').missing_fact); }
-    const finalBoundary = { ...gate.context,
-      lease: async () => { if (!pulse.held()) return { ok: false as const, code: 'LEASE_EXPIRED', message: '目标租约心跳或确认时效中断；请恢复租约并重证基线' }; const current = await this.options.leases.holderSnapshot(d.resources); return this.sameFences(initial, current) ? { ok: true as const } : { ok: false as const, code: 'FENCING_STALE', message: 'Hub 围栏改变；请重证基线后开新修订' }; },
-      content: async proof => !!source?.bytes && !!source.mediaType && proof.sha256 === input.sha256 && verifiedContent(source.bytes, input.sha256, source.mediaType),
-      audience: async () => !d.calls.submit.write?.audience } satisfies import('./boundary.ts').BoundaryContext;
-    const boundary = await checkEffectBoundary(finalBoundary);
-    if (!boundary.ok || boundary.checked !== 9) { const failure = boundary.ok ? incompleteEffectBoundary(boundary) : boundary; return failure; }
     const intentSemantics: { effect_class: EffectClass; retry_safety: RetrySafety; signing: Signing } = { effect_class: d.calls.submit.write?.effect_class ?? 'job', retry_safety: d.calls.submit.write?.retry_safety ?? 'unsafe', signing: d.calls.submit.write?.signing ?? 'service_on_behalf' };
     const actionDigest = digestOfValue({ content: input.sha256, tool: d.calls.submit.tool, arguments: session.prepareSubmit(context) });
     if (!pulse.held()) throw new Error('目标租约中断或近期确认已过期；恢复租约后重新预检，尚未提交');

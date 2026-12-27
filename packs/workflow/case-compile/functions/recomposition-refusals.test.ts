@@ -52,6 +52,16 @@ test('a unique structured observation can serve its own source without an invent
   source.record.expected_results.slots.push({...source.record.expected_results.slots[0],slot_id:'e2'});
   assert.ok(recompositionGaps({...actual,recomposition:declared([...e1(),{slot:'e2',assertions:[]}])},source).length);
 });
+test('a structured observation that is bound to a cell of the source serves every sentence of it', () => {
+  const several = proof({ traceability: { source_atoms: [{ id: 'a6', kind: 'expectation', quote_ref: QUOTE_REF, text: QUOTE_TEXT }, { id: 'a7', kind: 'expectation', quote_ref: QUOTE_REF, text: '合成的第二句' }] }, expected_results: { slots: [{ slot_id: 'e1', atom_id: 'a6' }, { slot_id: 'e2', atom_id: 'a7' }] } });
+  const rule = { after: 1, expectation: QUOTE_REF, criterion: 'observed@1' }, both = [...e1(QUOTE_REF), { slot: 'e2', assertions: [QUOTE_REF] }];
+  assert.deepEqual(bindObservationSlots({ execution_requirements: [rule] }, several.record).slot_bindings, both);
+  const actual = { ...plan(declared(both), []), steps: [{ object: 'fixture', method: 'read', args: [], keywords: { context: 'outside' } }], execution_requirements: [rule] } as unknown as PlanSlots;
+  assert.deepEqual(recompositionGaps(actual, several), []);
+  // One sentence that another check is named for, or none, is still open, and an assertion is still for one slot alone.
+  for (const slots of [e1(QUOTE_REF), [...e1(QUOTE_REF), { slot: 'e2', assertions: ['1'] }]]) assert.ok(recompositionGaps({ ...actual, recomposition: declared(slots) } as unknown as PlanSlots, several).length);
+  assert.ok(recompositionGaps({ ...actual, execution_requirements: undefined } as unknown as PlanSlots, several).some((gap) => gap.verdict === 'fail'));
+});
 const only = (issues: Array<{ message: string; verdict: string }>) => { assert.equal(issues.length, 1, JSON.stringify(issues)); return issues[0]!; };
 const has = (text: string, ...parts: string[]) => { for (const part of parts) assert.ok(text.includes(part), `missing ${JSON.stringify(part)} in: ${text}`); };
 

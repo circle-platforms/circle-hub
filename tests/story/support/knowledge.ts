@@ -7,11 +7,13 @@
 // connected platforms), only this file changes. The Hubs are the acceptance bed (the real packages on a temporary PostgreSQL with
 // loopback stubs of the business systems, tests/acceptance/support/hub.ts) and the story hub (tests/story/support/story-hub.ts).
 // Every name, address and text is invented; nothing outside the machine is reached.
+import '../../../hub/testing/own-folder.ts';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { sharedValidator } from '../../../hub/testing/shared-validator.ts';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startBuildSiteStub, startWebDavStub, type StubServer } from '../../../hub/connectors/testing/api.ts';
 import { DEFAULT_LIMITS, type DatabaseConfig } from '../../../hub/config/index.ts';
@@ -33,14 +35,15 @@ import { knowledgeSeed, parseKnowledgeSeedArgs } from '../../../hub/knowledge/ap
 import { removeTree } from '../../../hub/server/assemble/files.ts';
 import { REPOSITORY_PACKS, type TestHub, type TestUser } from '../../../hub/server/testing-real.ts';
 import type { TemporaryPostgres } from '../../../hub/testing/postgres.ts';
-import { bedPacks, openBed, type Bed, type BedOptions } from '../../acceptance/support/hub.ts';
+import { openBed, type Bed, type BedOptions } from '../../acceptance/support/hub.ts';
 import { productSite } from '../../acceptance/support/env.ts';
 import { connect, type Answer, type McpClient } from '../../acceptance/support/mcp.ts';
 import type { ConsoleClient } from '../../acceptance/support/console.ts';
 import { DOCUMENTS, ROOTS, agileOptions, type AgileTreeNode } from '../../fixtures/agile/index.ts';
 import { fixtureText } from '../../fixtures/mindmaps/index.ts';
-import type { Inventory } from './s05-14/beds.ts';
-import { openStoryHub, pageText, type CommandRun, type StoryHub } from './story-hub.ts';
+import { openStoryHub, pageText, type Cleanup, type CommandRun, type StoryHub } from './story-hub.ts';
+
+export { cleanup, type Cleanup } from './story-hub.ts';
 
 // ---------------------------------------------------------------- what a member's Circle is told
 
@@ -86,24 +89,6 @@ export function heard(answer: Answer<any>): Heard {
 /** How often a text says a phrase. */
 export const countOf = (text: string, phrase: string): number => text.split(phrase).length - 1;
 
-// ---------------------------------------------------------------- cleaning up after a test file
-
-export interface Cleanup {
-  after(fn: () => Promise<void>): void;
-  closeAll(): Promise<void>;
-}
-
-/** Closes what a test file opened, last opened first, whatever failed on the way. */
-export function cleanup(): Cleanup {
-  const closers: Array<() => Promise<void>> = [];
-  return {
-    after: (fn) => void closers.push(fn),
-    async closeAll() {
-      for (const close of closers.splice(0).reverse()) await close().catch(() => undefined);
-    },
-  };
-}
-
 // ---------------------------------------------------------------- the Hub with the product knowledge (acceptance bed)
 
 /** The mind maps a member may confuse: one title, three places (the directory of the agile platform, tests/fixtures/agile). */
@@ -143,8 +128,7 @@ export interface KnowledgeBedOptions extends Partial<Omit<BedOptions, 'postgres'
 /** The bed with the two products synced, closed with the test file. */
 export async function openKnowledgeBed(on: Pick<Cleanup, 'after'>, options: KnowledgeBedOptions): Promise<Bed> {
   const { packs, ...rest } = options;
-  const repositoryPacks = [...new Set([...(await bedPacks()), 'source-read', ...(packs ?? [])])];
-  const bed = await openBed({ ...rest, repositoryPacks });
+  const bed = await openBed({ ...rest, repositoryPacks: ['source-read', ...(packs ?? [])] });
   on.after(() => bed.close());
   return bed;
 }
@@ -203,14 +187,7 @@ export async function askCommand(circle: McpClient, root: string, command: strin
   return heard(await circle.call('resolve_reference', { root, text: command, expect: 'command' }));
 }
 
-// ---------------------------------------------------------------- a skill of the Hub, a mind map of his own
-
-/** How a member's Circle finds a skill the Hub carries and reads its description: the list of the workflows and skills, then the file. */
-export async function readHubSkill(circle: McpClient, id: string): Promise<{ listed: Heard; kind: string | undefined; description: string }> {
-  const listed = await circle.call('list_task_packs', { pack_id: id });
-  const read = await circle.call('get_nodes', { pack: id });
-  return { listed: heard(listed), kind: listed.out.packs.find((row) => row.id === id)?.kind, description: read.out.skill_file?.text ?? '' };
-}
+// ---------------------------------------------------------------- a mind map of his own
 
 /** How a member's Circle starts the review of a mind map: the one on the agile platform (by its number) or the file it uploaded. */
 export async function startReviewOf(circle: McpClient, bed: Bed, subject: { external: string } | { reference: string }): Promise<Answer<any>> {
@@ -278,20 +255,6 @@ export async function askCommandChanges(circle: McpClient, builds: { from: strin
   const impact = 'knowledge:impact:famx:' + builds.from + '..' + builds.to + '?changed=definition&attached=case&attached_fields=' + fields + '&catalog=commands@1';
   const facets = 'knowledge:facets:famx:' + (pack === 'maintenance-sweep' ? builds.from : builds.to) + '?kind=case&by=commands';
   return heard(await circle.call('start_run', { pack, inputs: { impact: { external: impact }, facets: { external: facets } } }));
-}
-
-/**
- * How a member's Circle takes a test environment for a version: the booking run (the workflow that keeps the environments) with
- * the build the member wants in the need. The environment is his until a run releases it.
- */
-export async function bookForVersion(circle: McpClient, inventory: Inventory, bed: string, build: string): Promise<Heard> {
-  return heard(
-    await circle.call('start_run', {
-      pack: 'test-bed',
-      inputs: { inventory: { external: 'doc:doc:' + inventory.document } },
-      parameters: { action: 'acquire', bed, need: { devices: [{ type: 'client', count: 1 }], build } },
-    }),
-  );
 }
 
 // ---------------------------------------------------------------- the originals of a version and the copies the Hub keeps (step 08)
@@ -698,7 +661,7 @@ export async function connectTo(service: Pick<Service, 'url'>, token: string): P
   const hub = {
     async client(bearer: string): Promise<TestMcpClient> {
       const transport = new StreamableHTTPClientTransport(new URL(service.url + '/mcp'), { requestInit: { headers: { authorization: 'Bearer ' + bearer } } });
-      const client = new Client({ name: 'story-rebuild', version: '0.0.0' });
+      const client = new Client({ name: 'story-rebuild', version: '0.0.0' }, sharedValidator);
       await client.connect(transport);
       await client.listTools();
       return {

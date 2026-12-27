@@ -6,6 +6,7 @@
 // - evaluateLocation & locationsGold: positive cases, negative cases (missing line, missing train,
 //   line-train mismatch, missing module, invalid module), nonconforming isolation
 // - CLI main: exit codes, JSON output
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

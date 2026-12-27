@@ -10,7 +10,7 @@ import { citesContext, claimFault, unnamedSegment, validContext, validParts } fr
 import { readCommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { schema } from './schema.ts';
 import { quotedIn, sameWords } from './specification-quote.ts';
-import type { BothTexts } from './text.ts';
+import { opened, type BothTexts } from './text.ts';
 import CODES from '../tables/recompose-codes.json' with { type: 'json' };
 const text = (v: any) => typeof v === 'string' && v.length > 0;
 const exitOk = (v: any) => object(v) && ['action', 'object', 'owner', 'due'].every(k => text(v[k]));
@@ -651,7 +651,7 @@ export function checkRecomposition(input: any): any[] {
                 bad('bound_to_bed', '重组参数绑定禁止注入 RFC 3849 占位地址，请使用 kind="seat_address" 声明座位与地址族', `the parameter binding ${JSON.stringify(pb.slot)} has the documentation address ${JSON.stringify(pb.value)} (RFC 3849); an address of the test bed is a binding with kind "seat_address", a seat and an address_family`);
         }
     }
-    const raw = s.catalog ?? {}, entries = Array.isArray(raw.entries) ? raw.entries : [], definitions: CommandDefinition[] = entries.filter((e: any) => Array.isArray(e.words) && Array.isArray(e.signatures)).map((e: any) => ({ path: '/commands/' + e.words.map(encodeURIComponent).join('/'), words: e.words, signatures: e.signatures })), grammar = compileGrammar(definitions);
+    const raw: any = opened(s.catalog) ?? {}, entries = Array.isArray(raw.entries) ? raw.entries : [], definitions: CommandDefinition[] = entries.filter((e: any) => Array.isArray(e.words) && Array.isArray(e.signatures)).map((e: any) => ({ path: '/commands/' + e.words.map(encodeURIComponent).join('/'), words: e.words, signatures: e.signatures })), grammar = compileGrammar(definitions);
     const policy = readCommandPolicy(ctx.command_policy);
     const invalidPolicy = ctx.command_policy !== undefined && policy === null;
     if (invalidPolicy)

@@ -1,7 +1,8 @@
 // Unit-test partitions. `regular` and `parser-bounds` are the public CI split (same files, concurrency 2 and 1).
 // `all` is the local run: one shared PostgreSQL cluster, per-file CREATE DATABASE ... TEMPLATE, and a higher
-// concurrency for files that do not start a postmaster. Files that need their own cluster stay at concurrency 2.
-// Timing sentinels run in their own process so a crowded template clone does not share their millisecond budget.
+// concurrency for files that do not start a postmaster. When these are done, files that need their own cluster follow at
+// concurrency 2, and beside them, in a process of their own, the timing sentinels with their millisecond budgets.
+// A local run waits for its turn on this machine and keeps to half of its cores (tools/heavy-turn.ts).
 // CI splits a public partition further with a shard (`UNIT_SHARD=<index>/<total>` or a second argument), balanced by the
 // durations in UNIT_MEASURED_SECONDS (tools/test-shards.ts). With JUNIT_REPORT=<file> (CI) a public partition also writes Node's
 // junit report there (tools/test-report.ts); `all` runs three processes at once and refuses it.
@@ -9,13 +10,14 @@ import { execFileSync, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { globSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { availableParallelism, loadavg, tmpdir } from 'node:os';
+import { loadavg, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPool, Database } from '../hub/records/db.ts';
 import { migrate } from '../hub/records/migrations.ts';
 import { startPostgres } from '../hub/testing/postgres.ts';
 import type { TemporaryPostgres } from '../hub/testing/postgres.ts';
+import { localWidth, takeTurn } from './heavy-turn.ts';
 import { junitArguments } from './test-report.ts';
 import { LOCAL_UNIT_SECONDS } from './local-test-timings.ts';
 import { orderedArguments, slowestFirst, usesCoverage } from './ordered-test-runner.ts';
@@ -31,6 +33,7 @@ export const UNIT_PATTERNS = [
   'scripts/real/accept/compile-capabilities.test.ts',
   'scripts/real/accept/number-mindmap-copy.test.ts',
   'scripts/real/audit-set.test.ts',
+  'scripts/real/benchmark/inject.test.ts',
   'scripts/real/circle-guard.test.ts',
   'scripts/real/circle-home.test.ts',
   'scripts/real/guard-preflight.test.ts',
@@ -38,6 +41,7 @@ export const UNIT_PATTERNS = [
   'scripts/real/guard-metadata.test.ts',
   'scripts/real/guard-process-proofs.test.ts',
   'scripts/real/guard-rulings.test.ts',
+  'scripts/real/lib/answer.test.ts',
   'scripts/real/replay/compile-evidence.test.ts',
   'scripts/real/taught-commands.test.ts',
   'scripts/real/verify-case-compile-cli.test.ts',
@@ -45,6 +49,7 @@ export const UNIT_PATTERNS = [
 
   'tools/gen-contracts*.test.ts',
   'tools/changed-tests.test.ts',
+  'tools/heavy-turn.test.ts',
   'tools/run-acceptance-tests.test.ts',
   'tools/run-guarded-tests.test.ts',
   'tools/run-quick-tests.test.ts',
@@ -114,13 +119,13 @@ export function classifyLanes(files: readonly string[]): Record<UnitLane, string
   return lanes;
 }
 
-/** Public `regular` stays at 2 and `parser-bounds` at 1. `all` uses most of this machine, leaving the postmaster a core. */
+/** Public `regular` stays at 2 and `parser-bounds` at 1. `all` has the width of a local run. */
 export function sharedConcurrency(group: UnitGroup): number {
   if (group === 'parser-bounds') return 1;
   if (group === 'regular') return 2;
   const fromEnv = Number(process.env.HUB_UNIT_CONCURRENCY);
   if (Number.isInteger(fromEnv) && fromEnv >= 1 && fromEnv <= 32) return fromEnv;
-  return Math.max(2, Math.min(14, availableParallelism() - 1));
+  return localWidth();
 }
 
 /**
@@ -299,6 +304,7 @@ export async function runUnitTests(group: UnitGroup = 'all', shard?: Shard, repo
   if (report !== undefined && report !== '' && group === 'all') throw new Error('JUNIT_REPORT 只用于 regular 和 parser-bounds 分组；all 同时运行三个进程');
   const sharded = unitShardFiles(group, shard);
   if (sharded.length === 0) throw new Error('单元测试分片没有文件，拒绝空运行；减少分片数');
+  await takeTurn(`unit tests (${group})`);
   await ownFolder();
   const children: ChildProcess[] = [];
   const stopChildren = (): void => {
@@ -351,10 +357,6 @@ async function runLocalLanes(files: string[], children: ChildProcess[]): Promise
     }
     const ordered = !usesCoverage();
     const sharedFiles = ordered ? slowestFirst(lanes.shared, localUnitSeconds) : lanes.shared;
-    const shared = launch(sharedFiles, concurrency, postgres ? sharedEnv(postgres) : stringEnv(), ordered);
-    // Own-cluster files stay at 2 so they do not add SysV segments while the shared lane is busy.
-    const isolated = launch(lanes.isolated, 2, stringEnv());
-    const sentinel = launch(lanes.sentinel, sentinelLimit, stringEnv());
     const peaks: Peaks = { shm: 0, rssKiB: 0, cpu: 0 };
     const postmaster = postgres?.pid ?? 0;
     const timer = setInterval(() => samplePeaks(postmaster, peaks), 2000);
@@ -365,9 +367,14 @@ async function runLocalLanes(files: string[], children: ChildProcess[]): Promise
       process.stderr.write(`lane ${name} exit ${code} ${((Date.now() - began) / 1000).toFixed(1)}s\n`);
       return code;
     };
-    let codes: number[];
+    const codes: number[] = [];
     try {
-      codes = await Promise.all([laneDone('shared', shared), laneDone('isolated', isolated), laneDone('sentinel', sentinel)]);
+      codes.push(await laneDone('shared', launch(sharedFiles, concurrency, postgres ? sharedEnv(postgres) : stringEnv(), ordered)));
+      samplePeaks(postmaster, peaks);
+      await postgres?.stop();
+      postgres = undefined;
+      // Files with a cluster of their own stay at 2, for each adds SysV segments. The sentinels run when the wide lane is done: a crowded machine is no measure of their milliseconds.
+      codes.push(...await Promise.all([laneDone('isolated', launch(lanes.isolated, 2, stringEnv())), laneDone('sentinel', launch(lanes.sentinel, sentinelLimit, stringEnv()))]));
     } finally {
       clearInterval(timer);
       samplePeaks(postmaster, peaks);

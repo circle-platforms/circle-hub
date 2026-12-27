@@ -6,6 +6,7 @@
 // longer than the member's tool waits for an answer. A hand-in now shares its cases out over a few children.
 //
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-12-many-cases.test.ts
+import '../../hub/testing/real-sandbox.ts';   // this test counts the children of the sandbox
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';

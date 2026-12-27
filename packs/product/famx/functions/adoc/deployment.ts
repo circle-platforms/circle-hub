@@ -7,6 +7,7 @@ import {isRecord} from '../util.ts';
 import {compileFamilies,familyManualName} from './families.ts';
 import {toK1Model} from './k1-model.ts';
 import {produceAdocEntries,catalogOnAdocLine,catalogRefusal} from './entries.ts';
+import {markPassages,passagesOf} from './passages.ts';
 import {sha256,canonical} from './input.ts';
 import {SIGNATURE_STRUCTURE} from './structure.ts';
 import {ADOC_LIMITS,ManualSourceError,booksOf,directoryOf,listedSources,mainsOf,rootId,stop} from './tree.ts';
@@ -41,7 +42,9 @@ export async function familyManual(input:ProducerInput):Promise<ProducerOutput>{
  const family=input.params.family;
  if(typeof family!=='string'||!(PRODUCT_LINE.names as readonly string[]).includes(family))return stop('family_not_a_name','生产器需要 product.json names 中的一个名称族');
  if(!input.build)throw new TypeError('名称族手册构建生产缺少 build；下一步：按构建生产器声明绑定具体构建后重新生产');
- if(input.params.root===null)return manual(input);
+ const treeSlot=input.slots.tree;
+ const catalog=treeSlot?.parser==='xml@1'?commandCatalog(treeSlot.model as Parameters<typeof commandCatalog>[0],treeSlot.sha256).catalog:null,passages=passagesOf(input.params.also_describes);
+ if(input.params.root===null){const made=await manual(input),told=made.incomplete?[]:markPassages(made.entries,passages,catalog);return told.length?{...made,warnings:[...told,...made.warnings]}:made;}
  const root=directoryOf(input.params.root,input.build.line,input.params.layout,input.params.line_roots)!;
  const meta=input.slots.meta;
  if(!meta||meta.parser!=='json@1')return stop('directory_unreadable',`名称族 ${family} 缺少固定修订号的目录清单`,`请管理员检查 SVN 资源和 ${family}_ADOC_ROOT（这条版本线在 ${family}_ADOC_LINE_ROOTS 里写明了目录时检查那一条）后重跑同步，旧根不动`);
@@ -66,8 +69,6 @@ export async function familyManual(input:ProducerInput):Promise<ProducerOutput>{
  if(input.params.signature_structure!==undefined&&canonical(input.params.signature_structure)!==canonical(SIGNATURE_STRUCTURE))return stop('signature_structure','手册签名结构与包声明不一致，不能猜测签名','包作者恢复 product.json 签名结构与同版本实现的一致性，再按原件修订号重产');
  for(const name of ['cli','app'])if(catalogOnAdocLine(input.slots[name])){const refusal=catalogRefusal(family);throw new ManualSourceError(refusal.code,refusal.message,refusal.next_action);}
  const attributes=isRecord(input.params.attributes)?input.params.attributes:{};
- const treeSlot=input.slots.tree;
- const catalog=treeSlot?.parser==='xml@1'?commandCatalog(treeSlot.model as Parameters<typeof commandCatalog>[0],treeSlot.sha256).catalog:null;
  const entries:ProducerOutput['entries']=[],unplaced:NonNullable<ProducerOutput['unplaced']>=[],warnings:string[]=[];
  for(const group of walk.groups){
   if(group.tree.revision!==walk.revision)return stop('directory_identity',`${group.directory} 的修订号不是这组目录的 ${walk.revision}`);
@@ -93,6 +94,7 @@ export async function familyManual(input:ProducerInput):Promise<ProducerOutput>{
   }
  }
  for(const name of walk.unread)warnings.push(`${name} 未读：不在任何主文件目录内`);
- return {entries,unplaced,warnings};
+ // First, because a root keeps the first 200 warnings alone and a manual can have that many signatures that differ from the tree.
+ return {entries,unplaced,warnings:[...markPassages(entries,passages,catalog),...warnings]};
 }
 export default familyManual;

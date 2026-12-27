@@ -1,4 +1,5 @@
 // Synthetic compile-time contract regression: generated vocabulary types must guard the scorer boundary.
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';

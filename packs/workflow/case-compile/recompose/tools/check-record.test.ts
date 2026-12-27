@@ -1,3 +1,4 @@
+import '../../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';

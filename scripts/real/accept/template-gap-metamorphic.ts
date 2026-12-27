@@ -8,7 +8,7 @@
 // and checks:
 // - Replica 1: this category is missing (缺) and all other categories remain unchanged.
 // - Replica 2: this category is present (有).
-// - Replica 3: item summary and check report match the original.
+// - Replica 3: the counts and the missing categories match the original.
 // Reports expected and actual for each check.
 // Imports nothing from hub/ or packs/.
 //
@@ -24,6 +24,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { partsOf, rowOf } from '../lib/answer.ts';
 import type { Check, Report } from '../lib/report.ts';
 import { renderReport, summary } from '../lib/report.ts';
 import { callTools, type CallOptions, type ToolText } from '../hub-call.ts';
@@ -59,10 +60,9 @@ export interface CategoryResult {
 
 export interface HubGapResult {
   documentId?: string;
+  caseCount?: number;
   categories: CategoryResult[];
-  summary?: string;
   missing?: string[];
-  reportText?: string;
 }
 
 export interface RemovedNodeRecord {
@@ -91,45 +91,12 @@ export function cleanNodeId(evidenceStr: string): string {
 }
 
 /**
- * Parses start_run plain text into HubGapResult when structured output is not provided.
- */
-export function parseGapTextResult(text: string): HubGapResult {
-  let summary: string | undefined;
-  const itemMatch = /-\s+([0-9a-zA-Z_-]+)\s+\|\s+([^|\n]+)\s+\|\s+([^\n]+)/.exec(text);
-  if (itemMatch) {
-    summary = itemMatch[3].trim();
-  } else {
-    const sumMatch = /(用例\s*\d+\s*个[^\n]+)/.exec(text);
-    if (sumMatch) summary = sumMatch[1].trim();
-  }
-
-  const missing: string[] = [];
-  if (summary) {
-    const missMatch = /缺\s*\d+\s*个模板类别(?:（[^）]+）)?：([^\n；;]+)/.exec(summary);
-    if (missMatch) {
-      const parts = missMatch[1].split(/[、,，]/);
-      for (const part of parts) {
-        const idMatch = /\(([^)]+)\)|（([^）]+)）/.exec(part);
-        if (idMatch) {
-          missing.push((idMatch[1] ?? idMatch[2]).trim());
-        } else {
-          const raw = part.trim();
-          if (raw) missing.push(raw);
-        }
-      }
-    }
-  }
-
-  return { categories: [], summary, missing, reportText: text };
-}
-
-/**
- * Extracts categories, summary, and missing list from any valid Hub result shape:
+ * Extracts the counts, the categories and the missing list from any valid Hub result shape:
  * - { item: { summary, fields: { categories, missing } } }
  * - { items: [{ summary, fields: { categories, missing } }] }
  * - { run: { items: [...] } }
  * - { fields: { categories, missing } }
- * - raw start_run text
+ * - the text of a start_run answer, by its JSON part
  */
 export function extractGapResult(raw: unknown): HubGapResult {
   if (raw === undefined || raw === null) {
@@ -141,7 +108,7 @@ export function extractGapResult(raw: unknown): HubGapResult {
     try {
       data = JSON.parse(raw);
     } catch {
-      return parseGapTextResult(raw);
+      data = partsOf(raw).fields ?? {};
     }
   }
 
@@ -168,7 +135,7 @@ export function extractGapResult(raw: unknown): HubGapResult {
   }
 
   const fields = (itemObj?.fields && typeof itemObj.fields === 'object' ? itemObj.fields : itemObj) as Record<string, unknown> | null;
-  const summary = (itemObj?.summary as string | undefined) ?? (fields?.summary as string | undefined);
+  const caseCount = typeof fields?.caseCount === 'number' ? fields.caseCount : undefined;
   const documentId = (itemObj?.id as string | undefined) ?? (fields?.document as string | undefined);
 
   const missing: string[] = [];
@@ -200,7 +167,7 @@ export function extractGapResult(raw: unknown): HubGapResult {
     }
   }
 
-  return { documentId, categories, summary, missing };
+  return { documentId, caseCount, categories, missing };
 }
 
 /**
@@ -318,16 +285,8 @@ export async function uploadAndRunReplica(
     throw new Error(`upload_file 出错：${uploadRes.text}`);
   }
 
-  let reference: string | undefined;
-  if (uploadRes.structured && typeof uploadRes.structured === 'object') {
-    const s = uploadRes.structured as { reference?: string };
-    if (typeof s.reference === 'string') reference = s.reference;
-  }
-  if (!reference) {
-    const m = /src:[0-9a-f]{64}/.exec(uploadRes.text);
-    if (m) reference = m[0];
-  }
-  if (!reference) {
+  const { reference } = rowOf(uploadRes.structured ?? partsOf(uploadRes.text).fields);
+  if (typeof reference !== 'string') {
     throw new Error(`upload_file 未返回引用：${uploadRes.text}`);
   }
 
@@ -360,8 +319,8 @@ function setsEqual(a: string[], b: string[]): boolean {
  * 1a. Replica 1: target category is missing (缺).
  * 1b. Replica 1: all other categories remain unchanged in coverage.
  * 2.  Replica 2: target category is present (有).
- * 3a. Replica 3: item summary equals original.
- * 3b. Replica 3: check report (missing categories / report text) equals original.
+ * 3a. Replica 3: the count of cases and of each category equals original.
+ * 3b. Replica 3: check report (missing categories) equals original.
  */
 export function evaluateReplicaChecks(params: {
   categoryId: string;
@@ -397,21 +356,13 @@ export function evaluateReplicaChecks(params: {
 
   // Check 1b: Replica 1 other categories remain unchanged
   const otherMismatches: string[] = [];
-  if (origResult.categories.length > 0 && r1Result.categories.length > 0) {
-    for (const origCat of origResult.categories) {
-      if (origCat.id === categoryId) continue;
-      const r1Other = r1Result.categories.find((c) => c.id === origCat.id);
-      if (r1Other && origCat.present !== r1Other.present) {
-        otherMismatches.push(
-          `${origCat.id}（原件${origCat.present ? '有' : '缺'} vs 副本1${r1Other.present ? '有' : '缺'}）`,
-        );
-      }
-    }
-  } else if (origResult.missing && r1Result.missing) {
-    const origOtherMissing = new Set(origResult.missing.filter((m) => m !== categoryId));
-    const r1OtherMissing = new Set(r1Result.missing.filter((m) => m !== categoryId));
-    if (!setsEqual([...origOtherMissing], [...r1OtherMissing])) {
-      otherMismatches.push(`缺失列表不一致：原件 [${[...origOtherMissing].join(',')}] vs 副本1 [${[...r1OtherMissing].join(',')}]`);
+  for (const origCat of origResult.categories) {
+    if (origCat.id === categoryId) continue;
+    const r1Other = r1Result.categories.find((c) => c.id === origCat.id);
+    if (r1Other?.present !== origCat.present) {
+      otherMismatches.push(
+        `${origCat.id}（原件${origCat.present ? '有' : '缺'} vs 副本1${r1Other === undefined ? '没有给出' : r1Other.present ? '有' : '缺'}）`,
+      );
     }
   }
 
@@ -429,10 +380,7 @@ export function evaluateReplicaChecks(params: {
 
   // Check 2: Replica 2 category restored to present
   const r2Cat = r2Result.categories.find((c) => c.id === categoryId);
-  const r2MissingList = r2Result.missing ?? [];
-  const r2IsPresent =
-    (r2Cat !== undefined && r2Cat.present && r2Cat.count > 0) ||
-    (!r2MissingList.includes(categoryId) && r2MissingList.length < (r1MissingList.length || 1));
+  const r2IsPresent = r2Cat !== undefined && r2Cat.present && r2Cat.count > 0;
 
   checks.push({
     area,
@@ -445,29 +393,23 @@ export function evaluateReplicaChecks(params: {
     evidence: [`副本 2 加回了用例节点 ${restoredNodeId}`],
   });
 
-  // Check 3a: Replica 3 item summary matches original
-  const origSummary = origResult.summary?.trim();
-  const r3Summary = r3Result.summary?.trim();
-  const summaryMatches = origSummary !== undefined && r3Summary !== undefined && origSummary === r3Summary;
+  // Check 3a: Replica 3 has the same cases, so the same number of them in every category
+  const changed = origResult.categories.filter((c) => r3Result.categories.find((other) => other.id === c.id)?.count !== c.count).map((c) => c.id);
+  const countsMatch = origResult.caseCount !== undefined && r3Result.caseCount === origResult.caseCount && changed.length === 0;
 
   checks.push({
     area,
-    name: `类别 ${categoryId}（${categoryLabel}）：副本 3 条目摘要相同`,
-    expected: `摘要与原件一致：${origSummary ?? '（原件无摘要）'}`,
-    actual: summaryMatches
-      ? `摘要完全一致：${r3Summary}`
-      : `摘要不一致：${r3Summary ?? '（副本 3 无摘要）'}`,
-    ok: summaryMatches,
+    name: `类别 ${categoryId}（${categoryLabel}）：副本 3 用例数和各类别用例数相同`,
+    expected: `用例 ${origResult.caseCount ?? '（原件没有给出）'} 个，各类别用例数与原件一致`,
+    actual: `用例 ${r3Result.caseCount ?? '（副本 3 没有给出）'} 个；${changed.length === 0 ? '各类别用例数一致' : `用例数不同的类别：${changed.join('、')}`}`,
+    ok: countsMatch,
     evidence: ['副本 3 将每层兄弟节点倒序后由 Hub 运行产生'],
   });
 
-  // Check 3b: Replica 3 check report (missing categories / report text) matches original
+  // Check 3b: Replica 3 check report (missing categories) matches original
   const origMissing = origResult.missing ?? [];
   const r3Missing = r3Result.missing ?? [];
-  const missingMatches = setsEqual(origMissing, r3Missing);
-  const textMatches =
-    origResult.reportText && r3Result.reportText ? origResult.reportText.trim() === r3Result.reportText.trim() : true;
-  const reportMatches = missingMatches && textMatches;
+  const reportMatches = setsEqual(origMissing, r3Missing);
 
   checks.push({
     area,

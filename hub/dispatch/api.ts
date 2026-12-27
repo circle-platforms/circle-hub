@@ -13,6 +13,7 @@ export { observationHashes, rpcResponse, toolContent } from './observations.ts';
 export type { BuildKnowledge } from './probes.ts';
 
 export { activeDispatchJobsForUser, activeDispatchRuns, dispatchedRuns, readRunJobs, runReservations, type RunJob, type RunReservations } from './read-runs.ts';
+export { resumeOpenJobs } from './resume-open.ts';
 export { acceptedDispatch, runInFlight, type DispatchNote, type DispatchDiagnostics, type DispatchMissingFact } from './accepted.ts';
 export { statusDiagnostics } from './reasons.ts';
 export { earlyStopSentence } from './rounds.ts';

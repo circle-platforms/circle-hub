@@ -241,6 +241,15 @@ test('a call reads as much of 400 finished jobs as of 10', { timeout: 600_000 },
   assert.deepEqual([few['a device read after another one'], few['the next device read']], [3, 0], 'the three events of the read before, once');
 });
 
+test('an ordinal is given out once, also where the newest record does not have the greatest one', { timeout: 120_000 }, async () => {
+  const binding = bindingOf('ordinals', 'synthetic-ordinals', []), { journal } = asked().service;
+  for (const expected of [1, 2, 3]) assert.equal(await journal.nextDispatchSequence(binding), expected);
+  // A store that names the first record as the newest one.
+  const { service } = asked([], { find: (query, tx) => kit.store.find({ ...query, newestFirst: false }, tx) });
+  for (const expected of [4, 5]) assert.equal(await service.journal.nextDispatchSequence(binding), expected);
+  assert.equal(await journal.nextDispatchSequence(binding), 6);
+});
+
 test('no job in use is lost in a burst of more events than a call takes arguments', { timeout: 120_000 }, async () => {
   begin();
   const resource = 'synthetic/burst/device-0', binding = bindingOf('burst', 'synthetic-burst', [resource]);

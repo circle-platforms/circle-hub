@@ -3,17 +3,20 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { commandPath, policyOf, type BriefKnowledge, type BriefPolicy } from './authoring-brief.ts';
 import { SCOPES } from './compile-schedule.ts';
-import { didNotPass } from './delivery.ts';
+import { didNotPass, LEADING_PROMPT } from './delivery.ts';
 import { otherRulesThan } from './executor-rules.ts';
-import { beginningMissing } from './failure-packet.ts';
+import { beginningMissing, ofOneStep } from './failure-packet.ts';
+import { PART_LEFT_OUT } from './found-count.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { misreadChecks, replyOwner } from './host-reply.ts';
 import { deviceLineOf, hostShellOf } from './profile.ts';
 import { callFacts, type CallFacts } from './step-text.ts';
+import { commandsAt, looksOf, type AtPlace, type CarriedCommand, type RefusedCommand } from './refused-each-time.ts';
 import { isCutRead } from './repeat-log.ts';
 import { extractCaseDeviceEvidence, parsePriorPlanSnapshot, sessionRows } from './rework-history.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { asItEnded, MERGE_PREFIX, PLANS_PREFIX, RETURNS_PREFIX, roundDirectories, roundReturns, roundRows } from './round-position.ts';
+import { isHostSession } from './session-rejections.ts';
 import { readSlots } from './slots.ts';
 import { readOwnedRegularFile, writeOwnedRegularFile } from './source-cache.ts';
 import { planDataOf } from './subject.ts';
@@ -42,9 +45,9 @@ export interface RunStep {
  * One run of one case. `round` counts the rounds of the compile that reached a device, from 1; `returns` is the directory of its device returns and `plan` the file of the plan that ran.
  * A pass whose checks were given the reply of another command says nothing of the plan, and its verdict is inconc here, with `misread`. `beginning_missing`: the log came back without its first steps.
  * `sent`: the lines its plan sends to the devices, without its cleanup, where the plan was read. The steps of a log have those of the runner as well, and the steps of a session have not.
- * `other_rules`: the executor has published other rules since (executor-rules.ts).
+ * `other_rules`: the executor has published other rules since (executor-rules.ts). `commands`: what the run says of the commands of its plan, at each place of the locked tree (refused-each-time.ts).
  */
-export interface CaseRun { case: string; round: number; verdict: string; returns: string; plan: string; log: string; steps: readonly RunStep[]; sent?: readonly string[]; misread?: true; beginning_missing?: true; other_rules?: true }
+export interface CaseRun { case: string; round: number; verdict: string; returns: string; plan: string; log: string; steps: readonly RunStep[]; sent?: readonly string[]; commands?: AtPlace[]; misread?: true; beginning_missing?: true; other_rules?: true }
 /** One answer of a device to a command that only reads: the command as it was sent, the answer line by line, and the file it stands in. */
 export interface PastOutput { case: string; round: number; verdict: string; command: string; lines: string[]; log: string }
 
@@ -134,11 +137,47 @@ export async function plansIn(round: string): Promise<Map<string, { file: string
   return found;
 }
 
-/** The lines a plan sends to its devices, in their order and without its cleanup; null where the plan cannot be read. */
-function sentToDevices(plan: Record<string, unknown>, onHost: (object: string, method: string) => boolean): string[] | null {
+/** The lines a plan sends to its devices, in their order, those of its cleanup apart, and the texts that it looks for in the answer to each; null where the plan cannot be read. */
+function sentToDevices(plan: Record<string, unknown>, onHost: (object: string, method: string) => boolean): { sent: string[]; cleans: string[]; looks: Array<{ line: string; text: string }> } | null {
   const read = readSlots(planDataOf(plan));
-  return read.ok ? read.slots.steps.flatMap((step) => (step.cleanup || onHost(step.object, step.method) || typeof step.args[0] !== 'string' ? [] : step.args[0].split('\n'))) : null;
+  if (!read.ok) return null;
+  const texts = looksOf(read.slots), lines = read.slots.steps.flatMap((step, at) => (onHost(step.object, step.method) || typeof step.args[0] !== 'string' ? [] : step.args[0].split('\n').map((line) => ({ line, at, cleanup: step.cleanup === true }))));
+  return { sent: lines.filter((one) => !one.cleanup).map(({ line }) => line), cleans: lines.filter((one) => one.cleanup).map(({ line }) => line), looks: lines.flatMap(({ line, at }) => (texts.get(at) ?? []).map((text) => ({ line, text }))) };
 }
+
+type Refuses = (answer: string) => boolean;
+/** Whether an answer is a refusal, by what the lists of the returns are made from (syntaxRejections and executionRefusals of the failure-attribution skill): a caret alone in a line, and the texts that the rules of the executor declare for a command that was not carried out. */
+function refusalsBy(contract: unknown): Refuses {
+  const declared = isRecord(contract) && isRecord(contract.exec_failure_markers) ? contract.exec_failure_markers.lines : undefined, markers = Array.isArray(declared) ? declared.filter((line): line is string => typeof line === 'string' && line !== '') : [];
+  return (answer) => markers.some((marker) => answer.includes(marker)) || answer.split('\n').some((line) => { const sign = line.trim(); return sign.length <= 3 && sign.includes('^'); });
+}
+/** The commands that the device refused in a run, as its row lists them, without what a test host said and without those that the executor had sent by itself, which is known by the log. The row has no answer to a syntax error: that stands in the session (`answers`). */
+function refusedIn(index: unknown, row: Record<string, unknown>, log: string | null, dir: string, answers: readonly Answer[], refuses: Refuses, hosts: ReadonlySet<string>): RefusedCommand[] {
+  if (![row.syntax_rejected, row.execution_refused].some((list) => Array.isArray(list) && list.length)) return [];
+  const evidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: index, caseIds: new Set([String(row.item)]), sessionTexts: new Map(), logText: log }), sessions = isRecord(row.sessions) ? row.sessions : {};
+  const file = (session = ''): string => join(dir, typeof sessions[session] === 'string' ? sessions[session] : typeof row.log === 'string' ? row.log : '');
+  const caret = (command: string): string[] => (answers.find((one) => one.command === command && refuses(one.answer))?.answer ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+  // An ordinary output, such as a log, can quote the words of a refusal. The device ends an answer with them.
+  const quotes = (command: string, reply: readonly string[]): boolean => { const whole = answers.find((one) => one.command === command && reply.every((line) => one.answer.includes(line.replace(/…$/, '')))); return whole !== undefined && !refuses(whole.answer.trim().split('\n').at(-1)!); };
+  return [...(evidence?.syntaxRejected ?? []).flatMap((one) => (one.runner_own ? [] : [{ command: one.command, reply: caret(one.command), syntax: true as const, ...(one.token === undefined ? {} : { token: one.token }), ...(one.prompt ? { prompt: one.prompt } : {}), file: file(one.session) }])),
+    ...(evidence?.executionRefused ?? []).flatMap((one) => (one.runner_own || isHostSession(one.session ?? '', hosts) || quotes(one.command, one.reply) ? [] : [{ command: one.command, reply: one.reply, prompt: one.prompt, file: file(one.session), ...(one.echo_cut ? { echo_cut: true as const } : {}) }]))];
+}
+/** The refusals that the log of a run shows under its checks: a run that passed comes back without sessions and without lists. */
+const refusedInLog = (steps: readonly RunStep[], file: string, refuses: Refuses): RefusedCommand[] => steps.filter((step) => !step.host && step.reply !== '' && refuses(step.reply)).map((step) => ({ command: step.command, reply: step.reply.split('\n').map((line) => line.trim()).filter(Boolean), file }));
+interface Answer extends CarriedCommand { answer: string }
+/** The commands in the session of a device with the answers that stand there to their end, which is the next prompt. Of which step each is, is not asked: where a plan sends one command twice, or to two devices, the steps are not told apart everywhere. */
+function answersIn(session: string, file: string): Answer[] {
+  const lines = session.replace(/\r/g, '').split('\n'), typed = lines.flatMap((line, at) => { const prompt = LEADING_PROMPT.exec(line)?.[1]; return prompt === undefined ? [] : [{ at, prompt, echo: line.slice(prompt.length) }]; });
+  return typed.slice(0, -1).flatMap(({ at, prompt, echo }, n) => {
+    // The terminal draws the echo of a long command over. Up to there it is the beginning of it, as in the lists of refusals.
+    const cut = echo.search(/[\u0000-\u001f\u007f]/), command = (cut < 0 ? echo : echo.slice(0, cut)).trim(), answer = lines.slice(at + 1, typed[n + 1]!.at).join('\n');
+    return command === '' ? [] : [{ command, answer, prompt, file, reply: answer.split('\n').map((line) => line.trim()).filter(Boolean), ...(cut < 0 ? {} : { echo_cut: true as const }) }];
+  });
+}
+/** Whether an answer shows its command carried out. Of one that the executor handed back in part nothing is known: the refusal may be what is not there. */
+const carries = (answer: string, refuses: Refuses): boolean => !refuses(answer) && !PART_LEFT_OUT.test(answer);
+/** The commands of a run whose steps show an answer to its end that is no refusal: what the log has under a check, what an executor wrote into a file of the one step, and what printed nothing where it writes no file of that. */
+const carriedBy = (steps: readonly RunStep[], textOf: (file: string) => string, log: string, refuses: Refuses): CarriedCommand[] => steps.filter((step) => !step.host && (step.silent || (step.file === undefined ? step.reply !== '' && carries(step.reply, refuses) : ofOneStep(step.file) && carries(textOf(step.file), refuses)))).map((step) => ({ command: step.command, reply: step.reply.split('\n').map((line) => line.trim()).filter(Boolean), file: step.file ?? log }));
 
 /** The passes of each case that do not count, by their returns (pipeline.ts, renew): a writer who was told of one would hand in its plan again. */
 const passesOff = (state: { cases: unknown[] }): Map<string, string[]> => new Map(state.cases.filter(isRecord).flatMap((c) => (Array.isArray(c.passes_off) ? [[String(c.autoid), c.passes_off.map(String)] as const] : [])));
@@ -214,7 +253,8 @@ export async function returnsDigest(root: string): Promise<string | null> {
 export async function compileRuns(params: { root: string; run: string; knowledge: BriefKnowledge | null; own?: Pick<ReadonlySet<string>, 'has'>; others?: false }): Promise<{ runs: CaseRun[]; placeOf: (command: string) => string | null }> {
   const { root, knowledge } = params, run = resolve(root, params.run), build = await buildOf(dirname(run)), frozen = await json(join(run, 'run.json')), policy = policyOf(isRecord(frozen) ? frozen.command_policy : undefined);
   const profile = await json(join(run, 'sources', 'profile.json')), calls = { allowed: (isRecord(profile) && Array.isArray(profile.allowed) ? profile.allowed.filter(isRecord) : []) as never }, onHost = hostShellOf(calls), deviceLine = deviceLineOf(calls), facts = callFacts(calls.allowed, isRecord(frozen) ? frozen.command_policy : undefined);
-  const placeOf = readPlaces(knowledge, policy), underOther = await otherRulesThan(run);
+  const placeOf = readPlaces(knowledge, policy), underOther = await otherRulesThan(run), refuses = refusalsBy(await json(join(run, 'sources', 'contract.json'))), hosts = new Set((isRecord(profile) && Array.isArray(profile.hosts) ? profile.hosts : []).filter(isRecord).map((host) => String(host.device).toLowerCase()));
+  const places = new Map<string, string | null>(), anyPlace = (command: string): string | null => { if (!places.has(command)) places.set(command, knowledge === null ? null : commandPath(knowledge, command)); return places.get(command)!; };
   const runs: CaseRun[] = [];
   for (const { state, rounds } of await statesIn(root)) {
     const planOf = new Map(state.cases.filter(isRecord).map((c) => [String(c.autoid), isRecord(c.plan) ? { item: String(c.plan.item), index: String(c.plan.index) } : null])), off = passesOff(state);
@@ -231,12 +271,15 @@ export async function compileRuns(params: { root: string; run: string; knowledge
           if (params.others === false && !params.own?.has(autoid) || off.get(autoid)?.includes(relative(root, batch.dir))) continue;
           const known = planOf.get(autoid), sessions = Object.entries(isRecord(row.sessions) ? row.sessions : {});
           const read = (name: unknown): Promise<string | null> => (typeof name === 'string' && name !== '' && !name.split('/').includes('..') ? readFile(join(batch.dir, name), 'utf8').catch(() => null) : Promise.resolve(null));
-          const log = await read(row.log), logged = stepsOfLog(log ?? ''), ran = known && (params.own?.has(autoid) || sessions.length) ? await planIn(join(root, round), known.item, known.index) : null;
+          const dir = relative(root, batch.dir), log = await read(row.log), logged = stepsOfLog(log ?? ''), ran = known && (params.own?.has(autoid) || sessions.length) ? await planIn(join(root, round), known.item, known.index) : null, texts = new Map<string, { path: string; text: string }>();
+          for (const [name, file] of sessions) { const text = await read(file); if (text !== null) texts.set(name, { path: join(dir, String(file)), text }); }
           // The sessions hold every answer, the log only those a check read.
-          const steps = sessions.length && ran ? await stepsOfSessions({ index: batch.index, row, log, sessions, dir: relative(root, batch.dir), plan: ran.plan, planRun: typeof job.plan_run === 'string' ? job.plan_run : '', read, onHost, deviceLine, facts }).catch(() => null) ?? logged : logged;
-          const misread = row.verdict === 'pass' && log !== null && misreadChecks(log, 'passed').length > 0;
-          const sent = ran ? sentToDevices(ran.plan, onHost) : null;
-          if (steps?.length) runs.push({ case: autoid, round: n, verdict: misread ? 'inconc' : String(row.verdict ?? ''), ...(sent ? { sent } : {}), ...(misread ? { misread } : {}), ...(steps === logged && beginningMissing(log ?? '') ? { beginning_missing: true as const } : {}), ...(other ? { other_rules: true as const } : {}), returns: relative(root, batch.dir), plan: ran ? relative(root, ran.file) : '', log: typeof row.log === 'string' ? join(relative(root, batch.dir), row.log) : '', steps: steps.map((step) => { const place = step.host ? null : placeOf(step.command); return place === null ? step : { ...step, reads: place }; }) });
+          const steps = sessions.length && ran ? await stepsOfSessions({ index: batch.index, row, log, texts, plan: ran.plan, planRun: typeof job.plan_run === 'string' ? job.plan_run : '', onHost, deviceLine, facts }).catch(() => null) ?? logged : logged;
+          const misread = row.verdict === 'pass' && log !== null && misreadChecks(log, 'passed').length > 0, plan = ran ? sentToDevices(ran.plan, onHost) : null, verdict = misread ? 'inconc' : String(row.verdict ?? '');
+          const answers = [...texts].flatMap(([name, { path, text }]) => (isHostSession(name, hosts) ? [] : answersIn(text, path))), logFile = typeof row.log === 'string' ? join(dir, row.log) : dir;
+          const commands = commandsAt({ passed: verdict === 'pass', sent: plan ? [...plan.sent, ...plan.cleans] : (logged ?? []).filter((step) => !step.host).map((step) => step.command), looks: plan?.looks, refused: [...refusedIn(batch.index, row, log, dir, answers, refuses, hosts), ...(verdict === 'pass' ? refusedInLog(logged ?? [], logFile, refuses) : [])],
+            carried: [...answers.filter(({ answer }) => carries(answer, refuses)).map(({ answer: _whole, ...one }) => one), ...carriedBy([...steps ?? [], ...logged ?? []], (path) => [...texts.values()].find((one) => one.path === path)!.text, logFile, refuses)] }, anyPlace);
+          if (steps?.length) runs.push({ case: autoid, round: n, verdict, ...(plan ? { sent: plan.sent } : {}), ...(commands.length ? { commands } : {}), ...(misread ? { misread } : {}), ...(steps === logged && beginningMissing(log ?? '') ? { beginning_missing: true as const } : {}), ...(other ? { other_rules: true as const } : {}), returns: dir, plan: ran ? relative(root, ran.file) : '', log: typeof row.log === 'string' ? join(dir, row.log) : '', steps: steps.map((step) => { const place = step.host ? null : placeOf(step.command); return place === null ? step : { ...step, reads: place }; }) });
         }
       }
     }
@@ -260,10 +303,8 @@ export async function keptRuns(params: { root: string; run: string; knowledge: B
   return runs;
 }
 
-async function stepsOfSessions(run: { index: unknown; row: Record<string, unknown>; log: string | null; sessions: ReadonlyArray<[string, unknown]>; dir: string; plan: Record<string, unknown>; planRun: string; read(name: unknown): Promise<string | null>; onHost(object: string, method: string): boolean; deviceLine(object: string, method: string): boolean; facts: CallFacts }): Promise<RunStep[] | null> {
-  const sessionTexts = new Map<string, { path: string; text: string }>();
-  for (const [name, file] of run.sessions) { const text = await run.read(file); if (text !== null) sessionTexts.set(name, { path: join(run.dir, String(file)), text }); }
-  const snapshot = { ...parsePriorPlanSnapshot(run.plan, new Set(), 'the plan that ran'), planRun: run.planRun }, calls = snapshot.isBlocks ? snapshot.blocks : snapshot.steps;
+async function stepsOfSessions(run: { index: unknown; row: Record<string, unknown>; log: string | null; texts: ReadonlyMap<string, { path: string; text: string }>; plan: Record<string, unknown>; planRun: string; onHost(object: string, method: string): boolean; deviceLine(object: string, method: string): boolean; facts: CallFacts }): Promise<RunStep[] | null> {
+  const sessionTexts = run.texts, snapshot = { ...parsePriorPlanSnapshot(run.plan, new Set(), 'the plan that ran'), planRun: run.planRun }, calls = snapshot.isBlocks ? snapshot.blocks : snapshot.steps;
   const evidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: run.index, caseIds: new Set([String(run.row.item)]), sessionTexts, logText: run.log, priorPlan: snapshot, deviceLine: run.deviceLine, facts: run.facts });
   const steps = (evidence?.stepExcerpts ?? []).flatMap((step): RunStep[] => {
     const call = step.label ? calls.find((one, i) => step.label === ('index' in one ? `Step ${one.index}` : `Block ${i + 1} ${one.id}`)) : undefined, file = !step.found || step.sessionName === undefined ? undefined : sessionTexts.get(step.sessionName)?.path;

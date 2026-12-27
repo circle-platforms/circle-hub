@@ -2,32 +2,53 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import type { ActionBody } from '../../hub/records/api.ts';
 import { createRequestService } from '../../hub/requests/api.ts';
 import { casesBytes, ITEM, stagePack, stageSubmission } from '../../hub/runs/engine/testing/late-packs.ts';
 import { writePack } from '../../hub/runs/engine/testing/packs.ts';
 import { main } from '../../hub/server/cli.ts';
-import { createTestHub, type TestUser } from '../../hub/server/testing-real.ts';
-import { startPostgres } from '../../hub/testing/postgres.ts';
-import { connect } from './support/mcp.ts';
+import { createTestHub, type TestHub, type TestUser } from '../../hub/server/testing-real.ts';
+import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
+import { connect, type McpClient } from './support/mcp.ts';
 
-test('an administrator can request and confirm abandonment before a deadline without changing technical evidence', async t => {
-  const postgres = await startPostgres({ socket: true, passwordless: true });
-  const root = await mkdtemp(join(tmpdir(), 'hub-abandon-'));
-  const first = await writePack(root, stagePack());
-  const next = await writePack(root, { ...stagePack(), version: '1.0.1' });
-  const hub = await createTestHub({ postgres, repositoryPacks: false, stubs: false, packs: [first], requireOsIsolation: false });
-  t.after(async () => { await hub.close(); await postgres.stop(); await rm(root, { recursive: true, force: true }); });
-  const member = await hub.createUser('synthetic-runner');
+let postgres: TemporaryPostgres, hub: TestHub, root: string;
+/** How far the Hub's clock is ahead of the real one. */
+let ahead = 0;
+before(async () => {
+  postgres = await startPostgres({ socket: true, passwordless: true });
+  root = await mkdtemp(join(tmpdir(), 'hub-abandon-'));
+  hub = await createTestHub({
+    postgres, repositoryPacks: false, stubs: false, packs: [await writePack(root, stagePack())], requireOsIsolation: false, now: () => new Date(Date.now() + ahead),
+    mindmapSkill: false, workbookSkill: false, xmlSkill: false, htmlSkill: false,
+  });
+});
+after(async () => {
+  await hub?.close();
+  await postgres?.stop();
+  if (root !== undefined) await rm(root, { recursive: true, force: true });
+});
+
+/** A member with the workflow, his client, and how he starts a run of it on the same cases. */
+async function runner(name: string): Promise<{ member: TestUser; client: McpClient; cases: string; start(predecessor?: string): Promise<string> }> {
+  const member = await hub.createUser(name);
   await hub.assignPack(member.principal, 'toy-stage');
   const client = await connect(hub, member.token);
   const cases = await client.upload(casesBytes(), 'synthetic-cases.json');
-  const start = async () => {
-    const reply = await client.call('start_run', { pack: 'toy-stage', inputs: { cases: { reference: cases } } });
-    assert.equal(reply.out.call_result, 'ok', reply.text);
-    return reply.out.run!.run;
+  return {
+    member, client, cases,
+    async start(predecessor) {
+      const reply = await client.call('start_run', { pack: 'toy-stage', ...(predecessor === undefined ? {} : { predecessor }), inputs: { cases: { reference: cases } } });
+      assert.equal(reply.out.call_result, 'ok', reply.text);
+      return reply.out.run!.run;
+    },
   };
+}
+
+test('an administrator can request and confirm abandonment before a deadline without changing technical evidence', async t => {
+  const next = await writePack(root, { ...stagePack(), version: '1.0.1' });
+  const { member, client, cases, start } = await runner('synthetic-runner');
+  t.after(() => client.close());
   async function cli(as: TestUser, args: string[]) {
     const db = hub.records.database;
     const env = { CIRCLE_HUB_PORT: '0', CIRCLE_HUB_HOST: '127.0.0.1', CIRCLE_HUB_DATA_DIR: hub.records.dataDir, CIRCLE_HUB_TOKEN: as.token, CIRCLE_HUB_DATABASE_SOCKET_DIR: postgres.socketDir,
@@ -100,5 +121,36 @@ test('an administrator can request and confirm abandonment before a deadline wit
   assert.ok(closed?.superseded);
   assert.equal('rec:' + closed.answered_by, successor.out.record);
   assert.equal((await cli(hub.admin, ['abandon', replaced, '--answer-request', oldQuestion.record, '--reason', 'release window'])).code, 1);
-  await client.close();
+});
+
+// Decision 257 (W06 R[4]): at its submission deadline a run that took no accepted submission is delivered as not covered and its runner is
+// asked to dispose of it, unless a later run of the same runner continued it and has an accepted result. A batched compile opens such runs
+// by the dozen (decision 241: each batch is checked in the runs that follow it); on 2026-12-15 one run of 26 cases left 184 requests nobody
+// had to answer.
+test('a run continued by an accepted later run is not asked about at its deadline; one that was not continued still is', async (t) => {
+  const { member, client, start } = await runner('synthetic-batch-runner');
+  t.after(() => client.close());
+
+  // A batch run that never takes a submission, reopened once without one, and checked in a third run that is accepted.
+  const batch = await start();
+  const reopened = await start(batch);
+  const checked = await start(reopened);
+  const accepted = await client.call('submit_result', stageSubmission(checked, [ITEM.one, ITEM.two]));
+  assert.equal(accepted.out.acceptance, 'accepted', accepted.text);
+  // A run nobody continued.
+  const alone = await start();
+
+  ahead += 25 * 3600_000;
+  await hub.hub.runs.maintain();
+
+  const requests = createRequestService(hub.records);
+  for (const run of [batch, reopened]) {
+    assert.deepEqual((await requests.all(run)).filter((one) => one.code === 'not_covered'), [], `${run} is asked about nothing`);
+    assert.equal(await hub.hub.runs.getResult(member.principal, run), null, `${run} gets no not-covered delivery`);
+  }
+  const [question, ...extra] = (await requests.all(alone)).filter((one) => one.code === 'not_covered');
+  assert.deepEqual(extra, []);
+  assert.equal(question?.audience, member.user.id);
+  assert.equal(question?.kind, 'disposition');
+  assert.equal((await hub.hub.runs.getResult(member.principal, alone))?.result.coverage?.complete, false);
 });

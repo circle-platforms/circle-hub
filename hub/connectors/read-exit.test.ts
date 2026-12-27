@@ -7,7 +7,7 @@ import { adminCommand, READ_EXITS, systemCredentialCallerExit } from './read-exi
 const HOST = /\b(?:\d{1,3}\.){3}\d{1,3}\b|:[0-9a-f]{0,4}:/i;
 const SECRET = /password|token|bearer|secret|authorization|密钥库/i;
 const STEP = /重读|重新开始|修复|检查|调整|恢复|补上|修正|启用/;
-const PRIVATE = new Set<ConnectorErrorCode>(['ACCESS_DENIED', 'READER_INVALID', 'SOURCE_CREDENTIAL']);
+const PRIVATE = new Set<ConnectorErrorCode>(['ACCESS_DENIED', 'READER_INVALID', 'SOURCE_CREDENTIAL', 'READ_ABANDONED']);
 
 for (const code of Object.keys(CONNECTOR_ERRORS) as ConnectorErrorCode[]) {
   test(`${code} names the missing fact and the next step without a host or a credential`, () => {

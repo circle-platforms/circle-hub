@@ -14,6 +14,8 @@ import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 const MODULES:Record<string,Record<string,unknown>>={'functions/checks.ts':checkModule,'functions/subject.ts':subjectModule};
 const LOCAL_INTERPRETER='quote@1';
 const PLACES_OF:Record<string,string>={quoteSubject:'quotePlaces'};
+/** The largest object that a function of the pack may make for a check at the Hub (outputBytes in hub/rules/sandbox/sandbox.ts). No check of a plan with a larger one is decided there. */
+const MAX_SUBJECT_BYTES=8*1024*1024;
 export const LATER_STAGE:Readonly<Record<string,string>>={
  scenario_fidelity:'Scenario fidelity audit runs after plan authoring via the pipeline and writes data.fidelity; submit-plans re-verifies with fidelityProblems before submission',
 };
@@ -93,11 +95,11 @@ export const problemsOf=(outcome:Outcome):BoundaryProblem[]=>refusalsFor('model'
 
 /** Why the quotes were not checked: the places the shape of the plan was refused at, each once. */
 export const refusedShape=(rows:ReadonlyArray<{pointer:string;code:string}>):string=>`contract_shape rejected this plan (${listedEnglish([...new Set(rows.map(row=>`${row.pointer||'the plan'} (${row.code})`))],3)}); Hub skips quote checks until prerequisites pass`;
-function quoteCheck(found:QuotePlaces,run:Record<string,unknown>,tree:LockedTree|undefined):{rows:BoundaryProblem[];coverage:Pick<HubCheckCoverage,'ran'|'why'|'problems'|'unread'|'refused'>}{
+function quoteCheck(found:QuotePlaces,run:Record<string,unknown>,tree:LockedTree|undefined,objects?:Readonly<Record<string,unknown>>):{rows:BoundaryProblem[];coverage:Pick<HubCheckCoverage,'ran'|'why'|'problems'|'unread'|'refused'>}{
  if(found.kind==='blocked')return {rows:[],coverage:{ran:false,why:refusedShape(found.blocked),refused:found.blocked}};
  if(found.kind==='gap')return {rows:[],coverage:{ran:false,why:'contract_shape could not decide on this plan (its problem says what is missing); Hub skips quote checks until it can'}};
  if(found.kind==='unreadable')return {rows:[],coverage:{ran:false,why:'Plan slots, frozen contract, or inventory unreadable; fix structure or re-download the run'}};
- const done=quoteVerdicts(found.item,found.places,frozenQuoteView(run,tree));
+ const done=quoteVerdicts(found.item,found.places,frozenQuoteView(run,tree,objects));
  const rows=done.outcomes.filter(outcome=>outcome.verdict!=='pass').flatMap(problemsOf);
  const unread=done.unread.map(row=>({pointer:row.frozen===true?`frozen item ${row.place}`:`${PLAN_DATA}${row.place}`,reference:row.reference,why:row.why}));
  const reasons=listedEnglish([...new Set(unread.map(row=>row.why))],3);
@@ -131,7 +133,7 @@ export function planBoundary(input:{run:Record<string,unknown>;item:string;slots
     const bare=checkInput(input.run,item,input.slots,undefined,input.late,input.objects);
     const raw='catalog' in check&&input.catalog!==undefined?checkInput(input.run,item,input.slots,catalogOf(check,bare,input.catalog),input.late,input.objects):bare;
     const found=(MODULES[subject.module][PLACES_OF[subject.export]!] as (value:unknown)=>QuotePlaces)(raw);
-    const done=quoteCheck(found,input.run,input.catalog);
+    const done=quoteCheck(found,input.run,input.catalog,input.objects);
     for(const row of done.rows)add(row);
     coverage.push({check:check.id,requirements,...done.coverage});
    }catch(error){
@@ -145,6 +147,10 @@ export function planBoundary(input:{run:Record<string,unknown>;item:string;slots
    const bare=checkInput(input.run,item,input.slots,undefined,input.late,input.objects);
    const raw='catalog' in check&&input.catalog!==undefined?checkInput(input.run,item,input.slots,catalogOf(check,bare,input.catalog),input.late,input.objects):bare;
    const built=(MODULES[subject.module][subject.export] as (value:unknown)=>unknown)(raw);
+   if(Buffer.byteLength(JSON.stringify(built))>MAX_SUBJECT_BYTES){
+    add({code:'check_error',pointer:'',message:`The plan has ${Buffer.byteLength(JSON.stringify(input.slots))} bytes as it is sent. With its case that is more than the ${MAX_SUBJECT_BYTES} that the Hub takes for a check, and none of its checks would be decided. A locator without line_range and span quotes the whole text of its source`,verdict:'inconc'});
+    coverage.push({check:check.id,requirements,ran:false,why:'The object of this check is larger than the Hub takes'});continue;
+   }
    outcomes=(MODULES[fn.module][fn.export??'default'] as (value:unknown)=>Outcome[])({check:check.id,subject:built,context:{run:input.run.run,requirement:requirements[0],pack:'case-compile',sets:{}},sources:{},unread_sources:[],...(input.objects!==undefined?{objects:input.objects}:{})});
   }catch(error){
    add({code:'check_error',pointer:'',message:`Check ${check.id} failed to run locally: ${englishFact(error)}`,verdict:'inconc'});

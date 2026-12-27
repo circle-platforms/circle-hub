@@ -109,6 +109,28 @@
           "fix": {
             "type": "string"
           },
+          "english": {
+            "description": "message, fix and missing in English, where they stand beside it in Chinese; an answer to a model has the English in their place and not this field",
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fix": {
+                "type": "string",
+                "minLength": 1
+              },
+              "missing": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "message"
+            ],
+            "additionalProperties": false
+          },
           "recommendation_warrant": {
             "description": "the versioned component deciding this recommendation, independent of the error claim warrant",
             "type": "string",

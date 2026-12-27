@@ -30,9 +30,9 @@ import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { sharedValidator } from '../../hub/testing/shared-validator.ts';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { labelOf } from '../../contracts/generated/vocabulary.ts';
 import { KnowledgeSyncDiscovery } from '../../contracts/src/sync.ts';
 import { addSyntheticExecutor } from '../../hub/dispatch/testing/credentials.ts';
 import { definition as bookingExecutorDefinition } from '../../hub/dispatch/testing/definition.ts';
@@ -88,7 +88,7 @@ class Door {
   readonly client: Client;
   private constructor(client: Client) { this.client = client; }
   static async open(url: string, token: string): Promise<Door> {
-    const client = new Client({ name: 'synthetic-circle', version: '0.0.0' });
+    const client = new Client({ name: 'synthetic-circle', version: '0.0.0' }, sharedValidator);
     await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: 'Bearer ' + token } } }));
     return new Door(client);
   }
@@ -140,7 +140,7 @@ describe('scenario 64: the Hub brings up the automation environment component by
   before(async () => {
     postgres = await startPostgres();
     // The Hub as serve assembles it, listening: no component, resource or address is given to it by this test.
-    first = await createTestHub({ postgres, repositoryPacks: ['test-bed'], stubs: false });
+    first = await createTestHub({ postgres, repositoryPacks: ['test-bed'], stubs: false, mindmapSkill: false, workbookSkill: false, xmlSkill: false, htmlSkill: false });
     owner = await first.createUser('甲');
     colleague = await first.createUser('乙');
     outsider = await first.createUser('丙');
@@ -175,7 +175,7 @@ describe('scenario 64: the Hub brings up the automation environment component by
     assert.equal(TOOLS.length, 15);
     const hub = await door('/mcp', owner);
     assert.deepEqual(await hub.tools(), SIX);
-    await assert.rejects(hub.call('bed/list'), /没有这个工具/);
+    await assert.rejects(hub.call('bed/list'), /There is no tool “bed\/list”/);
   });
 
   test('one member registers an environment and shares it; another sees only what is shared with him and books it', async () => {
@@ -259,7 +259,7 @@ describe('scenario 64: the Hub brings up the automation environment component by
     assert.ok(session);
     const sessionTried = await requestHttp(current.port, COMPONENT, { method: 'POST', headers: headers(session.token), body: initialize });
     assert.equal(sessionTried.status, 403);
-    assert.match(JSON.parse(sessionTried.body).error.message, /控制台登录凭证不能用于此入口/);
+    assert.match(JSON.parse(sessionTried.body).error.message, /^Permission denied: The sign-in of the console is no access token/);
     assert.equal((await requestHttp(current.port, '/mcp', { method: 'POST', headers: headers(session.token), body: initialize })).status, 403, 'as on /mcp');
     // A caller named in an argument who is not the token's member: refused, for a member and for an administrator, and nothing is done as him.
     const mine = await door(COMPONENT, owner);
@@ -511,7 +511,7 @@ describe('scenario 64: the Hub brings up the automation environment component by
     const refused = await (await door(COMPONENT, owner)).call('bed/unregister', { bed_id: 'bed-env', reason: '合成：这个环境名不用了' });
     assert.equal(refused.isError, true, refused.text);
     assert.equal(refused.data.code, 'occupied');
-    assert.doesNotMatch(refused.text, /预订/, 'an address is nobody\'s booking, so none is held and none is waited for');
+    assert.doesNotMatch(refused.text, /booking/, 'an address is nobody\'s booking, so none is held and none is waited for');
     // Nothing was let go and nothing was withdrawn: the address is still the run's, and the name is still the owner's.
     assert.deepEqual((await heldRows()).map((row) => row.run), [stray]);
     assert.deepEqual((await current.assembled.leases.registrations('bed/bed-env/')).map((row) => row.owner), [owner.user.id]);
@@ -593,7 +593,7 @@ describe('scenario 64: the Hub brings up the automation environment component by
     try {
       const stopped = await (await door(COMPONENT, owner)).call('bed/release', { bed_id: 'bed-env' });
       assert.equal(stopped.isError, true, stopped.text);
-      assert.ok(stopped.text.startsWith(labelOf('call_error_category', stopped.data.code)), 'a refusal begins with the word of its category, whatever else it says: ' + stopped.text);
+      assert.ok(stopped.text.startsWith('Temporarily unavailable: '), 'a refusal begins with its category, whatever else it says: ' + stopped.text);
       assert.deepEqual(stopped.data.released_addresses, [addressOf(rows.find((row) => row.run === stray)!)], 'the address that ended is named');
       assert.deepEqual((await heldRows()).map((row) => row.run), [second], 'the address of the run that was refused is still held');
     } finally {
@@ -673,7 +673,7 @@ describe('scenario 64: the Hub brings up the automation environment component by
 
     // The official SDK client with no token and nothing but the address: it reads the metadata, registers and is sent to authorize for this endpoint.
     const signIn = new StandardSignIn();
-    await assert.rejects(new Client({ name: 'synthetic-standard-client', version: '0.0.0' }).connect(new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: signIn })), UnauthorizedError);
+    await assert.rejects(new Client({ name: 'synthetic-standard-client', version: '0.0.0' }, sharedValidator).connect(new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: signIn })), UnauthorizedError);
     const authorization = signIn.authorization;
     assert.ok(authorization, 'the client was sent to the authorization endpoint');
     assert.equal(authorization.origin, current.url);
@@ -698,7 +698,7 @@ describe('scenario 64: the Hub brings up the automation environment component by
 
     // The client exchanges the code and calls the component: its tools, as the member who approved (the outsider sees no environment).
     await new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: signIn }).finishAuth(code);
-    const client = new Client({ name: 'synthetic-standard-client', version: '0.0.0' });
+    const client = new Client({ name: 'synthetic-standard-client', version: '0.0.0' }, sharedValidator);
     await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: signIn }));
     assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name).sort(), TOOLS);
     const listed = (await client.callTool({ name: 'bed/list', arguments: {} })) as { isError?: boolean; structuredContent?: { beds?: unknown[] } };

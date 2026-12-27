@@ -42,6 +42,14 @@ const URI_TAIL = {
   rec: `${HEX64}(?:#${POINTER})?`,
 } as const satisfies Record<ReferenceScheme, string>;
 
+/** The same forms in the words of a refusal, which a caller reads. */
+const URI_FORM = {
+  src: 'src:<sha256>[/<parser>@<major>/<selector>[:<from>-<to>]]',
+  tree: 'tree:<root>/<path>[@<entry>]',
+  entry: 'entry:<sha256>',
+  rec: 'rec:<sha256>[#<JSON Pointer>]',
+} as const satisfies Record<ReferenceScheme, string>;
+
 function uriPattern(schemes: readonly ReferenceScheme[]): RegExp {
   const alternatives = schemes.map((s) => {
     // A scheme added to the model without a grammar here must stop the generator, not publish `<scheme>:undefined`.
@@ -62,8 +70,12 @@ function refineUri(uri: string, ctx: z.core.$RefinementCtx<string>): void {
 
 // The length check aborts, so the patterns never run on text longer than MAX_REFERENCE_LENGTH: on megabytes they would
 // overflow the regular expression stack instead of failing.
-const uriOf = (schemes: readonly ReferenceScheme[], message: string) =>
-  z.string().max(MAX_REFERENCE_LENGTH, { abort: true }).regex(uriPattern(schemes), message).superRefine(refineUri);
+const uriOf = (schemes: readonly ReferenceScheme[]) =>
+  z
+    .string()
+    .max(MAX_REFERENCE_LENGTH, { abort: true })
+    .regex(uriPattern(schemes), `a reference of the form ${schemes.map((scheme) => URI_FORM[scheme]).join(' or ')}`)
+    .superRefine(refineUri);
 
 /** Canonical text of one part of the object form (selector, path or pointer), checked like the URI. */
 const partOf = (pattern: string, message: string) =>
@@ -74,7 +86,7 @@ const partOf = (pattern: string, message: string) =>
     .refine((text) => !NEVER_RAW.test(text), 'control, format and space characters and unpaired surrogates are percent-encoded');
 
 /** Canonical text of a knowledge tree path: `/` is the root; segments are non-empty, `/`, `@` and `%` inside them are escaped. */
-export const TreePath = partOf(PATH, 'absolute tree path in canonical text: / is the root, no empty segment, no trailing slash').describe(
+export const TreePath = partOf(PATH, 'an absolute tree path in canonical text: / is the root, no empty segment, no trailing slash').describe(
   'Knowledge tree path in canonical text, as the Hub writes it (percent escapes kept verbatim); / is the root',
 );
 export type TreePath = z.infer<typeof TreePath>;
@@ -120,13 +132,13 @@ export type Reference = z.infer<typeof Reference>;
  * Canonical textual form, e.g. `src:<sha256>/<parser>@1/<selector>` or `rec:<sha256>#/partitions/delivered/2`. Raw
  * control, format and space characters never appear: the formatter percent-encodes them with upper-case hex.
  */
-export const ReferenceUri = uriOf(REFERENCE_SCHEME, 'reference URI, see REFERENCE_FORMS');
+export const ReferenceUri = uriOf(REFERENCE_SCHEME);
 export type ReferenceUri = z.infer<typeof ReferenceUri>;
 
 /** A reference URI restricted to some schemes, for example `referenceUriOf('rec')` for a Hub record reference. */
 export const referenceUriOf = (...schemes: ReferenceScheme[]) => {
   if (schemes.length === 0) throw new Error('referenceUriOf needs at least one scheme');
-  return uriOf(schemes, `${schemes.join(' or ')} reference URI, see REFERENCE_FORMS`);
+  return uriOf(schemes);
 };
 
 /**
@@ -143,5 +155,5 @@ export const ExternalObjectId = z
   .regex(new RegExp(`^[a-z][a-z0-9-]*:[a-z][a-z0-9_-]*:[^@${NEVER_RAW_BMP}]+(?:@[^${NEVER_RAW_BMP}]+)?$`), 'system:type:id[@revision]')
   // Refinements rather than lookaheads keep the published pattern simple for MCP clients.
   .refine((id) => !NEVER_RAW.test(id), 'no control, format or space character in an external object identity')
-  .refine((id) => !(REFERENCE_SCHEME as readonly string[]).includes(id.slice(0, id.indexOf(':'))), 'the system of an external object is never a reference scheme');
+  .refine((id) => !(REFERENCE_SCHEME as readonly string[]).includes(id.slice(0, id.indexOf(':'))), `a text that begins with ${REFERENCE_SCHEME.map((scheme) => `${scheme}:`).join(' or ')} is a reference and no external object`);
 export type ExternalObjectId = z.infer<typeof ExternalObjectId>;

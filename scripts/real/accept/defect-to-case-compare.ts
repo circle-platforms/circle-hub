@@ -27,6 +27,8 @@ import {commandCatalogDeclaration,type CommandCatalogDeclaration} from '../gold/
 import { domainReport, decodeCommandXml, commandDomains } from '../gold/command-domains.ts';
 
 export interface DraftCase {
+  /** The stable id by which a claim of the Hub names the draft. */
+  id?: string;
   title: string;
   steps: Array<{ command?: string }>;
   expected: Array<{ text: string }>;
@@ -82,6 +84,7 @@ export function draftsOf(submission: unknown): DraftCase[] {
     for (const entry of cases) {
       const data = isRecord(entry) && isRecord(entry.data) ? entry.data : {};
       out.push({
+        ...(typeof data.id === 'string' ? { id: data.id } : {}),
         title: typeof data.title === 'string' ? data.title : '',
         steps: Array.isArray(data.steps) ? (data.steps as DraftCase['steps']) : [],
         expected: Array.isArray(data.expected) ? (data.expected as DraftCase['expected']) : [],
@@ -160,7 +163,7 @@ function overlapOf(drafts: readonly DraftCase[], gold: unknown, catalog?: Set<st
 
 interface Claim {
   requirement?: string;
-  statement?: { text?: string; code?: string; verdict?: string };
+  statement?: { text?: string; code?: string; verdict?: string; data?: { draft_id?: unknown } };
 }
 
 /** Every claim of a validation result (partitions' requirements plus the cross-item ones); a claim that does not
@@ -190,8 +193,6 @@ function quotesReportOf(result: unknown): QuotesReport {
   return { claims: claims.length, pass, problems, allVerbatim: claims.length > 0 && pass === claims.length };
 }
 
-const HUB_DUPLICATE = /起草用例“([^”]+)”与已索引用例重复/;
-
 function duplicatesReportOf(
   drafts: readonly DraftCase[],
   gold: unknown,
@@ -209,8 +210,8 @@ function duplicatesReportOf(
     .map((draft) => draft.title);
   const hubFlagged = claimsOf(result)
     .filter((c) => c.statement?.code === 'defect-to-case.duplicate_case' && c.statement.verdict === REFUTE)
-    .map((c) => HUB_DUPLICATE.exec(c.statement?.text ?? '')?.[1])
-    .filter((title): title is string => typeof title === 'string');
+    // A claim about no draft of this submission keeps its id: it is a difference, not nothing.
+    .map((c) => drafts.find((draft) => draft.id !== undefined && draft.id === c.statement?.data?.draft_id)?.title ?? String(c.statement?.data?.draft_id));
   const onlyGold = goldIdentical.filter((title) => !hubFlagged.includes(title)).sort();
   const onlyHub = hubFlagged.filter((title) => !goldIdentical.includes(title)).sort();
   return { goldIdentical: [...goldIdentical].sort(), hubFlagged: [...hubFlagged].sort(), equal: onlyGold.length === 0 && onlyHub.length === 0, onlyGold, onlyHub };

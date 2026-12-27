@@ -76,4 +76,16 @@ test('concurrent starts under one client key give one run', { skip }, async () =
   assert.equal(ids.size, 1, JSON.stringify(answers.map((a) => a.errors)));
   const keyed = await h.kit.store.find({ key: INDEX.runClientKey, value: `${h.alice.id}:parallel-1`, kind: 'run' });
   assert.equal(keyed.items.length, 1);
+  // The key stands for these inputs only, and only for as long as its window.
+  const [first] = ids;
+  const again = await h.service.startRun(h.alice, structuredClone(request), h.call());
+  assert.equal(again.run?.run, first, 'the same request inside the window is the same run');
+  const otherMap = await h.upload(h.alice, toyMap({ ...standardDocument(), title: '另一份合成脑图' }));
+  const other = await h.service.startRun(h.alice, { ...structuredClone(request), inputs: { map: { reference: otherMap } } }, h.call());
+  assert.equal(other.call_result, 'error');
+  assert.deepEqual(other.errors.map((error) => error.code), ['IDEMPOTENCY_MISMATCH']);
+  h.advance(25 * 60 * 60 * 1000);
+  const later = await h.service.startRun(h.alice, structuredClone(request), h.call());
+  assert.equal(later.call_result, 'ok', JSON.stringify(later.errors));
+  assert.notEqual(later.run?.run, first, 'an expired key starts a new run');
 });

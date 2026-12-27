@@ -1,3 +1,4 @@
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';

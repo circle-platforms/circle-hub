@@ -39,7 +39,7 @@ const original = skip ? Buffer.alloc(0) : docx(40 * MIB);
 before(async () => {
   if (skip) return;
   postgres = await startPostgres();
-  hub = await createTestHub({ postgres, repositoryPacks: ['openkm', 'source-read', 'docx-format'], stubs: false, activateProducts: false });
+  hub = await createTestHub({ postgres, repositoryPacks: ['openkm', 'source-read', 'docx-format'], stubs: false, activateProducts: false, mindmapSkill: false, workbookSkill: false, xmlSkill: false, htmlSkill: false });
   const skill = hub.published.find((row) => row.id === 'docx-format')!;
   await hub.hub.registry.install(hub.admin.principal, `${skill.id}@${skill.version}`);
   store = await startGuardedStore({ '/DEV_DOCS/设计说明.docx': original }, AUTHORIZATION, PREFIX);

@@ -32,7 +32,7 @@ export function verifyArtifactBytes(bytes: Uint8Array, expected: { size_bytes: n
   if (actualSize !== expected.size_bytes || actualSha !== expected.sha256) {
     return {
       ok: false,
-      message: `构件校验失败：期望 ${expected.sha256}（${expected.size_bytes} 字节），实际为 ${actualSha}（${actualSize} 字节）`,
+      message: `The file of the build is not the one the catalog names: SHA-256 ${expected.sha256} with ${expected.size_bytes} bytes was expected, and ${actualSha} with ${actualSize} bytes was read`,
       actual_sha256: actualSha,
       actual_size: actualSize,
     };

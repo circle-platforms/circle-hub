@@ -163,7 +163,7 @@ function scopeInput(number: number, cases: CaseOutcome[], pass: Dispatch | null,
     checkpoints: { [cases[0].autoid]: [{ expectation: 'e', rationale: 'r' }] },
     rewrites: Object.fromEntries(lost.map((c) => [c.autoid, [{ original: 'o', rewritten: 'w', reason: 'r' }]])),
     disagreements: Object.fromEntries(lost.map((c) => [c.autoid, [{ sentences: ['o', 'p'] as const }]])),
-    suspected: Object.fromEntries(lost.map((c) => [c.autoid, [{ round: 1, judged: 'j' }]])), failed_before: Object.fromEntries(lost.map((c) => [c.autoid, { runs: 2, failed: 1 }])), other_settings: Object.fromEntries(lost.map((c) => [c.autoid, true as const])), counted: Object.fromEntries(lost.map((c) => [c.autoid, { runs: 3, failed: 2 }])), not_again: Object.fromEntries(lost.map((c) => [c.autoid, 'n'])), audit_advice: Object.fromEntries(lost.map((c) => [c.autoid, 'a'])), audit_said: Object.fromEntries(cases.map((c) => [c.autoid, 's'])), unsettled: Object.fromEntries(cases.map((c) => [c.autoid, ['u']])), absent_only: Object.fromEntries(cases.map((c) => [c.autoid, [{ step: 1, object: 'dut0', command: 'show', text: 't' }]])), undo_unchecked: Object.fromEntries(cases.map((c) => [c.autoid, [{ pointer: '/steps/1', object: 'dut0', line: 'm', undo: 'n' }]])), went_back: Object.fromEntries(lost.map((c) => [c.autoid, 'b'])),
+    suspected: Object.fromEntries(lost.map((c) => [c.autoid, [{ round: 1, judged: 'j' }]])), failed_before: Object.fromEntries(lost.map((c) => [c.autoid, { runs: 2, failed: 1 }])), other_settings: Object.fromEntries(lost.map((c) => [c.autoid, true as const])), unanswered: Object.fromEntries(lost.map((c) => [c.autoid, true as const])), counted: Object.fromEntries(lost.map((c) => [c.autoid, { runs: 3, failed: 2 }])), not_again: Object.fromEntries(lost.map((c) => [c.autoid, 'n'])), audit_advice: Object.fromEntries(lost.map((c) => [c.autoid, 'a'])), audit_said: Object.fromEntries(cases.map((c) => [c.autoid, 's'])), unsettled: Object.fromEntries(cases.map((c) => [c.autoid, ['u']])), absent_only: Object.fromEntries(cases.map((c) => [c.autoid, [{ step: 1, object: 'dut0', command: 'show', text: 't' }]])), undo_unchecked: Object.fromEntries(cases.map((c) => [c.autoid, [{ pointer: '/steps/1', object: 'dut0', line: 'm', undo: 'n' }]])), went_back: Object.fromEntries(lost.map((c) => [c.autoid, 'b'])),
     replacements: { [cases[0].autoid]: [{ case: 'old', bed: 'new' }] },
     claims: { [cases[0].autoid]: [{ case: 'claimed', bed: 'claimed' }] },
     logins: { [cases[0].autoid]: ['合成账号'] },
@@ -178,6 +178,7 @@ function scenario() {
   const two = scopeInput(2, [outcomeOf(C, 'accepted', [history(1, 'pass', 3)]), outcomeOf(D, 'failed', [history(2, 'fail', 4)], { not_executed: [FAILED_NOT_RUN] })], PASS_C, [A, B, E, X], {
     later_reads: { [C]: [{ read: 4 }] },
     passAudit: { markers: null, read: 3, downgraded: 1, wordless: 2 }, placedLast: { pass: [], unsuccessful: [{ autoid: D, channels: [] }] }, repeats: { delivery: 'delivery-1', startedAt: null },
+    of_map: { cases: 8, unnumbered: 2 },
     unsent: [{ run: RUN(5), job: HEX('5'), plan_run: RUN(15), sha256: HEX('5'), items: [D], missing_facts: [] }],
   });
   const reason = `流水线停下：${RUN(1)} 里的测试环境没有答复`;
@@ -208,7 +209,7 @@ test('the inputs of the scopes become one: the cases in the order of the selecti
   assert.deepEqual(merged.scope, { words: 'the scope words', cases: [A, B, C, D, E], outOfScope: [{ autoid: X, title: titles[X] }], totalCases: 6 });
   assert.deepEqual(Object.keys(merged.originals).sort(), [A, B, C, D, E, X].sort(), 'the titles of the cases outside the selection are kept as one delivery keeps them');
   assert.deepEqual(merged.originals[E], { title: titles[E], lines: [] }, 'the title of a case that was never written is the one the other scopes list for it');
-  assert.ok(merged.excluded.includes(E));
+  assert.deepEqual(merged.excluded, [], 'nobody left out the case whose scope was not written');
   assert.deepEqual(Object.keys(merged.notes.cases).sort(), [B, D, E].sort());
   assert.deepEqual(merged.notes.cases[E], unwrittenNote(reason));
   assert.ok(!/run_[a-z0-9]{26}/.test(JSON.stringify(merged.notes.cases[E])), 'the reason carries no run number');
@@ -260,6 +261,7 @@ test('what the scopes say per case is joined, what is counted is added, and what
 test('no field of the report input is dropped on the way: a maximal input keeps every field but the one that is dropped on purpose', () => {
   const merged = mergeReportInputs(scenario().args);
   assert.deepEqual(MERGED_FIELDS.filter((field) => !(field in merged)), ['repeats']);
+  assert.deepEqual(merged.of_map, { cases: 8, unnumbered: 2 }, 'each scope is of the same mind map');
 });
 
 test('the numbering of the test executions goes on from scope to scope, and a scope that was never written does not move it', () => {

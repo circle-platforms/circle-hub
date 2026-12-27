@@ -89,6 +89,7 @@ test('the assembled Hub has no judgment client and leaves path-less entries unpl
     for (const row of body.unplaced) {
       assert.equal(row.stopped_at, '/', 'stays at the root');
       assert.deepEqual(row.judgments, [], 'no judgment');
+      assert.equal(row.candidate, null, 'no model candidate');
       assert.match(row.note, /未归位/);
     }
 

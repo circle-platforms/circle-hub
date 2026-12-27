@@ -3,6 +3,7 @@
 //   - Pages joined together
 //   - A verdict when the input is incomplete (the cursor was not read to the end, or an item has no data)
 //   - A match, a mismatch, and the cut at 50
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

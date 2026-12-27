@@ -32,6 +32,21 @@ export function entryLines(entry: EntryText): string[] {
   return [`${ENTRY_HEADING}${entry.reference}${source}${under}${unsettled}${cond}`, entry.statement];
 }
 
+/** A passage of an entry that speaks of commands beneath the heading of another, and these commands. */
+export interface AlsoDescribed { text: string; commands: string[] }
+/** The passages of an entry that speak of commands beside the one it stands with, as the product declares them (`also_describes` of a manual producer). A command whose own heading or node has the entry is left out: there it is read anyway. */
+export function alsoDescribes(entry: { data?: unknown; under?: unknown; commands?: unknown }, path: string): AlsoDescribed[] {
+  const rows = isRecord(entry.data) ? entry.data.also_describes : undefined, own = new Set<unknown>([standsWith(entry, path), ...(Array.isArray(entry.commands) ? entry.commands : [])]);
+  return (Array.isArray(rows) ? rows : []).flatMap((row) => {
+    const commands = isRecord(row) && typeof row.text === 'string' && Array.isArray(row.commands) ? row.commands.filter((one): one is string => typeof one === 'string' && !own.has(one)) : [];
+    return commands.length ? [{ text: String(row.text), commands }] : [];
+  });
+}
+/** What an entry stands with: the heading that has it (placeUnderCommands), or the command at whose node it is. Null where neither is known. */
+export function standsWith(entry: { under?: unknown }, path: string): string | null {
+  return path.startsWith('/commands/') ? decodeURIComponent(path.slice('/commands/'.length).replaceAll('/', ' ')) : typeof entry.under === 'string' && entry.under ? entry.under : null;
+}
+
 /**
  * A node as the text files and the briefs show it. Its children stand on one line, whose words are the program's; the entries are given as they are.
  * Files written before 2026-12-23 have that line in Chinese: no reader looks at its words, and it is one line in both.

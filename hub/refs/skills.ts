@@ -19,10 +19,12 @@ const LOCATE_BATCH=256;
 /**
  * Sandbox limits of every parse and locate call of a skill parser. The time limit is a backstop for a parser that does not
  * finish; parsing itself is linear in the input. The owner raised it from 5 s on 2026-10-29 (#86) so that a slower machine
- * than the one a document was tried on does not refuse it: what stops a large document is the sandbox's memory limit, which
- * every skill's parsing reaches well within this time (hub/refs/README.md, Skill parser limits).
+ * than the one a document was tried on does not refuse it: what stops a large document is the memory limit, which every
+ * skill's parsing reached well within this time (hub/refs/README.md, Skill parser limits). The memory is that of the checks of
+ * a run (CHECK_SANDBOX). At the sandbox's default of 256 MB, which held until 2026-12-25, the largest workbook that a compile
+ * can make was refused: 200 test cases with 9,400 rows and 8.2 MB need about 540 MB of resident memory.
  */
-export const PARSE_SANDBOX_LIMITS={timeoutMs:30_000,inputBytes:96*1024*1024,outputBytes:64*1024*1024} as const;
+export const PARSE_SANDBOX_LIMITS={timeoutMs:30_000,memoryMb:1024,inputBytes:96*1024*1024,outputBytes:64*1024*1024} as const;
 
 function failPack(parser:string,value:Record<string,unknown>,limits?:ParseLimits):never {
   // A pack is untrusted and can put original bytes, paths or credentials in any message.

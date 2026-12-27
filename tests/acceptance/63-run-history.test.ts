@@ -10,7 +10,7 @@ import { definition } from '../../hub/dispatch/testing/definition.ts';
 import type { TestUser } from '../../hub/server/testing-real.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { DOCUMENTS } from '../fixtures/agile/index.ts';
-import { bedPacks, openBed, type Bed } from './support/hub.ts';
+import { openBed, type Bed } from './support/hub.ts';
 import type { McpClient } from './support/mcp.ts';
 import { startReview } from './support/review.ts';
 
@@ -25,7 +25,7 @@ describe('scenario 63: a run lists the earlier target verifications of the subje
 
   before(async () => {
     postgres = await startPostgres();
-    bed = await openBed({ postgres, repositoryPacks: await bedPacks(), syncOneName: false, plm: false });
+    bed = await openBed({ postgres, syncOneName: false, plm: false });
     writer = await bed.user('合成编写者', ['case-review']);
     other = await bed.user('另一位合成编写者', ['case-review']);
     client = await bed.connect(writer, 'sess-s63');
@@ -72,8 +72,12 @@ describe('scenario 63: a run lists the earlier target verifications of the subje
   }
   const history = (run: string, token: string, query = '') => fetch(`${bed.hub.url}/run-export/${run}/history${query}`, { headers: { authorization: `Bearer ${token}` } });
 
-  test('what is listed, in which order, within which bound, and what stays out', async () => {
+  test('what is listed, in which order, within which bound, and what stays out; a subject nothing verified has an empty list', async () => {
     const plan1 = await review(client, SUBJECT), first = await review(client, SUBJECT);
+    // A subject nothing verified yet answers an empty list, not an error.
+    const none = await history(first.run, writer.token);
+    assert.equal(none.status, 200, await none.clone().text());
+    assert.deepEqual(RunHistoryExport.parse(await none.json()), { schema: 'run-history@1', run: first.run, subjects: [SUBJECT], limit: 8, complete: true, runs: [] });
     const plan2 = await review(client, SUBJECT), second = await review(client, SUBJECT);
     const unsent = await review(client, SUBJECT), running = await review(client, SUBJECT);
     const elsewhere = await review(client, ANOTHER), theirs = await review(otherClient, SUBJECT);
@@ -139,12 +143,5 @@ describe('scenario 63: a run lists the earlier target verifications of the subje
     assert.equal(nowJobs.status, 200, await nowJobs.clone().text());
     const exportedNow = await nowJobs.json() as { jobs: Array<{ job: string; outcome: string; rows: Array<{ item: string; verdict: string }> }> };
     assert.deepEqual(exportedNow.jobs.map((row) => [row.job, row.outcome, row.rows.map((r) => [r.item, r.verdict])]), [[nowJob, 'effective', items(now).map((item) => [item, 'pass'])]]);
-  });
-
-  test('a subject nothing verified answers an empty list, not an error', async () => {
-    const lonely = await review(client, `agile:mindmap:${DOCUMENTS.unlisted}`);
-    const answer = await history(lonely.run, writer.token);
-    assert.equal(answer.status, 200, await answer.clone().text());
-    assert.deepEqual(RunHistoryExport.parse(await answer.json()), { schema: 'run-history@1', run: lonely.run, subjects: [`agile:mindmap:${DOCUMENTS.unlisted}`], limit: 8, complete: true, runs: [] });
   });
 });

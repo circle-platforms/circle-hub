@@ -138,7 +138,7 @@ steps*: array, items:
   args*: array of string
   keywords*: same as plan.data.blocks[] (kind="CONFIG").call.keywords
   cleanup: boolean — Set true to mark a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse order: the undo command that the product declares, or one of the plan's own where the product gives none. Don't mark executor tail commands such as save as cleanup:true.
-  precondition_source: object — For a step that sets up what the author's commands need and that neither the author nor the preconditions of the recomposition ask for: the place in the locked manual that asks for it, by its reference and its words. The Hub checks the words verbatim.:
+  precondition_source: object — For a step that sets up what the author's commands need and that neither the author nor the preconditions of the recomposition ask for: the place in the locked manual or in a specification of this run that asks for it, by its reference and its words. The Hub checks the words verbatim.:
     reference*: string (non-empty)
     text*: string (non-empty)
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty, maxLength 64) — List of test-step atom IDs implemented by this step (omit if this step implements no test step): use action atom IDs from items/<n>.json (such as ["a2"] or ["a2", "a3"]), not step indices. Every action atom needs at least one step referencing its ID or check-plan rejects it; unknown IDs are rejected when building the fidelity brief. Does not change command semantics.

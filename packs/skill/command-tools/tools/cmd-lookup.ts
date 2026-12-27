@@ -1,11 +1,11 @@
 import { realpathSync } from 'node:fs';
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CallFailure, formatCallError, isRecord, parseCliOptions, resolveCwdRoots, resolveExistingInsideCwd, resolveRun, RUN_DOWNLOAD_AGAIN, type OptionSpec } from '../functions/call-error.ts';
-import { lookupBatch, lookupCommandQa, type LookupRequest, type LookupSource } from '../functions/cmd-lookup.ts';
+import { lookupBatch, lookupCommandQa, type LookupPosition, type LookupRequest, type LookupSource } from '../functions/cmd-lookup.ts';
 import { lockedTree } from '../functions/modules/command-check/catalog-selection.ts';
-import { blockPositions, type BlockPosition } from '../functions/modules/command-check/knowledge-text.ts';
+import { blockPositions } from '../functions/modules/command-check/knowledge-text.ts';
 
 const OPTIONS: Record<'run' | 'param' | 'heads' | 'text' | 'node' | 'check' | 'commands-file' | 'segment' | 'json', OptionSpec> = {
   run: { required: true }, param: { required: false, multiple: true }, heads: { required: false, multiple: true }, text: { required: false, multiple: true }, node: { required: false, multiple: true },
@@ -61,6 +61,20 @@ async function contractFacts(directory: string): Promise<Pick<LookupSource, 'cle
   } catch { return {}; }
 }
 
+/** The sections of the manual by the first line of their files, where a workflow has put each of them in a file of its own beneath knowledge/manual/: that is where its readers look for them, and not in the one file of the whole manual. */
+async function sectionFiles(directory: string): Promise<Map<string, LookupPosition>> {
+  const found = new Map<string, LookupPosition>();
+  const within = async (folder: string): Promise<void> => {
+    for (const entry of await readdir(join(directory, 'knowledge', folder), { withFileTypes: true }).catch(() => [])) {
+      const file = `${folder}/${entry.name}`;
+      if (entry.isDirectory()) await within(file);
+      else if (entry.isFile() && file.endsWith('.txt')) { const first = (await readFile(join(directory, 'knowledge', file), 'utf8')).split(/\r?\n/, 1)[0]!; if (first.startsWith('# /')) found.set(first.slice(2), { file, line: 1, alone: true }); }
+    }
+  };
+  if ((await lstat(join(directory, 'knowledge', 'manual')).catch(() => null))?.isDirectory()) await within('manual');
+  return found;
+}
+
 export async function readLookupSource(directory: string, withPositions = true): Promise<LookupSource> {
   const run = parseJson(await readFile(join(directory, 'run.json')), 'run.json');
   if (!isRecord(run) || typeof run.run !== 'string' || typeof run.root !== 'string') throw new CallFailure('invalid_parameters', 'run.json is missing run or root', RUN_DOWNLOAD_AGAIN);
@@ -73,8 +87,8 @@ export async function readLookupSource(directory: string, withPositions = true):
   if (typeof tree === 'string') throw new CallFailure('invalid_parameters', tree, RUN_DOWNLOAD_AGAIN);
   const base = { tree, run: run as unknown as LookupSource['run'], ...await contractFacts(directory) };
   if (!withPositions) return base;
-  const blocks = new Map<string, BlockPosition>();
-  for (const name of ['commands.txt', 'manual.txt']) {
+  const sections = await sectionFiles(directory), blocks = new Map<string, LookupPosition>(sections);
+  for (const name of ['commands.txt', ...(sections.size ? [] : ['manual.txt'])]) {
     const text = await knowledgeFile(directory, name);
     if (text !== null) for (const [path, at] of blockPositions(name, utf8(text, `knowledge/${name}`))) blocks.set(path, at);
   }

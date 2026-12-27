@@ -1,18 +1,20 @@
-// Shared check blocks of the four capability-4 scenarios: the run started, the length guard and the comparison of
-// a Hub-reported path set with the gold answer. Texts follow the pack READMEs (the run banner, the scope note,
-// the sweep reasons, the matrix rows and the board summary).
+// Shared check blocks of the scenarios: the run started, the length guard and the comparison of a Hub-reported path set
+// with the gold answer.
 import { resultTexts, type LoggedTurn } from '../lib/accept.ts';
+import { NO_FIELDS, rowsOf, shownIn } from '../lib/answer.ts';
 import type { Check } from '../lib/report.ts';
 
 /** The run started and the model was shown its result, not an error. */
 export const runStarted = (area: string, turns: LoggedTurn[]): Check => {
-  const text = resultTexts(turns).join('\n');
+  const { answers, started } = shownIn(turns);
+  const codes = answers.filter((answer) => answer?.call_result === 'error').flatMap((answer) => rowsOf(answer?.errors).map((error) => String(error.code)));
+  const failed = codes.length > 0 || turns.some((turn) => turn.toolResults.some((result) => result.isError));
   return {
     area,
     name: '模型拿到了运行结果，不是错误',
-    expected: '回答里有“运行 run_…”，没有“出错”',
-    actual: text.includes('运行 run_') && !text.includes('出错：') ? '有运行结果' : text.slice(0, 120),
-    ok: text.includes('运行 run_') && !text.includes('出错：'),
+    expected: '开始运行的回答带运行编号，没有出错的回答',
+    actual: failed ? `回答出错：${codes.join('、') || '没有错误码'}` : started !== null ? '有运行结果' : answers.includes(null) ? NO_FIELDS : '没有开始运行的回答',
+    ok: started !== null && !failed,
   };
 };
 
@@ -28,7 +30,7 @@ export const lengthBounded = (area: string, turns: LoggedTurn[]): Check => {
   };
 };
 
-/** Every gold path appears in the Hub's text, and every Hub path is one of the gold paths. */
+/** Every gold path is one the Hub reports, and every Hub path is one of the gold paths. */
 export const pathSetMatches = (area: string, label: string, gold: readonly string[], hubPaths: readonly string[]): Check[] => {
   const hubSet = new Set(hubPaths);
   const goldSet = new Set(gold);

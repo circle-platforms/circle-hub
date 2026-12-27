@@ -1,4 +1,5 @@
 // The Circle guard reads the declaration beside each tool: the options the texts teach for the booking have to pass it, written as taught and no other way.
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

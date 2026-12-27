@@ -51,7 +51,7 @@ describe('the core tables', () => {
     );
     assert.deepEqual(
       tableFiles.filter((name) => !core.some((entry) => entry.name === name)),
-      ['codes.json', 'resource-tags.json', 'template-v3.json'],
+      ['codes.json', 'english.json', 'resource-tags.json', 'template-v3.json'],
     );
   });
 

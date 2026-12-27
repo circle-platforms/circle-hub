@@ -10,10 +10,10 @@ import { SyncModeSchema, KnowledgeEntryStatusSchema, ShareCheckSchema, labelOf, 
 import { PROTOCOL_CODES, type ProtocolCode, type RecordKind } from '../../contracts/generated/protocol.ts';
 import { noteRecordIntegrity,requestRead,withReadScope,scopedRecordStore,memoReadPort, canonicalize, isSha256, sha256Hex, scanContent, RecordsError, PRODUCT_QUOTA_PREFIX, type Principal, type Transaction, type StoredRecord, type ArtifactSource, type Page, type IngestInput, type SpaceIndexScope, type SpaceIndexState } from '../records/api.ts';
 import { pathOf, pathSegments, parseReference, resolveReference, verifyQuote, type TreeReader, type ReaderIdentity, type TreeRead } from '../refs/api.ts';
-import type { NodesPage, NodesQuery } from '../ports.ts';
+import type { MissedPath, NodesPage, NodesQuery, PageRoom } from '../ports.ts';
 import { WriteQueue, type KnowledgeContext } from './context.ts';
 import {archiveSources,readOriginal,type ArchiveQuery,type OriginalQuery} from './source-archive.ts';
-import type { SpaceSearchRow } from '../records/api.ts';
+import type { SpaceSearchPage } from '../records/api.ts';
 import { INDEX_BATCH_ROWS, SearchIndexer, type IndexRoundOutcome, type IndexRow, type IndexScope, type IndexedRow } from './search-index.ts';
 import { normaliseStatement } from './digest.ts';
 import { levelOfHeight, KnowledgeEntryBody } from '../../contracts/src/knowledge.ts';
@@ -51,10 +51,13 @@ const pathCheck = (path: string) => {
     return fail('SPACE_ENTRY_INVALID', '目录路径格式不正确');
   }
 };
+const CURSOR_MISMATCH = '分页游标与当前空间、授权或查询不一致';
+const MORE_IN_LINES = '产品目录按子节点引用分别继续读取';
 /** Entry bodies of one read of the index build. */
 const ENTRY_READ_ROWS = 64;
 const refOf = (root: string, path: string, entry?: string) => `tree:${root}${path}${entry ? '@' + entry : ''}`;
-const emptyCoverage = { complete: true, examined: 0, total: 0 };
+/** A path of the tree of a version line as a path of the space that holds the line. */
+const inLine = (line: { path: string }, path: string) => line.path + (path === '/' ? '' : path);
 export interface SpaceVersion {
   root: string;
   body: SpaceVersionBody;
@@ -84,6 +87,23 @@ export interface ProductIndexSource {
   contents(entries: readonly string[]): Promise<ReadonlyMap<string, { statement: string; data: unknown }>>;
 }
 type ProductIndex = (mount: SpaceVersionBody['products'][number]) => Promise<ProductIndexSource | null>;
+/** What the spaces read of the tree of a version line, by the root and the paths of that tree. */
+export interface ProductReading {
+  getNodes(query: NodesQuery, by: Principal, room?: Partial<PageRoom>, placed?: (path: string) => string): Promise<NodesPage | null>;
+  missing(root: string, paths: readonly string[]): Promise<MissedPath[]>;
+}
+type Line = SpaceVersionBody['products'][number];
+const Count = z.number().int().nonnegative();
+/** Where a page of a search starts, and whether the caller left something out beside the spaces on the first one. */
+const SearchPosition = z.strictObject({ binding: z.string(), offset: Count, open: z.boolean() });
+/** Where a page of a read starts: in which of its parts and at which place of it, after how many nodes, and whether one of those was shown without all that is in it. */
+const ReadPosition = z.strictObject({ binding: z.string(), part: Count, at: z.string().nullable(), examined: Count, open: z.boolean() });
+/** A part of the knowledge that a search read, with the entries it found there: a version line by its path, else the entries of a space itself. */
+export interface SearchedPart {
+  space: string;
+  line: string | null;
+  entries: number;
+}
 export interface SharingCheck {check:ShareCheck;state:Verdict;code:ProtocolCode|null;message:string;fix:string}
 const SHARING_CHECKS=ShareCheckSchema.extract(['grounds','quotations','sources','duplicates','credentials']).options;
 export class KnowledgeSpaces {
@@ -95,17 +115,17 @@ export class KnowledgeSpaces {
   #writes=new Map<string,WriteQueue>();
   #productTree: TreeReader;
   #mounts: () => Promise<SpaceVersionBody['products']>;
-  #productNodes: (query: NodesQuery, by: Principal) => Promise<NodesPage | null>;
+  #product: ProductReading;
   #productIndex: ProductIndex;
   #indexer: SearchIndexer;
   #productPaths: (root: string) => Promise<Array<{
     path: string;
     entry: string;
   }>>;
-  constructor(ctx: KnowledgeContext, productTree: TreeReader, mounts: () => Promise<SpaceVersionBody['products']> = async () => [], productNodes: (query: NodesQuery, by: Principal) => Promise<NodesPage | null> = async () => null, productIndex: ProductIndex = async () => null, productPaths: (root: string) => Promise<Array<{
+  constructor(ctx: KnowledgeContext, productTree: TreeReader, mounts: () => Promise<SpaceVersionBody['products']> = async () => [], product: ProductReading = { getNodes: async () => null, missing: async () => [] }, productIndex: ProductIndex = async () => null, productPaths: (root: string) => Promise<Array<{
     path: string;
     entry: string;
-  }>> = async () => []) { this.#rawCtx = ctx; this.#productTree = productTree; this.#mounts = mounts; this.#productNodes = productNodes; this.#productIndex = productIndex; this.#productPaths = productPaths; this.#indexer = new SearchIndexer({ scopes: (spaces, failed) => this.#indexScopes(spaces, failed), marker: () => this.#rootsMarker() }, () => this.#rawCtx.records.spaceIndex); }
+  }>> = async () => []) { this.#rawCtx = ctx; this.#productTree = productTree; this.#mounts = mounts; this.#product = product; this.#productIndex = productIndex; this.#productPaths = productPaths; this.#indexer = new SearchIndexer({ scopes: (spaces, failed) => this.#indexScopes(spaces, failed), marker: () => this.#rootsMarker() }, () => this.#rawCtx.records.spaceIndex); }
   #write<T>(space:string,work:()=>Promise<T>):Promise<T>{
     let queue=this.#writes.get(space);if(!queue){queue=new WriteQueue();this.#writes.set(space,queue);}
     return queue.run(work);
@@ -1132,7 +1152,14 @@ export class KnowledgeSpaces {
   stopIndexing():Promise<void>{return this.#indexer.stop();}
   /** One background round over every space, now: for a test or a measurement. No request waits for this. */
   indexRound():Promise<IndexRoundOutcome>{return this.#indexer.round();}
-  async search(by: Principal, text: string, scope: KnowledgeSearchScope = 'all', cursor: string | null = null, limit = 30) {
+  /**
+   * The entries that hold the words: those of the scope or, with `under`, those of it that are at or below one of these paths. `searched` has each
+   * part that was read, with the number of its entries that hold them, `total` their sum, and `examined` how many of them this page and those before
+   * it went through. A part that could not be read is in `warnings`, a path that is nowhere in the scope in `missed`. `lines` are the version lines
+   * that this account may read, or null where the public space is not in the scope. `open`: whether the caller left something out of what it searched
+   * beside the spaces with the first page. The cursor carries it, since the last page of such a search is not the end of a whole one.
+   */
+  async search(by: Principal, text: string, scope: KnowledgeSearchScope = 'all', cursor: string | null = null, limit = 30, under: readonly string[] = [], open = false) {
     if (!text.trim() || text.length > 200 || !Number.isInteger(limit) || limit < 1 || limit > 100)
       fail('SPACE_ENTRY_INVALID');
     const warnings:ProtocolError[]=[];
@@ -1144,30 +1171,48 @@ export class KnowledgeSpaces {
       warnings.push({code,path,message:`${label}知识索引${path==='/'?'':`（${path}）`}：${limited?error.message:building?'正在后台建立':'当前索引未完成或暂不可用'}；未检索该范围`,fix:limited&&error.fix?error.fix:building?'Hub 正在后台建立这部分索引，你不用操作；稍后从第一页重新搜索即覆盖该范围；一直未完成时由管理员用 circle-hub trace list --name index-knowledge 查看':'稍后从第一页重试；仍不可用时请管理员检查索引'});
     };
     const visible=await this.visible(by,scope,(space,error)=>unavailable(space,error));
+    const team=visible.find(space=>space.space==='team'),readable=team?await this.#readableLines(team.version,by):[];
+    const unread=warnings.length>0,missed:MissedPath[]=[],asked=new Map<string,string[]>(visible.map(({space})=>[space,[]]));
+    for(const path of new Set(under.map(pathCheck))){
+      const reasons:MissedPath[]=[];
+      for(const {space,version,paths} of visible){const reason=await this.#missedIn(version,path,by,paths,space==='team'?readable:[]);if(reason)reasons.push(reason);else asked.get(space)!.push(path);}
+      if(reasons.length<visible.length)continue;
+      // A space that could not be read may have the path. Of several that do not, the one that has the most of it says where it ends.
+      const absent=reasons.filter(reason=>reason.code==='SOURCE_ABSENT').sort((a,b)=>b.level.length-a.level.length);
+      missed.push(unread?{path,code:'SOURCE_UNAVAILABLE',level:path}:reasons.find(reason=>reason.code==='SOURCE_NOT_PERMITTED')??absent[0]??{path,code:'SOURCE_ABSENT',level:path});
+    }
+    const lines=team?readable.map(line=>line.path):null,told=()=>warnings.length?{warnings:warnings.slice(0,99).concat(warnings.length>99?[{code:'SOURCE_UNAVAILABLE',message:`另有 ${warnings.length-99} 个索引范围未检索`,fix:'稍后从第一页重试；仍不可用时请管理员检查索引'}]:[])}:{};
+    if(under.length>0&&[...asked.values()].every(paths=>!paths.length))return {matches:[],next:null,examined:0,total:0,searched:[] as SearchedPart[],missed,lines,open,...told()};
+    /** What the asked paths leave of these paths of a space. */
+    const within=(space:string,paths:readonly string[]):string[]=>under.length===0?[...paths]:[...new Set(paths.flatMap(path=>asked.get(space)!.flatMap(one=>withinSpacePath(one,path)?[one]:withinSpacePath(path,one)?[path]:[])))];
     const index=this.#ctx.records.spaceIndex;
     // A search reads what is ready: what a scope needs to be searched is decided by one statement over stored state, whatever the size of the versions.
     const spaces:VisibleSpace[]=[];
     const products: Array<{
       version: string;
       path: string;
+      paths: string[];
       team: string;
     }> = [];
     const candidates:Array<{scope:SpaceIndexScope;space:string;accept:()=>void}>=[];
-    for(const space of visible){
+    for(const one of visible){
+      const space={...one,paths:within(one.space,one.paths)};
+      // Below the version lines the public space has no entries of its own.
+      if(!space.paths.length||space.space==='team'&&space.paths.every(path=>withinSpacePath(path,PRODUCTS_PATH)))continue;
       if(!index)unavailable(space.space,new KnowledgeError('知识搜索索引暂不可用'));
       else if(!space.version.body.entries.some(active))spaces.push(space);
       else candidates.push({scope:{version:space.version.root,path:'/',quotaSpace:space.space},space:space.space,accept:()=>spaces.push(space)});
     }
-    for (const space of visible.filter(s => s.space === 'team')) {
-      const readable = await this.#ctx.packs.readableProducts(by);
-      for (const mount of space.version.body.products.filter(m => readable.has(m.product))) {
-        try{
-        const source = await this.#productIndex(mount);
-        if (!source||!index)
-          throw new KnowledgeError('产品知识索引暂不可用');
-        candidates.push({scope:{version:source.version,path:mount.path,quotaSpace:PRODUCT_QUOTA_PREFIX+mount.path},space:'team',accept:()=>products.push({ version: source.version, path: mount.path, team: space.version.root })});
-        }catch(error){unavailable('team',error,mount.path);}
-      }
+    for (const mount of readable) {
+      const paths = within('team', [mount.path]);
+      if (!paths.length)
+        continue;
+      try{
+      const source = await this.#productIndex(mount);
+      if (!source||!index)
+        throw new KnowledgeError('产品知识索引暂不可用');
+      candidates.push({scope:{version:source.version,path:mount.path,quotaSpace:PRODUCT_QUOTA_PREFIX+mount.path},space:'team',accept:()=>products.push({ version: source.version, path: mount.path, paths, team: team!.version.root })});
+      }catch(error){unavailable('team',error,mount.path);}
     }
     let states:SpaceIndexState[]=[];
     try{states=await index?.states(candidates.map(candidate=>candidate.scope))??[];}
@@ -1180,11 +1225,13 @@ export class KnowledgeSpaces {
       this.#indexer.request(space==='team'?undefined:space);
     });
     const binding = sha256Hex(canonicalize([by.id, text, scope, spaces.map(s => [s.version.root, s.paths]), products, limit]));
-    const offset = this.#cursor(cursor, binding);
-    let rows:SpaceSearchRow[]=[];
-    try{rows=await this.#ctx.records.spaceIndex?.search(text, [...spaces.map(s => ({ version: s.version.root, paths: s.paths,...(s.space!==by.id?{excludeRecords:s.version.body.entries.filter(r=>r.private_only).map(r=>r.record)}:{}) })), ...products.map(p => ({ version: p.version, paths: [p.path] }))], offset, limit + 1)??[];}
+    const from = this.#position(SearchPosition, cursor, binding), offset = from?.offset ?? 0;
+    open = from?.open ?? open;
+    let found:SpaceSearchPage={rows:[],counts:[]};
+    try{found=await index?.search(text, [...spaces.map(s => ({ version: s.version.root, paths: s.paths,...(s.space!==by.id?{excludeRecords:s.version.body.entries.filter(r=>r.private_only).map(r=>r.record)}:{}) })), ...products.map(p => ({ version: p.version, paths: p.paths }))], offset, limit)??found;}
     catch(error){unavailable(null,error);}
-    const pageRows=rows.slice(0,limit);
+    const pageRows=found.rows,total=found.counts.reduce((sum,entries)=>sum+entries,0);
+    const searched:SearchedPart[]=found.counts.map((entries,at)=>at<spaces.length?{space:spaces[at].space,line:null,entries}:{space:'team',line:products[at-spaces.length].path,entries});
     const hydrated=await withReadScope(async()=>{
       const byVersion=new Map<string,{path:string;entry:string}[]>();
       for(const row of pageRows){const list=byVersion.get(row.version)??[];list.push({path:row.path,entry:row.entry});byVersion.set(row.version,list);}
@@ -1226,22 +1273,21 @@ export class KnowledgeSpaces {
       }
       consumed++;
     }
-    return { matches, next: rows.length > consumed ? this.#next(binding, offset + consumed) : null,...(warnings.length?{warnings:warnings.slice(0,99).concat(warnings.length>99?[{code:'SOURCE_UNAVAILABLE',message:`另有 ${warnings.length-99} 个索引范围未检索`,fix:'稍后从第一页重试；仍不可用时请管理员检查索引'}]:[])}:{}) };
+    return { matches, next: offset + consumed < total ? this.#next({ binding, offset: offset + consumed, open }) : null, examined: offset + consumed, total, searched, missed, lines, open, ...told() };
   }
-  #cursor(cursor: string | null | undefined, binding: string): number {
+  /** The place a cursor names, or null for the first page; one of another query, or made before the space or the rights changed, is refused. */
+  #position<P extends { binding: string }>(shape: z.ZodType<P>, cursor: string | null | undefined, binding: string): P | null {
     if (!cursor)
-      return 0;
+      return null;
     try {
-      if (cursor.length > 1024)
-        throw new Error();
-      const value = JSON.parse(Buffer.from(cursor, 'base64url').toString());
-      if (value.binding === binding && Number.isSafeInteger(value.offset) && value.offset >= 0)
-        return value.offset;
+      const place = cursor.length > 1024 ? null : shape.safeParse(JSON.parse(Buffer.from(cursor, 'base64url').toString()));
+      if (place?.success && place.data.binding === binding)
+        return place.data;
     }
     catch { }
-    return fail('SPACE_ENTRY_INVALID', '分页游标与当前空间、授权或查询不一致');
+    return fail('SPACE_ENTRY_INVALID', CURSOR_MISMATCH);
   }
-  #next(binding: string, offset: number) { return Buffer.from(JSON.stringify({ binding, offset })).toString('base64url'); }
+  #next(place: z.infer<typeof SearchPosition> | z.infer<typeof ReadPosition>): string { return Buffer.from(JSON.stringify(place)).toString('base64url'); }
   async #node(version: SpaceVersion, path: string) {
     let digest = version.body.tree;
     let bytes = await this.#ctx.records.objects.get(digest);
@@ -1266,6 +1312,11 @@ export class KnowledgeSpaces {
     }
     return { digest, node, level: levelOfHeight(height) };
   }
+  /**
+   * The paths that are asked for and their subtrees to `depth`, each node once, first those of the space itself and then those of each
+   * version line, which are read in the tree of the line: every part has its own paging, and a page holds as many of them as fit. A path
+   * that gives no node is in `missed`, with what keeps it from the reader.
+   */
   async getNodes(query: NodesQuery, by: Principal): Promise<NodesPage | null> {
     by = await this.#user(by);
     const version = await this.version(query.root);
@@ -1274,89 +1325,144 @@ export class KnowledgeSpaces {
     const allowed = await this.paths(by, version.body.space);
     if (!allowed.length)
       return null;
-    const readableProducts = version.body.products.length ? await this.#ctx.packs.readableProducts(by) : new Set<string>();
-    const visibleProducts = version.body.products.filter(p => readableProducts.has(p.product));
-    const mount = query.paths.length === 1 ? visibleProducts.find(p => withinSpacePath(query.paths[0], p.path)) : undefined;
-    if (mount) {
-      if (!(await this.runAllows(by, query.root, query.paths[0], query.run)))
-        return null;
-      const binding = sha256Hex(canonicalize([by.id, query.root, query.paths, query.depth, allowed, visibleProducts, query.run ?? null]));
-      let cursor: string | null = null;
-      if (query.cursor) {
-        try {
-          const parsed = JSON.parse(Buffer.from(query.cursor, 'base64url').toString());
-          if (parsed.mount !== binding || typeof parsed.cursor !== 'string')
-            throw new Error();
-          cursor = parsed.cursor;
-        }
-        catch {
-          fail('SPACE_ENTRY_INVALID', '产品目录游标与当前知识版本不一致');
-        }
-      }
-      const relative = query.paths[0].slice(mount.path.length) || '/';
-      const page = await this.#productNodes({ ...query, root: mount.root, paths: [relative], cursor }, by);
-      if (!page)
-        return null;
-      const alias = (path: string) => mount.path + (path === '/' ? '' : path);
-      return { ...page, next: page.next ? Buffer.from(JSON.stringify({ mount: binding, cursor: page.next })).toString('base64url') : null, nodes: page.nodes.map(node => ({ ...node, path: alias(node.path), reference: refOf(query.root, alias(node.path)), children: node.children.map(child => ({ ...child, path: alias(child.path) })), entries: node.entries.map(entry => ({ ...entry, reference: refOf(query.root, alias(node.path), entry.entry) })), ...(node.backlinks ? { backlinks: { ...node.backlinks, entries: node.backlinks.entries.map(linked => ({ ...linked, path: alias(linked.path), reference: refOf(query.root, alias(linked.path), linked.reference.slice(linked.reference.lastIndexOf('@') + 1)) })) } } : {}) })) };
-    }
-    const paths = query.paths.map(pathCheck);
+    const paths = [...new Set((query.paths.length ? query.paths : ['/']).map(pathCheck))];
     if (!Number.isInteger(query.depth) || query.depth < 0 || query.depth > 6 || paths.length > 256)
       fail('SPACE_ENTRY_INVALID');
-    let wanted = version.body.directories.filter(p => (!withinSpacePath(p, PRODUCTS_PATH) || p === PRODUCTS_PATH && visibleProducts.length > 0 || visibleProducts.some(m => withinSpacePath(m.path, p))) && allowed.some(a => withinSpacePath(p, a)) && paths.some(q => withinSpacePath(p, q) && pathSegments(p).length - pathSegments(q).length <= query.depth));
-    if (query.run) {
-      const permitted: string[] = [];
-      for (const path of wanted)
-        if (await this.runAllows(by, query.root, path, query.run))
-          permitted.push(path);
-      wanted = permitted;
+    const readable = await this.#readableLines(version, by), missed: MissedPath[] = [], own: string[] = [], inLines = new Map<Line, string[]>();
+    // A run gives a version line as a whole, so it is asked once for the line and not for each of its paths.
+    const given = new Map<string, boolean>(), inRun = async (path: string): Promise<boolean> => {
+      const at = version.body.products.find(p => withinSpacePath(path, p.path))?.path ?? path;
+      if (!given.has(at))
+        given.set(at, await this.runAllows(by, query.root, at, query.run));
+      return given.get(at)!;
+    };
+    for (const path of paths) {
+      const line = readable.find(p => withinSpacePath(path, p.path));
+      if (!(await inRun(path)))
+        missed.push({ path, code: 'SOURCE_UNAVAILABLE', level: path });
+      else if (line)
+        inLines.set(line, [...inLines.get(line) ?? [], path.slice(line.path.length) || '/']);
+      else
+        own.push(path);
     }
-    const binding = sha256Hex(canonicalize([by.id, query.root, paths, query.depth, allowed, visibleProducts, query.run ?? null]));
-    const offset = this.#cursor(query.cursor, binding);
+    // A run that locks another version of the space gives none of this one.
+    if (missed.length === paths.length)
+      return null;
+    const shown = (path: string) => (!withinSpacePath(path, PRODUCTS_PATH) || version.body.space !== 'team' || readable.some(p => withinSpacePath(p.path, path))) && allowed.some(a => withinSpacePath(path, a));
+    const covers = (asked: string, path: string) => withinSpacePath(path, asked) && pathSegments(path).length - pathSegments(asked).length <= query.depth;
+    const wanted: string[] = [];
+    for (const path of version.body.directories)
+      if (shown(path) && own.some(asked => covers(asked, path)) && !readable.some(p => p.path === path && inLines.get(p)?.includes('/')) && await inRun(path))
+        wanted.push(path);
+    for (const asked of own)
+      if (!wanted.some(path => covers(asked, path)))
+        missed.push(await this.#missedIn(version, asked, by, allowed, readable) ?? { path: asked, code: 'SOURCE_UNAVAILABLE', level: asked });
+    for (const [line, asked] of inLines)
+      missed.push(...(await this.#product.missing(line.root, asked)).map(row => ({ ...row, path: inLine(line, row.path), level: inLine(line, row.level) })));
+    missed.sort((a, b) => paths.indexOf(a.path) - paths.indexOf(b.path));
+    const parts: Array<Line | null> = [...(wanted.length ? [null] : []), ...inLines.keys()];
+    const binding = sha256Hex(canonicalize([by.id, query.root, paths, query.depth, allowed, readable, query.run ?? null]));
+    const { pageNodes, pageBytes } = this.#ctx.limits, from = this.#position(ReadPosition, query.cursor, binding);
+    if (from && from.part >= parts.length)
+      fail('SPACE_ENTRY_INVALID', CURSOR_MISMATCH);
+    const nodes: NodesPage['nodes'] = [], notes = new Set<string>();
+    let { part, at, examined, open } = from ?? { part: 0, at: null, examined: 0, open: false }, before = examined, bytes = 0, next: string | null = null;
+    for (; part < parts.length && next === null; part++, at = null) {
+      // A part is not begun on a page that is more than half full: what it gives first may need the room.
+      if (nodes.length * 2 > pageNodes || bytes * 2 > pageBytes) {
+        next = this.#next({ binding, part, at: null, examined, open });
+        break;
+      }
+      const line = parts[part], room = { nodes: pageNodes - nodes.length, bytes: pageBytes - bytes };
+      const page: NodesPage & { open?: boolean } | null = line === null ? await this.#directories(query, by, version, wanted, shown, readable, at, room) : await this.#lineNodes(query, by, line, inLines.get(line)!, at, room);
+      if (!page)
+        return null;
+      nodes.push(...page.nodes);
+      if (part + 1 < parts.length)
+        bytes += Buffer.byteLength(canonicalize(page.nodes));
+      examined = before + page.coverage.examined;
+      open ||= page.open === true;
+      if (page.coverage.note)
+        notes.add(page.coverage.note);
+      if (page.next !== null)
+        next = this.#next({ binding, part, at: page.next, examined: before, open });
+      else
+        before = examined;
+    }
+    // The last page says why the read is not complete, whichever page the line was on.
+    if (next === null && open)
+      notes.add(MORE_IN_LINES);
+    const total = next === null ? examined : parts.length === 1 && parts[0] === null ? wanted.length : undefined;
+    return { nodes, next, coverage: { complete: next === null && !missed.length && !open, examined, ...(total === undefined ? {} : { total }), ...(notes.size ? { note: [...notes].join('；') } : {}) }, ...(missed.length ? { missed } : {}) };
+  }
+  /** The version lines that this account may read in the public space; any other space has none. */
+  async #readableLines(version: SpaceVersion, by: Principal): Promise<Line[]> {
+    if (!version.body.products.length)
+      return [];
+    const products = await this.#ctx.packs.readableProducts(by);
+    return version.body.products.filter(p => products.has(p.product));
+  }
+  /** Why a path of a space gives nothing to this reader, or null when it is there. Of what another account does not share nothing is said (D05 R[3]). */
+  async #missedIn(version: SpaceVersion, path: string, by: Principal, allowed: readonly string[], readable: readonly Line[]): Promise<MissedPath | null> {
+    const { space, products, directories } = version.body, line = products.find(p => withinSpacePath(path, p.path));
+    if (line && !readable.includes(line))
+      return { path, code: 'SOURCE_NOT_PERMITTED', level: line.path };
+    if (line) {
+      const [missed] = await this.#product.missing(line.root, [path.slice(line.path.length) || '/']);
+      return missed ? { path, code: missed.code, level: inLine(line, missed.level) } : null;
+    }
+    const there = directories.includes(path);
+    if (space !== 'team' && space !== by.id)
+      return there && allowed.some(a => withinSpacePath(path, a) || withinSpacePath(a, path)) ? null : { path, code: 'SOURCE_UNAVAILABLE', level: path };
+    if (!there) {
+      const parts = pathSegments(path);
+      return { path, code: 'SOURCE_ABSENT', level: parts.map((_, n) => pathOf(parts.slice(0, n + 1))).find(level => !directories.includes(level)) ?? path };
+    }
+    const lines = products.filter(p => withinSpacePath(p.path, path));
+    return path !== '/' && lines.length && !lines.some(p => readable.includes(p)) ? { path, code: 'SOURCE_NOT_PERMITTED', level: path } : null;
+  }
+  /** One page of a version line as the space shows it: the paths and the references begin with the place of the line. */
+  async #lineNodes(query: NodesQuery, by: Principal, line: Line, paths: string[], cursor: string | null, room?: PageRoom): Promise<NodesPage | null> {
+    const placed = (path: string) => inLine(line, path);
+    const page = await this.#product.getNodes({ ...query, root: line.root, paths, cursor }, by, room, placed);
+    if (!page)
+      return null;
+    return { ...page, nodes: page.nodes.map(node => ({ ...node, path: placed(node.path), reference: refOf(query.root, placed(node.path)), children: node.children.map(child => ({ ...child, path: placed(child.path) })), entries: node.entries.map(entry => ({ ...entry, reference: refOf(query.root, placed(node.path), entry.entry) })), ...(node.backlinks ? { backlinks: { ...node.backlinks, entries: node.backlinks.entries.map(linked => ({ ...linked, path: placed(linked.path), reference: refOf(query.root, placed(linked.path), linked.reference.slice(linked.reference.lastIndexOf('@') + 1)) })) } } : {}) })) };
+  }
+  /** One page of the directories of a space, from the one that `cursor` counts to. `open`: a version line among them shows its top alone, and has more. */
+  async #directories(query: NodesQuery, by: Principal, version: SpaceVersion, wanted: readonly string[], shown: (path: string) => boolean, readable: readonly Line[], cursor: string | null, room: PageRoom): Promise<NodesPage & { open: boolean }> {
     const nodes: NodesPage['nodes'] = [];
-    let size = 0, at = offset;
-    let mountedChildren = false;
-    for (; at < wanted.length && nodes.length < this.#ctx.limits.pageNodes; at++) {
-      const path = wanted[at], entries = [];
-      const product = visibleProducts.find(p => p.path === path);
-      if (product) {
-        const productPage = await this.getNodes({ ...query, paths: [path], depth: 0, cursor: null }, by);
-        const first = productPage?.nodes[0];
-        if (first) {
-          const bytes = Buffer.byteLength(canonicalize(first));
-          if (size + bytes > this.#ctx.limits.pageBytes) {
-            if (!nodes.length)
-              fail('SPACE_ENTRY_INVALID', '该目录超出单页大小上限，请读取具体条目引用');
-            break;
-          }
-          nodes.push(first);
-          size += bytes;
-          mountedChildren ||= first.children.length > 0 || productPage?.next !== null;
-        }
+    let size = 0, at = Number(cursor ?? 0), open = false;
+    if (!Number.isInteger(at) || at < 0 || at >= wanted.length)
+      fail('SPACE_ENTRY_INVALID', CURSOR_MISMATCH);
+    for (; at < wanted.length && nodes.length < room.nodes; at++) {
+      const line = readable.find(p => p.path === wanted[at]), top = line && await this.#lineNodes({ ...query, depth: 0 }, by, line, ['/'], null);
+      const node = line ? top?.nodes[0] : await this.#directory(query.root, by, version, wanted[at], shown);
+      if (!node)
         continue;
-      }
-      const stored = await this.#node(version, path);
-      if (!stored)
-        continue;
-      const pageRows=version.body.entries.filter(r=>r.path===path&&active(r)).sort((a,b)=>a.entry<b.entry?-1:a.entry>b.entry?1:0);
-      const pageViews=await this.entries(by,query.root,pageRows);
-      for (let i=0;i<pageRows.length;i++) {
-        const row=pageRows[i],view=pageViews[i];
-        if (view)
-          entries.push({ entry: row.entry, kind: view.body.content.kind, statement: view.body.content.statement, reference: view.reference, ...(view.body.content.applicability ? { applicability: canonicalize(view.body.content.applicability) } : {}), data: view.body.content.data, status: view.row.status, grounds: view.body.grounds, grounds_withdrawn:view.grounds_withdrawn,...(view.grounds_withdrawn_hidden_count?{grounds_withdrawn_hidden_count:view.grounds_withdrawn_hidden_count}:{}), cited_count: view.cited_count });
-      }
-      const children = stored.node.children.map(child => ({ ...child, path: pathOf([...pathSegments(path), child.name]) })).filter(child => (!withinSpacePath(child.path, PRODUCTS_PATH) || child.path === PRODUCTS_PATH && visibleProducts.length > 0 || visibleProducts.some(m => withinSpacePath(m.path, child.path))) && allowed.some(a => withinSpacePath(child.path, a)));
-      const node = { path, reference: refOf(query.root, path), name: stored.node.name, level: stored.level, digest: stored.digest, children, entries };
       const bytes = Buffer.byteLength(canonicalize(node));
-      if (size + bytes > this.#ctx.limits.pageBytes) {
+      if (size + bytes > room.bytes) {
         if (!nodes.length)
           fail('SPACE_ENTRY_INVALID', '该目录超出单页大小上限，请读取具体条目引用');
         break;
       }
       nodes.push(node);
       size += bytes;
+      open ||= Boolean(top && (top.next !== null || node.children.length));
     }
-    return { nodes, next: at < wanted.length ? this.#next(binding, at) : null, coverage: { ...emptyCoverage, complete: at === wanted.length && !mountedChildren, examined: at, total: wanted.length, ...(mountedChildren ? { note: '产品目录按子节点引用分别继续读取' } : {}) } };
+    return { nodes, next: at < wanted.length ? String(at) : null, open, coverage: { complete: at === wanted.length && !open, examined: at, total: wanted.length, ...(open ? { note: MORE_IN_LINES } : {}) } };
+  }
+  /** A directory of a space with its own entries, or null when its node is not stored. */
+  async #directory(root: string, by: Principal, version: SpaceVersion, path: string, shown: (path: string) => boolean): Promise<NodesPage['nodes'][number] | null> {
+    const stored = await this.#node(version, path);
+    if (!stored)
+      return null;
+    const rows = version.body.entries.filter(r => r.path === path && active(r)).sort((a, b) => a.entry < b.entry ? -1 : a.entry > b.entry ? 1 : 0), entries = [];
+    for (const view of await this.entries(by, root, rows))
+      if (view)
+        entries.push({ entry: view.row.entry, kind: view.body.content.kind, statement: view.body.content.statement, reference: view.reference, ...(view.body.content.applicability ? { applicability: canonicalize(view.body.content.applicability) } : {}), data: view.body.content.data, status: view.row.status, grounds: view.body.grounds, grounds_withdrawn: view.grounds_withdrawn, ...(view.grounds_withdrawn_hidden_count ? { grounds_withdrawn_hidden_count: view.grounds_withdrawn_hidden_count } : {}), cited_count: view.cited_count });
+    const children = stored.node.children.map(child => ({ ...child, path: pathOf([...pathSegments(path), child.name]) })).filter(child => shown(child.path));
+    return { path, reference: refOf(root, path), name: stored.node.name, level: stored.level, digest: stored.digest, children, entries };
   }
   /** Only sources in this immutable snapshot and currently readable paths become quotation candidates. */
   async basisSources(by: Principal, root: string): Promise<string[]> {
@@ -1601,6 +1707,16 @@ export class KnowledgeSpaces {
         return page?.nodes.length ? { text: canonicalize(page.nodes[0]), mediaType: 'application/json', readTier: 'model_readable' } : null;
       },
       readEntry: (entry, reader) => this.#productTree.readEntry(entry, reader),
+      withheld: async (root, path, reader) => {
+        const version = await this.version(root), by = await principal(reader);
+        if (!version || !by)
+          return null;
+        // Of another account's space nothing is said, not of an entry that he keeps to himself in a folder he shares either.
+        if (version.body.space !== 'team' && version.body.space !== by.id || !(await this.runAllows(by, root, path, reader.run)))
+          return { what: '', exists: null };
+        const missed = await this.#missedIn(version, path, by, ['/'], await this.#readableLines(version, by));
+        return missed?.code === 'SOURCE_NOT_PERMITTED' ? { what: `知识路径 ${missed.level}`, exists: true } : null;
+      },
     };
   }
 }

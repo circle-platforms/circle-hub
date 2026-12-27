@@ -1,3 +1,4 @@
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -58,7 +59,7 @@ test('read-mindmap hub mode reads via source-read, verifies sha256, and translat
       const reqBody = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       const ext = reqBody.params.arguments.inputs.mindmap.external;
       if (ext === 'agile:mindmap:404') { res.end(JSON.stringify({ result: { isError: true, content: [{ text: '供模型引用\n' + JSON.stringify({ errors: [{ code: 'SOURCE_ABSENT', message: '敏捷平台上没有文档 404', fix: '核对文档号' }] }) }] } })); return; }
-      res.end(JSON.stringify({ result: { isError: false, content: [{ text: '供模型引用\n' + JSON.stringify({ run: { run: 'run_01source', sources: [{ slot: 'mindmap', external: ext, reference: `src:${digest}` }] } }) }] } }));
+      res.end(JSON.stringify({ result: { isError: false, content: [{ text: 'Machine-readable answer\n' + JSON.stringify({ run: { run: 'run_01source', sources: [{ slot: 'mindmap', external: ext, reference: `src:${digest}` }] } }) }] } }));
       return;
     }
     if (req.url === `/run-export/run_01source/sources/${digest}`) { res.end(bytes); return; }

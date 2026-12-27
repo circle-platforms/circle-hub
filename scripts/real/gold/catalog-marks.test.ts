@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 import type { Attribution, Verdict, Epistemic, SourceRole, Layer, Acceptance, ItemHandling } from '../../../contracts/generated/vocabulary.ts';
 // Synthetic XML and source lines only; this oracle imports no executable Hub or pack code.
 import assert from 'node:assert/strict';

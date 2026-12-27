@@ -1,0 +1,67 @@
+{
+  "schema": "tool-cli@2",
+  "stdin": [
+    "%HUB_TOKEN%"
+  ],
+  "options": [
+    {
+      "name": "hub",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "%HUB_URL%",
+      "type": "hub"
+    },
+    {
+      "name": "subject",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<mind map>",
+      "type": "text"
+    },
+    {
+      "name": "picked",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<base64 of a JSON list of paths>",
+      "type": "text"
+    },
+    {
+      "name": "refused",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<base64 of what the Hub said it cannot read>",
+      "type": "text"
+    }
+  ],
+  "forms": [
+    {
+      "positional": null,
+      "pairs": [
+        {
+          "name": "hub",
+          "placeholder": "%HUB_URL%",
+          "optional": false
+        },
+        {
+          "name": "subject",
+          "placeholder": "<mind map>",
+          "optional": false
+        },
+        {
+          "name": "picked",
+          "placeholder": "<base64 of a JSON list of paths>",
+          "optional": true
+        },
+        {
+          "name": "refused",
+          "placeholder": "<base64 of what the Hub said it cannot read>",
+          "optional": true
+        }
+      ]
+    }
+  ]
+}

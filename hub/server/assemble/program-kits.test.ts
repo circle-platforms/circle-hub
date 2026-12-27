@@ -1,3 +1,4 @@
+import '../../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile, spawn, spawnSync } from 'node:child_process';
@@ -196,7 +197,7 @@ test('the jump host fetches the script and the files of its grant by the code, a
   now += 60_000;
   const late = await fetch(at + '/bootstrap.sh');
   assert.equal(late.status, 404);
-  assert.match(await late.text(), /已经过期/);
+  assert.match(await late.text(), /has expired/);
 });
 
 test('a Hub that hosts no component serves no kit', async (t) => {
@@ -262,7 +263,7 @@ test('the command runs the kit\'s script with the facts of the environment, and 
   const altered = await run(programCommand(grant).replace(/= '[0-9a-f]{64}' \]/, "= '" + '0'.repeat(64) + "' ]"));
   assert.notEqual(altered.status, 0);
   assert.ok(!altered.stdout.includes('RECEIPT'));
-  assert.match(altered.stdout, /停止：安装脚本没有从 Hub 取到，或与 Hub 给出的摘要不符/);
+  assert.match(altered.stdout, /STOP: the install script was not fetched from the Hub, or has another digest than the Hub gave/);
 });
 
 // ---------------------------------------------------------------- the script, run as a jump host runs it
@@ -331,7 +332,7 @@ test('the script fetches the files, checks each against the digest the Hub named
   await writeFile(join(directory, 'payload.bin'), payload.replace('payload', 'payloae'));
   const tampered = await onJumpHost(command, home);
   assert.equal(tampered.status, 3);
-  assert.equal(tampered.stdout, '停止：取到的文件 payload.bin 与 Hub 给出的摘要不符，没有使用\n');
+  assert.equal(tampered.stdout, 'STOP: the file payload.bin has another digest than the Hub gave, and was not used\n');
   assert.deepEqual(await readdir(cached), ['install.sh'], 'the file that was not the one named is not kept, and the kit was not run');
 
   // The command of an environment whose time has run out fetches nothing and runs nothing, and says why.
@@ -341,7 +342,7 @@ test('the script fetches the files, checks each against the digest the Hub named
   const late = await onJumpHost(command, home);
   assert.notEqual(late.status, 0);
   assert.doesNotMatch(late.stdout, /for bed-a|RECEIPT/);
-  assert.match(late.stdout, /^停止：安装脚本没有从 Hub 取到，或与 Hub 给出的摘要不符/);
+  assert.match(late.stdout, /^STOP: the install script was not fetched from the Hub, or has another digest than the Hub gave/);
   assert.match(late.stderr, /404/);
   assert.deepEqual(fetched, ['bootstrap.sh']);
   await assert.rejects(readdir(cached), /ENOENT/);

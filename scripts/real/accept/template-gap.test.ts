@@ -1,34 +1,11 @@
 // Synthetic tool logs only; no client, Hub, connector or product code runs here.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { NO_FIELDS, type Row } from '../lib/answer.ts';
+import { runTexts, turnsOf } from '../testing/hub-answer.ts';
 import scenario, { type GapGold } from './template-gap.ts';
 
-function categoryCheck(summary: string) {
-  return scenario({ document: 'synthetic-document', cases: 2 }).check([
-    { index: 1, tools: [], toolResults: [{ id: 'synthetic-result', text: `运行 run_synthetic\n用例 2 个；${summary}`, isError: false }] },
-  ]).find(check => check.name === '给出缺的类别，不是只给一个数')!;
-}
-
-for (const summary of [
-  '缺 18 个模板类别：合成类别',
-  '缺 18 个模板类别（只列编号）：synthetic-category',
-  '缺 2 个模板类别（合成说明）：类别甲、类别乙',
-]) test(`accepts category summary ${summary}`, () => {
-  assert.equal(categoryCheck(summary).ok, true);
-});
-
-for (const summary of [
-  '缺 18 个模板类别',
-  '缺 18 个模板类别(只列编号)：synthetic-category',
-  '缺 18 个模板类别（只列编号：synthetic-category',
-  '缺 18 个模板类别（说明）（另一说明）：synthetic-category',
-  '缺 18 个模板类别（外层（内层））：synthetic-category',
-  '缺 18 个模板类别（跨行\n说明）：synthetic-category',
-  '缺 十八 个模板类别：synthetic-category',
-  '缺 18 个模板类别（说明）:synthetic-category',
-]) test(`rejects malformed category summary ${JSON.stringify(summary)}`, () => {
-  assert.equal(categoryCheck(summary).ok, false);
-});
+const checkOf = (input: GapGold, fields: Row, name: string) => scenario(input).check(turnsOf(runTexts({ result: null, items: [{ id: input.document, fields: { document: input.document, caseCount: 2, missing: ['synthetic-category'], ...fields } }] }))).find(check => check.name.startsWith(name))!;
 
 const gold = { document: 'synthetic-document', cases: 2 };
 const firstTurn = { index: 0, system: null, messages: [], tools: [], toolResults: [] };
@@ -60,16 +37,24 @@ for (const [flags, missing] of [
   assert.throws(() => scenario({ ...gold, ...flags }), error => error instanceof Error && error.message.includes(missing) && error.message.includes('补齐') && error.message.includes('重跑'));
 });
 
-test('index-backed gold requires a definite command coverage summary', () => {
+test('the count and the missing categories are read from the item', () => {
+  assert.equal(checkOf(gold, {}, '用例数').ok, true);
+  for (const caseCount of [3, '2', undefined]) assert.equal(checkOf(gold, { caseCount }, '用例数').ok, false, String(caseCount));
+  assert.equal(checkOf(gold, {}, '给出缺的类别').ok, true);
+  for (const missing of [[], 18, undefined]) assert.equal(checkOf(gold, { missing }, '给出缺的类别').ok, false, String(missing));
+});
+
+test('index-backed gold requires a command coverage that leaves nothing open', () => {
   const configured: GapGold = { ...gold, product: 'synthetic', build: 'Synthetic_build' };
-  for (const [summary, expected] of [
-    ['按命令：2 个命令，1 个缺类别', true],
-    ['按命令：0 个命令，0 个缺类别；用例未解析出命令', true],
-    ['按命令：未计算，缺 case_index', false],
-    ['按命令：已读 2 个命令，1 个潜在缺口待补证', false],
-    ['', false],
-  ] as const) {
-    const checks = scenario(configured).check([{ index: 1, tools: [], toolResults: [{ id: 'synthetic-result', text: `运行 run_synthetic\n用例 2 个；缺 18 个模板类别：synthetic-category；${summary}`, isError: false }] }]);
-    assert.equal(checks.find(check => check.name === '按命令覆盖已计算')?.ok, expected, summary);
-  }
+  const coverage: Row = { bound: true, documentIndexed: true, uploaded: false, rule_mismatch: false, truncated: false, skippedSources: 0, cutKeys: ['other-document'], unmatched: [], unclassified: [], commands: [{ command: '/commands/a', missing: ['negative'] }, { command: '/commands/b', missing: [] }] };
+  const check = (changes: Row) => checkOf(configured, { command_coverage: { ...coverage, ...changes } }, '按命令覆盖已计算');
+  assert.deepEqual([check({}).ok, check({}).actual, check({ commands: [] }).ok], [true, '2 个命令，1 个缺类别', true]);
+  for (const changes of [{ bound: false }, { documentIndexed: false }, { uploaded: true }, { rule_mismatch: true }, { truncated: true }, { skippedSources: 1 }, { cutKeys: ['synthetic-document'] }, { unmatched: ['a'] }, { missing_identities: ['a'] }, { unknown_commands: ['a'] }, { unclassified: ['a'] }, { commands: undefined }]) assert.equal(check(changes).ok, false, JSON.stringify(changes));
+  assert.equal(checkOf(configured, {}, '按命令覆盖已计算').ok, false);
+});
+
+test('an answer that the client kept in a file fails every check that needs its fields, and says why', () => {
+  const checks = scenario(gold).check(turnsOf(['The output is in /large/output.txt']));
+  assert.deepEqual(checks.map(check => check.ok), [false, false, false, true]);
+  assert.equal(checks[0]!.actual, NO_FIELDS);
 });

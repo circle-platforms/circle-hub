@@ -8,8 +8,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "10c1f5d865dab00b5e519d0a5bf04d1e0123c5edf83ca8c5401634bb6278a53a",
-      "size": 7262
+      "sha256": "1806f389dc946c1097f5443b4fe282b4d449cc0dbe548d7c489784d581335121",
+      "size": 7473
     },
     {
       "path": "checks.json",
@@ -88,8 +88,8 @@
     },
     {
       "path": "functions/manifest.ts",
-      "sha256": "f39e883705cbbfd308ab292058a90a6102a2db0c1bc427eb926ad6e8b3b2e60d",
-      "size": 26844
+      "sha256": "742175cc36c5694601f04dd1b930a051e3caaa8fa42f1a27a3512df64d2a1cc3",
+      "size": 37120
     },
     {
       "path": "functions/match.ts",
@@ -118,8 +118,8 @@
     },
     {
       "path": "requirements.json",
-      "sha256": "b46547b6bcd0c62acec9d44a9f69e4e610852d9d059050d60e53bf10d04b1c09",
-      "size": 1710
+      "sha256": "ac82dfbb2cfd9cc5a89bc3846f832681de018f9d3121aabd97edff13a3ed6e63",
+      "size": 1694
     },
     {
       "path": "samples/negative/acquire-mismatch.json",
@@ -235,6 +235,11 @@
       "path": "tables/codes.json",
       "sha256": "b603589c35487a3a6b43406515b348e8a63059e911f2db6c51097fddb0a3bc8e",
       "size": 2398
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "e184fe5897b8867273666c9a80ae2d7f4f3adf743c880f3b5c11925258fa842d",
+      "size": 54645
     },
     {
       "path": "workflow.json",

@@ -89,6 +89,11 @@
       "size": 348
     },
     {
+      "path": "tables/english.json",
+      "sha256": "1a4cd78eaddcf36816e799fe6febd6a943ee891d04550b052551ed0e2bdb41d7",
+      "size": 736
+    },
+    {
       "path": "tools/jev-judge.cli.json",
       "sha256": "a6a7365aecb575b602969a32b87f1e4d3735e63b7e0f333a143d901303749089",
       "size": 961

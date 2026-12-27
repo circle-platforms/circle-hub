@@ -88,6 +88,12 @@ test('an analysis that has not settled the cause gives none, and one without the
 
 test('a sentence is one sentence on one line, and a table cell holds it whatever signs are in it', () => {
   assert.deepEqual(['设备不支持合成协议', ' 设备不支持\n合成协议。\n第二句。', '设备回答“没有这条命令。请检查”后就结束', '', undefined, '字'.repeat(81)].map(readableSentence), ['设备不支持合成协议。', '设备不支持 合成协议。', '设备回答“没有这条命令。请检查”后就结束。', undefined, undefined, undefined]);
+  // The number of a record says nothing to people, whole or cut to the twelve characters that a model may cite.
+  assert.deepEqual([64, 12].flatMap((n) => [`手册 tree:${'a'.repeat(n)}/manual/部件@${'b'.repeat(n)} 写明上限为 16`, `见 src:${'c'.repeat(n)}，两处不一致`]).map(readableSentence), Array(2).fill(['手册 （对应记录见机器资料） 写明上限为 16。', '见 （对应记录见机器资料），两处不一致。']).flat());
+  // What people wrote directly behind a reference is theirs, and two references side by side are two.
+  const short = `tree:${'a'.repeat(12)}/manual/合成，甲@${'b'.repeat(12)}`;
+  assert.deepEqual([`手册（${short}）写明只支持三种算法，用例要求四种`, `“${short}”没有写上限`, `${short}、${short}都没有写`, `见 tree:${'a'.repeat(12)}/manual/合成，没有写`].map(readableSentence),
+    ['手册（（对应记录见机器资料））写明只支持三种算法，用例要求四种。', '“（对应记录见机器资料）”没有写上限。', '（对应记录见机器资料）、（对应记录见机器资料）都没有写。', '见 （对应记录见机器资料），没有写。']);
   const made = input(failed(), note({ root_cause: '设备把 a|b 当成一个名字。', attribution: 'target_side' }), { originals: { a: { title: '名字 <x>|y', lines: [] } } });
   assert.ok(unsuccessfulReport(made).includes('| a | 名字 \\<x>\\|y | 设备把 a\\|b 当成一个名字。 |'), unsuccessfulReport(made));
   assert.equal(readNotes({ cases: { a: { judged: 'j', remedy: 'r', root_cause: '第一行\n第二行' } } }, ['a']).cases.a!.root_cause, '第一行 第二行');

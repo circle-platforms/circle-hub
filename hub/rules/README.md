@@ -16,7 +16,7 @@ import only `hub/rules/api.ts`.
 | `check.ts` | `runCheck(declaration, bindings)` |
 | `samples.ts` | `runSamples()`: the conformance suite of the interpreters (tests run it; the Hub may run it at start) |
 | `quote-vectors.json` | test vectors for verbatim quotation shared with `hub/refs` |
-| `sandbox/` | `callPackFunction`: parent (`sandbox.ts`), child entry (`bootstrap.ts`), command line, OS profile and probe (`isolation.ts`), import policy (`policy.ts`), errors (`errors.ts`), slots and waiting line (`slots.ts`), memory poller (`resident.ts`), leftover children (`orphans.ts`) |
+| `sandbox/` | `callPackFunction`: parent (`sandbox.ts`), child entry (`bootstrap.ts`), command line, OS profile and probe (`isolation.ts`), import policy (`policy.ts`), errors (`errors.ts`), slots and waiting line (`slots.ts`), the wire form of a batch's inputs (`batch-input.ts`), memory poller (`resident.ts`), leftover children (`orphans.ts`) |
 
 ## Decisions
 
@@ -385,6 +385,16 @@ fatal to the physical batch even when caught. Per-item and aggregate JSON budget
 The engine falls back to original individual calls for aggregate failure and never falls back after stopping. The trusted
 functionRunner binding only replaces parent execution; every runCheck output still receives the same schema/namespace/tier
 validation. Neither callback nor batch mode is supplied by pack JSON or an MCP client. No module process survives an eval.
+
+What several inputs of a batch hold alike (`batch-input.ts`): a member of an input, or of one of its members, whose JSON text has 4,096
+characters or more and that another input holds too is handed to the child once, as text. The child puts the text of each input together
+again and parses it for its own call, with the `JSON.parse` it took before the pack was loaded. A function is therefore given exactly
+the value it is given alone, its members in the same order, and nothing that another call was given or has changed. `inputBytes` counts
+what is handed over; the caller keeps an input that passes it alone in a call of its own, where it is refused as before. The shared
+`objects` are not part of this: they are one frozen value for all calls.
+
+With `partial` a batch may answer in part: a child that has used half its time, half of `outputBytes` or three quarters of its resident
+limit goes on to no further input and gives back the first ones it has answered, one at least. The limits themselves stay as they are.
 
 Timeout retry scope: only engine checks and subject builders opt in, only wall-clock timeouts and at most once.
 CPU-limit failures and other callers (knowledge, connectors and projections) keep a single timeout attempt; their own

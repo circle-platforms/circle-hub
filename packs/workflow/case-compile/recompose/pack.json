@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose",
-  "version": "1.5.15",
+  "version": "1.5.18",
   "kind": "workflow",
   "title": "用例重组",
   "description": "把测试脑图里的测试用例按锁定命令目录与手册整理为与测试环境解耦的重组记录，检查结构、逐字引文、命令语法与整批封批完整性",
@@ -23,7 +23,7 @@
     },
     {
       "pack": "command-tools",
-      "version": "1.8.1",
+      "version": "1.8.4",
       "module": "command-check"
     }
   ],
@@ -65,8 +65,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
-      "sha256": "5bc42e7c88542ecc8fb8d8b17bc82298e0fe68af3e3ff6c439cdbdcf8a782080",
-      "size": 17205
+      "sha256": "fb04e6645bc63d3bc80ad3e29c508abe2cfad4a161941bef338bbbc64c189dcf",
+      "size": 20199
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/grammar.ts",
@@ -75,8 +75,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/knowledge-text.ts",
-      "sha256": "b87cd428cb82dc648f054b79737a5883b7381ba2c9be08ce98a77addca484aed",
-      "size": 6030
+      "sha256": "50b60277750580193bf2f7a3945e95704eb565923a7d01ef6b47718b3e9f6caa",
+      "size": 7515
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/manual-headings.ts",
@@ -105,8 +105,8 @@
     },
     {
       "path": "functions/generated/skills/run-tools/hub-client/index.ts",
-      "sha256": "d23402396d2ed4f2778e64d5f45f7d5e6223b7171c3304e02df039ce2c7fb8f8",
-      "size": 43416
+      "sha256": "439fdf68635eb20839a668ec2426cbd28152eaf8b99b37e9413394bd6fb35731",
+      "size": 43758
     },
     {
       "path": "functions/generated/skills/run-tools/hub-client/vocabulary.ts",
@@ -125,8 +125,8 @@
     },
     {
       "path": "functions/local-checks.ts",
-      "sha256": "ffc888ff715e65ebb9cabeb272528aa54dde8d829a8edaa822724cb35160de76",
-      "size": 21787
+      "sha256": "4ca0227a70a3ec925aafd1e9e3cf1bab0b916bba9641b8ce13ef1c3c89397009",
+      "size": 21692
     },
     {
       "path": "functions/project.ts",
@@ -135,8 +135,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "2f242043418e72814652a4b9b9c10fb0f6624e5a728d8ea67f6777cd2e4ee434",
-      "size": 77753
+      "sha256": "e4f6d76018a354d632ce05b34cb25d0489afa72d4cfa7e12503076a521eef4c2",
+      "size": 77774
     },
     {
       "path": "functions/recompose-evidence.ts",
@@ -185,8 +185,8 @@
     },
     {
       "path": "functions/subject.ts",
-      "sha256": "4e4696e684ea87f64d2f7acd90ae0619934a92166290f504b88fa9804eb0d83c",
-      "size": 2083
+      "sha256": "014f7d77721863725b7ff3a9a93afa4d72ecaf3edd2b312704a7aa8480885408",
+      "size": 2536
     },
     {
       "path": "functions/text.ts",
@@ -237,6 +237,11 @@
       "path": "tables/codes.json",
       "sha256": "6c35fac3f9ce7d471fd76ea9b2ee16211dac3fae3985af75986c7254a0bd855a",
       "size": 1617
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "ed09bcb6e99162b0851239095f861af420bd4b455851a520600c79eda070d10c",
+      "size": 39767
     },
     {
       "path": "tables/quotes.json",

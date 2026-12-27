@@ -31,6 +31,7 @@ import {
 } from './rework-history.ts';
 import { buildCompileBrief, renderCompileBriefMd, validateCompileBrief } from './authoring-brief.ts';
 import { expandText } from './length-literals.ts';
+import { callFacts, type CallFacts } from './step-text.ts';
 import { hostFileLines } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 
 const CASE_ID = '990000000000000301';
@@ -785,12 +786,13 @@ test('a round whose dispatch did not reach the case is no device error: it makes
   const returnsIndex = { schema: 'device-returns@1', run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', jobs: [{ job: 'j'.repeat(64), verification_run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', rows: [{ item: CASE_ID, verdict: 'none', not_executed: { reason, next_action, aborted_by: { item: '990000000000000300', step: 9 } }, log: null, sessions: {} }] }] };
   const ev = extractCaseDeviceEvidence({ round: 1, returnsIndex, caseIds: ids, sessionTexts: new Map(), logText: null, logPath: null })!;
   assert.deepEqual(ev.errorSignatures, [], 'no device_verdict:none for a case the device never saw');
-  assert.deepEqual(ev.notExecuted, { reason, next_action });
+  const told = { reason: 'the executor ended the workbook at test case 990000000000000300, step 9, which stands before this one', next_action: 'execute this test case again when that one is corrected' };
+  assert.deepEqual(ev.notExecuted, told, 'the sentence of the index is for people');
   const rounds = [{ round: 1, deviceEvidence: ev, gateRefusals: [], acceptedNotices: [], attribution: null, errorSignatures: [...ev.errorSignatures] }];
   const streak = analyzeRoundHistory({ currentRound: 2, rounds });
   assert.equal(streak.consecutiveSameError, 0);
   const md = renderPriorRoundsMarkdown({ caseRef: CASE_ID, currentRound: 2, rounds, streak });
-  assert.ok(md.includes('Not executed on device (does not count as a test-execution round)') && md.includes(reason) && md.includes(next_action), md);
+  assert.ok(md.includes('Not executed on device (does not count as a test-execution round)') && md.includes(told.reason) && md.includes(told.next_action) && !md.includes(reason), md);
   assert.ok(!md.includes('device_verdict'));
   const ran = { ...returnsIndex, jobs: [{ ...returnsIndex.jobs[0], rows: [{ item: CASE_ID, verdict: 'fail', log: null, sessions: {} }] }] };
   const failed = extractCaseDeviceEvidence({ round: 1, returnsIndex: ran, caseIds: ids, sessionTexts: new Map(), logText: null, logPath: null })!;
@@ -1023,6 +1025,14 @@ test('a host step is found by its prompt line, with the paths the gateway hides 
   assert.equal(at('pkill -f c1.py').found, false);
 });
 
+test('the first command to a host, whose prompt was read at the login, is found below the line that says that parts further down are left out', () => {
+  const session = ['ss -tln', 'State  Local', '(900 characters left out)', 'LISTEN 192.0.2.1:18080', 'host1# cat /x', 'old output', 'host1# '].join('\n'), below = '(900 characters are left out below, each place says how many) What is missing: the middle of long answers.\n\n', before = '(4000 characters before this line are left out) Commands and their answers are missing there.\n\n';
+  const found = (text: string) => findCommandInSession(text, 'ss -tln', { competingCommands: ['ss -tln', 'cat /x'] });
+  for (const text of [session, below + session]) assert.match(found(text).excerpt ?? '', /^ss -tln\nState  Local\n\(900 characters left out\)\nLISTEN 192\.0\.2\.1:18080$/);
+  // Of a session without its beginning the first line is the rest of an output, whatever it reads.
+  for (const text of [before + session, before + below + session]) assert.equal(found(text).found, false);
+});
+
 test('a packet that a step prints as text is no prompt and does not end the reply; a prompt is one whatever its mode', () => {
   const session = ['host1# tcpdump -r /tmp/a.pcap -nn -A', '08:00:01 IP 192.0.2.1.80 > 192.0.2.9.4000: length 60', 'E...j.........#F..#....Pu"', 'GET / HTTP/1.1', 'E..<v.@.>rest', 'last line', 'host1# echo done', 'done', 'host1# '].join('\n');
   assert.match(findCommandInSession(session, 'tcpdump -r /tmp/a.pcap -nn -A').excerpt!, /GET \/ HTTP\/1\.1\nE\.\.<v\.@\.>rest\nlast line$/);
@@ -1036,11 +1046,11 @@ const asBlocks = (steps: Array<ReturnType<typeof call>>) => ({ blocks: steps.map
 const program = (name: string, lines: number, first = 'import socket') => [first, ...Array.from({ length: lines }, (_, n) => `print("${name} line ${n}", ${n} * 7)`)].join('\n') + '\n';
 const times = (text: string, part: string): number => text.split(part).length - 1;
 /** One round of a case: the plan that ran, and the sessions and the log it left. */
-function ranRound(round: number, data: Record<string, unknown>, sessions: Record<string, string>, logText = '', refused: Array<Record<string, unknown>> = [], deviceLine?: (object: string, method: string) => boolean) {
+function ranRound(round: number, data: Record<string, unknown>, sessions: Record<string, string>, logText = '', refused: Array<Record<string, unknown>> = [], deviceLine?: (object: string, method: string) => boolean, facts?: CallFacts) {
   const ids = buildCaseIdSet(CASE_ID), names = Object.keys(sessions);
   const plan = parsePriorPlanSnapshot({ item: CASE_ID, handling: 'handled', plan_run: RUN, slots: { plan: [{ text: '合成计划', quotes: [], data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [], expects: [], ...data } }] } }, ids);
   const deviceEvidence = extractCaseDeviceEvidence({ round, returnsIndex: { jobs: [{ job: 'j', plan_run: RUN, rows: [{ item: CASE_ID, verdict: 'fail', log: 'log.txt', sessions: Object.fromEntries(names.map((name) => [name, name])), execution_refused: refused }] }] }, caseIds: ids,
-    sessionTexts: new Map(names.map((name) => [name, { path: name, text: sessions[name]! }])), logText, logPath: 'log.txt', priorPlan: plan, ...(deviceLine ? { deviceLine } : {}) })!;
+    sessionTexts: new Map(names.map((name) => [name, { path: name, text: sessions[name]! }])), logText, logPath: 'log.txt', priorPlan: plan, ...(deviceLine ? { deviceLine } : {}), ...(facts ? { facts } : {}) })!;
   return { round, planSource: `prior/${round}.json`, plan, deviceEvidence, gateRefusals: [], acceptedNotices: [], errorSignatures: ['runner_fail:x'],
     attribution: { round, sourceFile: `notes/${round}.json`, confidence: 'hypothesis' as const, judged: `合成结论 ${round}`, remedy: '改顺序', evidenceQuotes: [] } };
 }
@@ -1261,6 +1271,7 @@ test('how often a text stands in a reply is counted in the whole of it, for the 
   const script = { steps: [call('bench', 'launch', ['host1', 'w1.py', '9'])], scripts: [{ name: 'w1.py', purpose: '请求端', program: 'print(1)\n' }], expects: [{ text: 'w1', op: 'found_times', count: 5, after: 1 }] };
   const printed = (...lines: string[]) => ranRound(1, script, { 'host1.txt': session('host1', [`${PY} run 1-77ab12cd 30 w1.py 9`, ...lines, '[w1.py exit 0, call 1-77ab12cd]']) }).deviceEvidence.counted;
   assert.deepEqual([printed('w1 up', 'w1 up'), printed('[the last 5000 characters]', 'w1 up')], [[{ expect: 1, times: 2 }], undefined]);
+  assert.deepEqual(ranRound(1, script, { 'host1.txt': [`${PY} run 1-77ab12cd 30 w1.py 9`, 'w1 up', '[w1.py exit 0, call 1-77ab12cd]', 'host1# '].join('\n') }).deviceEvidence.counted, [{ expect: 1, times: 1 }], 'also where the script is the first that is sent to the host, without a prompt before it');
   // Two prompts within what was taken for one reply, a line that reads like one, or a gap: where the reply ends, or all that it has, is not known.
   for (const within of [`dut0# ${list} 9 \r9\r`, 'E..j#..', '(700 characters before this line are left out)']) assert.equal(ranRound(1, { steps, expects: [{ ...checks[0], after: 1 }] }, { 'dut0.txt': `dut0# ${list}\n(w1)\n${within}\n(w1)\n(w1)\ndut0# ` }).deviceEvidence.counted, undefined, within);
 });
@@ -1273,8 +1284,75 @@ test('the part that came back of a session without its beginning is the end of t
   // The gateway alone keeps the end of a session and says nothing of it.
   assert.deepEqual(counted(['', ...Array.from({ length: 750 }, () => 'a (w1)  filler'), ...part.slice(2)], ''), [{ expect: 3, times: 750, cut: true }]);
   assert.equal(counted(['nothing of it', ...part.slice(2)]), undefined, 'the end of an answer without the text may be that of another command');
+  assert.equal(ranRound(1, { steps, expects: [...expects, { text: '10:00', after: 4 }] }, { 'dut0.txt': '(4000 characters before this line are left out)\n\n' + part.join('\n') }).deviceEvidence.counted, undefined, 'the step behind it is read until its text is there, and the end may be that of an earlier read');
   for (const [what, lines] of [['its command stands in the part without a prompt', ['a (w1)', `${list} 5`, 'b (w1)', ...part.slice(2)]], ['its command was drawn over', ['a (w1)', `dut0# ${list} 5\r5`, 'b (w1)', ...part.slice(2)]], ['of a line that scrolled too little is seen to tell whose it is', ['a (w1)', 'dut0# \r<ks 5', 'b (w1)', ...part.slice(2)]],
     ['a prompt with nothing behind it: the next command was sent ahead', ['a (w1)', 'dut0# ', 'b (w1)', ...part.slice(4)]], ['a line of the output reads like a prompt', ['a (w1)', 'E..j#..', 'b (w1)', ...part.slice(2)]], ['another gap behind it', [...part.slice(0, 4), '(500 characters before this line are left out)', ...part.slice(4)]], ['no step is there', part.slice(0, 4)]] as const) assert.equal(counted(lines), undefined, what);
+});
+
+const CUT = '(4000 characters before this line are left out)';
+/** A log that names the device of each step, in the form of 2026-12-26: `to` has the address that a step went to, by its place. */
+const logOf = (steps: Array<ReturnType<typeof call>>, to: readonly string[], checks: readonly number[] = []): string => { let n = 2; return steps.flatMap((step, at) => { const lines = [`#######   step${n}: ${step.description}`, `${to[at]} - sends command in config: ${step.args[0]}`]; n += 1 + (checks[at] ?? 0); return lines; }).map((line) => `2026-12-26 08:00:00 ${line}`).join('\n'); };
+
+// Matrix row 761: of a pair 30 of 43 steps "could not be uniquely located", and steps of one device had what the other had printed.
+test('the steps of an object are looked for in the session of the device that the log says it is, also where another device was sent the same and where one session is without its beginning', () => {
+  const steps = ['widget on', 'widget on', 'show widget', 'show widget', 'widget off', 'widget off'].map((line, n) => call(n % 2 ? 'dut1' : 'dut0', 'exec', [line])), to = steps.map((_, n) => `192.0.2.${1 + n % 2}`), [one, two] = ['front_192.0.2.1.txt', 'front_192.0.2.2.txt'] as const;
+  const of = (name: string) => ['', `${name}#widget on`, `ON ${name}`, `${name}#show widget`, `UP ${name}`, `${name}#widget off`, `OFF ${name}`, `${name}#`], sessions = { [one]: of('a').join('\n'), [two]: of('b').join('\n') };
+  const told = (files: Record<string, string>, log: string, refused: Array<Record<string, unknown>> = []) => ranRound(1, { steps, expects: [{ text: 'x', after: 1 }] }, files, log, refused).deviceEvidence.stepExcerpts.map((step) => (step.found ? step.excerpt!.split('\n').at(-1) : step.missingNotice === MISSING_STEP_TRUNCATION_MSG ? `before ${step.sessionName}` : step.missingNotice)), log = logOf(steps, to, [1]);
+  assert.deepEqual(told(sessions, log), ['ON a', 'ON b', 'UP a', 'UP b', 'OFF a', 'OFF b']);
+  assert.deepEqual(told(sessions, ''), Array(6).fill(AMBIGUOUS_STEP_MSG), 'without the log nobody knows it');
+  assert.deepEqual(told({ ...sessions, [two]: [CUT, 'the end', ...of('b').slice(3)].join('\n') }, log), ['ON a', `before ${two}`, 'UP a', 'UP b', 'OFF a', 'OFF b']);
+  // The log came back without its beginning too, and has the last steps alone.
+  assert.deepEqual(told(sessions, log.split('\n').slice(-4).join('\n')), ['ON a', 'ON b', 'UP a', 'UP b', 'OFF a', 'OFF b']);
+  assert.deepEqual(told(sessions, log.replace(/192\.0\.2\.2( - sends command in config: show widget)/, '192.0.2.1$1')), ['ON a', AMBIGUOUS_STEP_MSG, 'UP a', AMBIGUOUS_STEP_MSG, 'OFF a', AMBIGUOUS_STEP_MSG], 'an object whose steps went to two devices is none of them');
+  // Each of the two refused the same command: what it said stands at its own step.
+  const both = ranRound(1, { steps, expects: [{ text: 'x', after: 1 }] }, sessions, log, [two, one].map((session) => ({ session, command: 'widget on', prompt: '#', reply: ['no'] }))).deviceEvidence.stepExcerpts;
+  assert.deepEqual(both.slice(0, 2).map((step) => [step.source, step.sessionName]), [['execution_refused', one], ['execution_refused', two]]);
+});
+
+// A refusal in the clean-up of the executor was told as the reply to a step of the plan, and a read of a later step as that of an earlier one: in 26 of 187 real sessions that were cut short for a trial.
+test('in a session without its beginning a command is laid to the step whose send it is: what the executor sent behind the plan is no reply to it, and where that cannot be told nothing is', () => {
+  const lines = ['widget sync off', 'show widget', 'widget on', 'show widget'], steps = lines.map((line) => call('dut0', 'exec', [line])), name = 'front_192.0.2.1.txt', sent = logOf(steps, lines.map(() => '192.0.2.1')), own = ['clear widget', 'widget sync "off"', 'show widget'].map((line) => `2026-12-26 08:00:09 192.0.2.1 - sends command in config: ${line}`), log = [sent, ...own].join('\n');
+  const behind = ['dut0# enable', 'dut0# clear widget', 'dut0# widget sync "off"', 'Refused.', 'dut0# show widget', 'none', 'dut0# '];
+  const told = (part: readonly string[], text = log) => ranRound(1, { steps, expects: [] }, { [name]: [CUT, 'the end', ...part].join('\n') }, text).deviceEvidence.stepExcerpts.map((step) => (step.found ? step.excerpt!.split('\n').at(-1) : step.missingNotice === MISSING_STEP_TRUNCATION_MSG ? 'before' : step.missingNotice));
+  assert.deepEqual(told(['dut0# widget on', 'dut0# show widget', 'w2', ...behind]), ['before', 'before', 'dut0# widget on', 'w2']);
+  assert.deepEqual(told(['dut0# show widget', 'w1', 'dut0# widget on', 'dut0# show widget', 'w2', ...behind]), ['before', 'w1', 'dut0# widget on', 'w2']);
+  assert.deepEqual(told(behind.slice(1)), ['before', 'before', 'before', 'before'], 'all that came back is of the executor');
+  assert.deepEqual(told(['dut0# widget on', 'dut0# show widget', 'w2', ...behind], log.split('\n').slice(-5).join('\n')), [AMBIGUOUS_STEP_MSG, AMBIGUOUS_STEP_MSG, 'dut0# widget on', AMBIGUOUS_STEP_MSG], 'the log came back without its beginning too');
+  assert.deepEqual(told(['dut0# widget on', 'dut0# show widget', 'w2', 'dut0# '], sent), ['before', 'before', 'dut0# widget on', 'w2'], 'the executor sent nothing');
+});
+
+test('an answer that is typed at the question of a command is found within the reply to that, and one that no question asked for is not', () => {
+  const steps = ['widget drop', 'YES', 'show widget'].map((line) => call('dut0', 'exec', [line])), log = logOf(steps, steps.map(() => '192.0.2.1'));
+  const told = (...reply: string[]) => ranRound(1, { steps, expects: [] }, { 'front_192.0.2.1.txt': ['', 'dut0# widget drop', ...reply, 'dut0# show widget', 'none', 'dut0# '].join('\n') }, log).deviceEvidence.stepExcerpts.map((step) => (step.found ? step.excerpt!.split('\n').at(-1) : step.missingNotice));
+  assert.deepEqual([told('It cannot be undone.', 'Type YES to go on, NO to stop: YES', 'Dropped.'), told('Go on? [YES/(NO)]: ', 'YES', 'Dropped.')], Array(2).fill(['Dropped.', 'Dropped.', 'none']));
+  assert.equal(told('Dropped.', 'The answer YES is not needed.')[1], MISSING_STEP_NOT_FOUND_MSG);
+});
+
+test('the text that a session without its beginning begins with is laid to a step only where nothing else can have printed it', () => {
+  const lines = ['show gadget', 'show widget'], ask = (line: string, method = 'exec') => call('dut0', method, [line]), part = [CUT, 'w9  up', 'dut0# show widget', 'w1  up', 'dut0# '];
+  const ending = (steps: readonly object[], session: readonly string[] = part, more: { expects?: object[]; log?: string; typed?: (object: string, method: string) => boolean } = {}) => ranRound(1, { steps, expects: more.expects ?? [] }, { 'dut0.txt': session.join('\n') }, more.log ?? '', [], more.typed).deviceEvidence.stepExcerpts.map((step) => step.ending === true);
+  const two = lines.map((line) => ask(line)), waits = [{ text: 'w1', after: 2 }];
+  assert.deepEqual(ending(two), [true, false]);
+  assert.deepEqual(ending([two[0]!, call('time', 'sleep', ['5']), two[1]!]), [true, false], 'a wait between them sends nothing');
+  // The command behind it is read until its text is there: the log says how often, or it is not known.
+  const reads = (n: number) => ['2026-12-26 08:00:00 #######   step3: 合成步骤', ...Array.from({ length: n }, (_, at) => `2026-12-26 08:00:00 192.0.2.1 - sends command in enable: show widget\n2026-12-26 08:00:00 #### repeat_read ${at + 1}/10 at=2026-12-26T08:00:00 lines=2 until=1`), `2026-12-26 08:00:00 #### repeat_read end=found reads=${n} seconds=1`].join('\n');
+  assert.deepEqual([ending(two, part, { expects: waits }), ending(two, part, { expects: [{ ...waits[0], op: 'not_found' }] }), ending(two, part, { expects: waits, log: reads(1) }), ending(two, part, { expects: waits, log: reads(2) }), ending(two, part, { expects: waits, typed: () => false })], [[false, false], [true, false], [true, false], [false, false], [true, false]]);
+  for (const [what, steps, session] of [['another call, before which the executor sends commands of its own', [ask(lines[0]!, 'config'), two[1]!], part], ['a command of its own stands there', two, [CUT, 'w9  up', 'dut0# exit', ...part.slice(2)]], ['a step that the program added to undo something', [two[0]!, { ...two[1]!, cleanup: true }], part],
+    ['a line between them of which nothing is looked for', [two[0]!, ask('shopt -s checkwinsize; stty cols 4000'), two[1]!], part], ['no step is seen', two, part.slice(0, 2)], ['the session is whole', two, ['', 'w9  up', ...part.slice(2)]]] as const) assert.deepEqual(ending(steps, session).slice(0, 1), [false], what);
+});
+
+test('the steps that configure a device and whose replies did not come back are named: those before the part of a cut session, and all where there is no session', () => {
+  const steps = [call('dut0', 'bring', ['w1.key']), call('dut0', 'exec', ['widget on']), call('dut0', 'exec', ['widget pool "p1"']), call('dut0', 'exec', ['show widget']), call('dut0', 'exec', ['widget cache on']), call('host1', 'shell', ['probe 192.0.2.1']), { ...call('dut0', 'exec', ['no widget on']), cleanup: true }];
+  const facts = callFacts([['dut0', 'bring', 'file'], ['dut0', 'exec', 'device_cli'], ['host1', 'shell', 'host_shell']].map(([object, method, role]) => ({ object: object!, method: method!, parameters: { line: role } })), { read_only: ['/commands/show'] });
+  const said = ['', 'dut0# load key w1.key', 'OK', 'dut0# widget on', 'dut0# widget pool "p1"', 'dut0# show widget', 'w1  up', 'dut0# widget cache on', 'dut0# no widget on', 'dut0# '], host = { 'host1.txt': 'host1# probe 192.0.2.1\nPONG\nhost1# ' };
+  const unanswered = (from: number | null, more: { expects?: object[]; facts?: CallFacts | null; ahead?: string[] } = {}) => ranRound(1, { steps, expects: more.expects ?? [] }, from === null ? host : { ...host, 'dut0.txt': (from ? [CUT, 'the end', ...said.slice(from)] : said).join('\n') }, '', [], undefined, more.facts === null ? undefined : facts).deviceEvidence.unanswered;
+  assert.deepEqual([unanswered(0), unanswered(4), unanswered(5), unanswered(7), unanswered(8), unanswered(null)], [undefined, [1, 2], [1, 2, 3], [1, 2, 3], [1, 2, 3, 5], [1, 2, 3, 5]], 'a read, a command to a host and an undo are none of them');
+  assert.deepEqual([unanswered(7, { expects: [{ text: 'ok', after: 2 }] }), unanswered(7, { facts: null })], [[1, 3], undefined], 'one with a check is known by that, and without the profile of the run nobody knows what a call does');
+  // What such a call types stands in no plan: that it is not seen in the part that came back does not say that it stood before that.
+  const notices = (from: number) => ranRound(1, { steps }, { ...host, 'dut0.txt': [CUT, 'the end', ...said.slice(from)].join('\n') }, '', [], undefined, facts).deviceEvidence.stepExcerpts.slice(0, 2).map((step) => step.missingNotice);
+  assert.deepEqual([notices(3), notices(5)], [[MISSING_STEP_NOT_FOUND_MSG, undefined], [MISSING_STEP_TRUNCATION_MSG, MISSING_STEP_TRUNCATION_MSG]]);
+  // The run broke off: a step behind the last one that is seen may not have been sent.
+  assert.deepEqual(ranRound(1, { steps: steps.slice(1, 5), expects: [{ text: 'w1', after: 3 }] }, { 'dut0.txt': [CUT, 'the end', 'dut0# show widget', 'w1', 'dut0# show widget', 'w1'].join('\n') }, '').deviceEvidence.stepExcerpts.map((step) => step.missingNotice), [MISSING_STEP_TRUNCATION_MSG, MISSING_STEP_TRUNCATION_MSG, AMBIGUOUS_STEP_MSG, MISSING_STEP_NOT_FOUND_MSG]);
 });
 
 test('two plans are compared by what they send and what they expect of it, whatever their steps are called, where they stand and in which form they are written', () => {

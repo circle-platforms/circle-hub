@@ -32,7 +32,7 @@ test('MCP sharing merges a verified entry, saves refusal receipts and lets its s
   assert.equal(saved.isError,false,saved.text);const entry=saved.out.personal_entry!;
   const submit={root:entry.root,path:'/submitted',entry:entry.entry};
   const shared=await client.call('upload_file',{share_entry:submit});assert.equal(shared.isError,false,shared.text);assert.equal(shared.out.share?.status,'merged');
-  assert.ok(shared.out.share?.reference);assert.match(shared.text,/个人资料保留/);
+  assert.ok(shared.out.share?.reference);assert.match(shared.text,/The personal entry stays\./);
   assert.equal((await reader.call('get_nodes',{reference:shared.out.share!.reference!})).isError,false);
   assert.equal((await client.call('get_nodes',{reference:entry.reference})).isError,false);
   const duplicate=await client.call('upload_file',{share_entry:submit});assert.equal(duplicate.out.share?.code,'SHARE_DUPLICATE');assert.equal(duplicate.isError,true);
@@ -40,7 +40,7 @@ test('MCP sharing merges a verified entry, saves refusal receipts and lets its s
   const history=await ownConsole.get('/console/knowledge/submissions');assert.equal(history.status,200,history.body);assert.match(history.body,/已合并/);assert.match(history.body,/已拒收/);assert.match(history.body,/团队空间已包含相同内容/);assert.doesNotMatch(history.body,/SHARE_DUPLICATE/,'the reason in words, not its code');
   const team=await ownConsole.get('/console/knowledge/space?'+new URLSearchParams({space:'team',root:shared.out.share!.team_root!,path:'/submitted',entry:entry.entry}));assert.equal(team.status,200,team.body);assert.match(team.body,/提交人/);assert.match(team.body,/合成共享成员/);assert.match(team.body,/撤回条目/);
   const withdrawn=await client.call('upload_file',{withdraw_entry:{root:shared.out.share!.team_root!,path:'/submitted',entry:entry.entry}});assert.equal(withdrawn.isError,false,withdrawn.text);
-  assert.match((await reader.call('get_nodes',{reference:shared.out.share!.reference!})).text,/已撤回/);
+  assert.match((await reader.call('get_nodes',{reference:shared.out.share!.reference!})).text,/^This entry was withdrawn, or its grounds were\./);
   assert.ok((await spaces.history(owner.principal,'team')).items.length>=3);
   const uploaded=await spaces.importFile(owner.principal,Buffer.from('合成未署名上传依据'),'text/plain','synthetic.txt');
   const uploadEntry=await spaces.write(owner.principal,{kind:'observation',statement:'合成上传知识',grounds:[{reference:'src:'+uploaded.body.sha256,quotation:'未署名上传'}]});
@@ -65,7 +65,7 @@ test('personal workflow runs freeze the namespace and require grounds readable b
   await spaces.grant(owner.principal,{path:'/inputs',audience:'member',member:other.user.id});
   personalEntry=`tree:${started.out.run!.knowledge_spaces!.personal}/basis@${entry.entry}`;
   const submission={run:privateRun,model:'synthetic-scripted@1',items:[],cross_item:[{epistemic:'model_judgment',code:'level',rank:'a',statement:'合成带个人依据的判断',grounds:[personalEntry]}]};
-  const refused=await client.call('submit_result',submission);assert.equal(refused.out.errors[0]?.code,'RESULT_GROUNDS_UNREADABLE',refused.text);assert.match(refused.text,/共享|授权/);
+  const refused=await client.call('submit_result',submission);assert.equal(refused.out.errors[0]?.code,'RESULT_GROUNDS_UNREADABLE',refused.text);assert.match(refused.text,/Share the grounds or give the right to read them/);
   await spaces.grant(owner.principal,{path:'/basis',audience:'member',member:other.user.id});
   const accepted=await client.call('submit_result',submission);assert.equal(accepted.out.acceptance,'accepted',accepted.text);
   const detail=await hub.hub.runs.getRun(owner.principal,privateRun);assert.ok(detail?.latest);resultReference='rec:'+detail.latest.record;
@@ -106,7 +106,7 @@ test('withdrawal qualifies an immutable accepted result and rejects a new submis
   const detail=await hub.hub.runs.getRun(owner.principal,privateRun);assert.ok(detail?.latest);const digest=detail.latest.record;
   await spaces.withdraw(owner.principal,ref.entry!);
   const current=await hub.hub.runs.getRun(owner.principal,privateRun);assert.ok(current?.grounds_withdrawn?.includes(personalEntry));assert.equal(current?.latest?.record,digest);
-  const read=await client.call('get_nodes',{reference:resultReference});assert.equal(read.isError,false,read.text);assert.match(read.text,/证据已撤回，当前结论状态未知/);assert.match(read.text,/以下是当时保存的结论/);assert.deepEqual(read.out.content?.structure?.grounds_withdrawn,[personalEntry]);
+  const read=await client.call('get_nodes',{reference:resultReference});assert.equal(read.isError,false,read.text);assert.match(read.text,/^Its grounds were withdrawn, so what it concludes no longer holds\. What follows is the stored text:/);assert.deepEqual(read.out.content?.structure?.grounds_withdrawn,[personalEntry]);
   const submit=await client.call('submit_result',{run:privateRun,model:'synthetic-scripted@1',items:[],cross_item:[{epistemic:'model_judgment',code:'level',rank:'a',statement:'合成撤回后重交',grounds:[personalEntry]}]});assert.equal(submit.out.errors[0]?.code,'GROUNDS_WITHDRAWN',submit.text);
 });
 
@@ -225,7 +225,7 @@ test('shared revisions use the selected team directory through MCP and password-
   assert.equal(merged.status,303,merged.body);
   const team=(await spaces.current('team'))!,current=await spaces.entry(other.principal,team.root,'/revision-team/second',changed.entry);
   assert.equal(current?.body.replaces,first.entry);assert.equal(current?.body.shared_from?.path,body.path);
-  const previous=await reader.call('get_nodes',{reference:shared.out.share!.reference!});assert.match(previous.text,/资料已有新版本/);assert.equal(previous.out.content?.structure?.entry_status,'superseded');
+  const previous=await reader.call('get_nodes',{reference:shared.out.share!.reference!});assert.match(previous.text,/^A newer entry has taken the place of this one\./);assert.equal(previous.out.content?.structure?.entry_status,'superseded');
   const history=await browser.get('/console/knowledge/submissions');assert.equal(history.status,200,history.body);assert.match(history.body,/公共空间文件夹/);assert.ok(history.body.includes('revision-team › second'));assert.ok(history.body.includes('path=%2Frevision-team%2Fsecond'));
 });
 

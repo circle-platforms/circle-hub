@@ -13,6 +13,12 @@ import type { Database, PgTransaction } from '../records/api.ts';
 import type { LeaseOp } from '../../contracts/generated/vocabulary.ts';
 import { LeaseRegistrationDetail, LeaseDetail } from '../../contracts/src/records.ts';
 
+/** Why something was refused: in Chinese for the people who read it, and in English beside it for a model (hub/server/for-model.ts). */
+export interface Reason {
+  message: string;
+  english: { message: string };
+}
+
 /** The holder of a lease: the user and the run (a lease is held by a run, D04 R[0]). */
 export interface Holder {
   user: string;
@@ -28,7 +34,7 @@ export type AcquireOutcome =
       /** The fencing token after this operation: monotonic per key row, 1 on a fresh acquire. */
       token: number;
     }
-  | { ok: false; code: 'LEASE_UNAVAILABLE' | 'LEASE_PREFIX' | 'LEASE_TTL' | 'LEASE_EXPIRED'; message: string; earliestFree?: string; holder?: TakenBy };
+  | ({ ok: false; code: 'LEASE_UNAVAILABLE' | 'LEASE_PREFIX' | 'LEASE_TTL' | 'LEASE_EXPIRED'; earliestFree?: string; holder?: TakenBy } & Reason);
 
 /** Who holds a taken key: the run and user of the row and when they took it (test-bed search shows the same to others). */
 export interface TakenBy {
@@ -40,7 +46,7 @@ export interface TakenBy {
 
 export type ChangeOutcome =
   | { ok: true; lease: string; until: string | null; token: number }
-  | { ok: false; code: 'LEASE_UNAVAILABLE' | 'LEASE_EXPIRED' | 'LEASE_TTL' | 'LEASE_NO_ROW'; message: string };
+  | ({ ok: false; code: 'LEASE_UNAVAILABLE' | 'LEASE_EXPIRED' | 'LEASE_TTL' | 'LEASE_NO_ROW' } & Reason);
 
 /** Read-only current row for trusted callers enforcing fences. Never sent to a model or client. */
 export interface HolderSnapshot {
@@ -55,7 +61,7 @@ export interface HolderSnapshot {
 }
 
 export type RegistrationOutcome = { ok: true; prefix: string; owner: string } |
-  { ok: false; code: 'LEASE_UNAVAILABLE'; message: string };
+  ({ ok: false; code: 'LEASE_UNAVAILABLE' } & Reason);
 
 /** What a non-administrator claims for himself: the prefix, the declared prefix it lies under, and the account that claims it. */
 export interface Claim {
@@ -67,10 +73,10 @@ export interface Claim {
 
 /**
  * What the lease service cannot know and its caller can: whether a prefix is already somebody's by another way than a
- * registration (the assembly knows the executors). It answers the sentence the claimant is told when the claim must not stand,
+ * registration (the assembly knows the executors). It answers why the claimant is refused when the claim must not stand,
  * or null when nothing known to the Hub stands in its way. It is asked for claims by non-administrators only.
  */
-export type ClaimGuard = (claim: Claim) => Promise<string | null>;
+export type ClaimGuard = (claim: Claim) => Promise<Reason | null>;
 
 export interface ServiceOptions {
   /** The clock the service reads (never Date.now of the process); default: the database clock. */
@@ -83,10 +89,12 @@ export interface ServiceOptions {
 
 const KEY = /^[a-z0-9][a-z0-9:._/-]{0,199}$/;
 
+const refusal = <C extends string>(code: C, message: string, english: string): { ok: false; code: C } & Reason => ({ ok: false, code, message, english: { message: english } });
+
 /** A refusal thrown inside the transaction so the whole acquire rolls back (all or nothing). */
 class RefusedLease extends Error {
-  readonly outcome: { ok: false; code: string; message: string; earliestFree?: string };
-  constructor(outcome: { ok: false; code: string; message: string; earliestFree?: string }) {
+  readonly outcome: { ok: false; code: string; earliestFree?: string } & Reason;
+  constructor(outcome: { ok: false; code: string; earliestFree?: string } & Reason) {
     super(outcome.message);
     this.outcome = outcome;
   }
@@ -122,7 +130,7 @@ export class LeaseService {
   async acquire(input: { keys: string[]; ttlSeconds?: number; holder: Holder; prefix: string; maxTtlSeconds?: number }): Promise<AcquireOutcome> {
     // The holder's ids are real ids (the action record's LeaseDetail demands them).
     if (!isId('usr', input.holder.user) || !isId('run', input.holder.run)) {
-      return { ok: false, code: 'LEASE_UNAVAILABLE', message: '持有者要写成真实的用户号和运行号' };
+      return refusal('LEASE_UNAVAILABLE', '持有者要写成真实的用户号和运行号', 'The holder must be a user id and a run id');
     }
     const problems = this.#validate(input.keys, input.prefix, input.ttlSeconds, input.maxTtlSeconds);
     if (problems !== null) return problems;
@@ -158,7 +166,7 @@ export class LeaseService {
           if (inserted.rows.length === 0) {
             const busy = await this.#earliestFree(key, tx);
             const holder = await this.#takenBy(key, tx);
-            throw new RefusedLease({ ok: false, code: 'LEASE_UNAVAILABLE', message: `键 ${key} 上有未到期的占用`, ...(busy === null ? {} : { earliestFree: busy }), ...(holder === null ? {} : { holder }) });
+            throw new RefusedLease({ ...refusal('LEASE_UNAVAILABLE', `键 ${key} 上有未到期的占用`, `The lease key ${key} is held`), ...(busy === null ? {} : { earliestFree: busy }), ...(holder === null ? {} : { holder }) });
           }
           rows.push({ key, token: Number(inserted.rows[0].token) });
         }
@@ -179,29 +187,29 @@ export class LeaseService {
     const { prefix } = input;
     if (!KEY.test(prefix) || !prefix.endsWith('/') || !input.declaredPrefix.endsWith('/') ||
         !prefix.startsWith(input.declaredPrefix) || prefix === input.declaredPrefix) {
-      return { ok: false, code: 'LEASE_UNAVAILABLE', message: '登记的键前缀须以 / 结尾，严格位于声明前缀下，不能等于声明前缀' };
+      return refusal('LEASE_UNAVAILABLE', '登记的键前缀须以 / 结尾，严格位于声明前缀下，不能等于声明前缀', 'The registered prefix must end with / and lie below the declared prefix');
     }
     if (!isId('usr', input.owner) || !input.reason.trim() || (!input.admin && input.owner !== input.by)) {
-      return { ok: false, code: 'LEASE_UNAVAILABLE', message: '登记须写有效用户和理由，普通用户只能登记给自己' };
+      return refusal('LEASE_UNAVAILABLE', '登记须写有效用户和理由，普通用户只能登记给自己', 'A registration needs a valid user and a reason, and a user who is not an administrator registers only in their own name');
     }
     // A claim by a non-administrator is asked of the guard first, outside the transaction: what it reads is not in the lease
     // tables. A guard that cannot answer refuses (unknown is not "free"): nobody takes a name on the strength of a failed look.
     if (!input.admin && this.#claimGuard !== undefined) {
-      let refusal: string | null;
+      let reason: Reason | null;
       try {
-        refusal = await this.#claimGuard({ prefix, declaredPrefix: input.declaredPrefix, owner: input.owner, by: input.by });
+        reason = await this.#claimGuard({ prefix, declaredPrefix: input.declaredPrefix, owner: input.owner, by: input.by });
       } catch {
-        return { ok: false, code: 'LEASE_UNAVAILABLE', message: '现在检查不了这个前缀有没有别人的登记，没有登记；稍后再试' };
+        return refusal('LEASE_UNAVAILABLE', '现在检查不了这个前缀有没有别人的登记，没有登记；稍后再试', 'Whether somebody else has this prefix could not be checked now, so nothing was registered. Try again later');
       }
-      if (refusal !== null) return { ok: false, code: 'LEASE_UNAVAILABLE', message: refusal };
+      if (reason !== null) return refusal('LEASE_UNAVAILABLE', reason.message, reason.english.message);
     }
     return this.#db.transaction(async tx => {
       await this.#ownershipLock(tx);
       const existing = await this.#db.query<{prefix:string;owner:string}>(
         'SELECT prefix, owner FROM lease_registrations WHERE starts_with(prefix,$1) OR starts_with($1,prefix) ORDER BY prefix', [prefix], tx);
-      if (existing.rows.some(r => r.prefix !== prefix)) return { ok: false, code: 'LEASE_UNAVAILABLE', message: '登记前缀不能和已有登记互相包含' };
+      if (existing.rows.some(r => r.prefix !== prefix)) return refusal('LEASE_UNAVAILABLE', '登记前缀不能和已有登记互相包含', 'A registered prefix must not contain another one or lie in it');
       const previous = existing.rows[0]?.owner ?? null;
-      if (previous && !input.admin) return { ok: false, code: 'LEASE_UNAVAILABLE', message: '这个前缀已经有主人' };
+      if (previous && !input.admin) return refusal('LEASE_UNAVAILABLE', '这个前缀已经有主人', 'This prefix has an owner already');
       const now = await this.#nowIn(tx);
       await this.#db.query('INSERT INTO lease_registrations(prefix,owner,registered_at) VALUES($1,$2,$3) ON CONFLICT(prefix) DO UPDATE SET owner=excluded.owner, registered_at=excluded.registered_at', [prefix,input.owner,now],tx);
       await this.#registrationAction(tx, 'register', prefix, input.owner, previous, input.by, input.reason, now);
@@ -210,15 +218,15 @@ export class LeaseService {
   }
 
   async unregister(input: { prefix: string; by: string; reason: string; admin?: boolean }): Promise<RegistrationOutcome> {
-    if (!input.reason.trim()) return { ok: false, code: 'LEASE_UNAVAILABLE', message: '注销须写理由' };
+    if (!input.reason.trim()) return refusal('LEASE_UNAVAILABLE', '注销须写理由', 'Unregistering needs a reason');
     return this.#db.transaction(async tx => {
       await this.#ownershipLock(tx);
       const registered = await this.#db.query<{owner:string}>('SELECT owner FROM lease_registrations WHERE prefix=$1 FOR UPDATE',[input.prefix],tx);
       const owner = registered.rows[0]?.owner;
-      if (!owner || (!input.admin && owner !== input.by)) return { ok: false, code: 'LEASE_UNAVAILABLE', message: '这个前缀不能由你注销' };
+      if (!owner || (!input.admin && owner !== input.by)) return refusal('LEASE_UNAVAILABLE', '这个前缀不能由你注销', 'You may not unregister this prefix');
       const now = await this.#nowIn(tx);
       const held = await this.#db.query('SELECT 1 FROM leases WHERE starts_with(key,$1) AND released_at IS NULL AND (expires_at IS NULL OR expires_at>$2) LIMIT 1',[input.prefix,now],tx);
-      if (held.rows.length) return { ok: false, code: 'LEASE_UNAVAILABLE', message: '这个前缀还有未释放的租约，先强制释放，或等它释放' };
+      if (held.rows.length) return refusal('LEASE_UNAVAILABLE', '这个前缀还有未释放的租约，先强制释放，或等它释放', 'A lease below this prefix is not released. Release it by force first, or wait until it is released');
       await this.#db.query('DELETE FROM lease_registrations WHERE prefix=$1',[input.prefix],tx);
       await this.#registrationAction(tx, 'unregister', input.prefix, owner, owner, input.by, input.reason, now);
       return { ok: true, prefix: input.prefix, owner };
@@ -264,12 +272,12 @@ export class LeaseService {
 
   /** An admin frees keys regardless of the holder, with a reason that lands in the action record. */
   async forceRelease(input: { keys: string[]; by: string; reason: string; owner?: string; guard?: () => Promise<void> }): Promise<ChangeOutcome> {
-    if (!input.reason.trim()) return {ok:false,code:'LEASE_UNAVAILABLE',message:'强制释放须写理由'};
+    if (!input.reason.trim()) return refusal('LEASE_UNAVAILABLE', '强制释放须写理由', 'A forced release needs a reason');
     return this.#db.transaction(async (tx) => {
       await this.#ownershipLock(tx);
       if (input.owner) {
         const registered = await this.registrationsForTransaction(tx);
-        if (!input.keys.every(key=>registered.some(row=>row.owner===input.owner && key.startsWith(row.prefix)))) return {ok:false,code:'LEASE_UNAVAILABLE',message:'这些键不在你登记的前缀下'};
+        if (!input.keys.every(key=>registered.some(row=>row.owner===input.owner && key.startsWith(row.prefix)))) return refusal('LEASE_UNAVAILABLE', '这些键不在你登记的前缀下', 'These keys are not below a prefix that you registered');
       }
       // Rows are read FOR UPDATE so a concurrent extend of the same key waits, and every row is present.
       const rows = await this.#rowsLocked(input.keys, tx);
@@ -277,7 +285,7 @@ export class LeaseService {
       // LEASE_NO_ROW, so a repeated release cannot succeed and cannot mint an action record.
       const now = await this.#nowIn(tx);
       const holding = rows.filter((row) => row.released_at === null && (row.expires_at === null || row.expires_at.getTime() > now.getTime()));
-      if (holding.length !== new Set(input.keys).size || holding.length === 0) return { ok: false, code: 'LEASE_NO_ROW', message: '这些键上没有租约行' };
+      if (holding.length !== new Set(input.keys).size || holding.length === 0) return refusal('LEASE_NO_ROW', '这些键上没有租约行', 'There is no lease on these keys');
       await input.guard?.();
       const lease = holding[0]!.lease_id;
       const holder: Holder = { user: holding[0]!.user_id, run: holding[0]!.run_id };
@@ -468,27 +476,24 @@ export class LeaseService {
     return this.#db.transaction(async (tx) => {
       const now = await this.#nowIn(tx);
       const rows = await this.#rowsLocked(ordered, tx);
-      if (rows.length === 0) return { ok: false, code: 'LEASE_NO_ROW', message: `这些键上没有租约行` };
-      if (rows.some((row) => (row.run_id !== holder.run || row.user_id !== holder.user))) {
-        return { ok: false, code: 'LEASE_UNAVAILABLE', message: `键 ${rows.find((row) => row.run_id !== holder.run || row.user_id !== holder.user)!.key} 由别的运行持有` };
-      }
-      if (rows.some((row) => row.expires_at !== null && row.expires_at.getTime() <= now.getTime())) {
-        return { ok: false, code: 'LEASE_EXPIRED', message: `键 ${rows.find((row) => row.expires_at !== null && row.expires_at.getTime() <= now.getTime())!.key} 的租约已过到期时刻` };
-      }
-      if (rows.some((row) => row.released_at !== null)) {
-        return { ok: false, code: 'LEASE_EXPIRED', message: `键 ${rows.find((row) => row.released_at !== null)!.key} 的租约已释放` };
-      }
+      if (rows.length === 0) return refusal('LEASE_NO_ROW', '这些键上没有租约行', 'There is no lease on these keys');
+      const others = rows.find((row) => row.run_id !== holder.run || row.user_id !== holder.user);
+      if (others !== undefined) return refusal('LEASE_UNAVAILABLE', `键 ${others.key} 由别的运行持有`, `The lease key ${others.key} is held by another run`);
+      const expired = rows.find((row) => row.expires_at !== null && row.expires_at.getTime() <= now.getTime());
+      if (expired !== undefined) return refusal('LEASE_EXPIRED', `键 ${expired.key} 的租约已过到期时刻`, `The lease on ${expired.key} has expired`);
+      const released = rows.find((row) => row.released_at !== null);
+      if (released !== undefined) return refusal('LEASE_EXPIRED', `键 ${released.key} 的租约已释放`, `The lease on ${released.key} is released`);
       const lease = rows[0]!.lease_id;
       const acquired = rows.reduce((max, row) => Math.max(max, row.acquired_at.getTime()), 0);
       let until = rows[0]!.expires_at?.toISOString() ?? null;
       let token = rows.reduce((max, row) => Math.max(max, Number(row.token)), 0);
-      if (op === 'extend' && rows.some(row => row.expires_at === null)) return { ok: false, code: 'LEASE_TTL', message: '这个前缀的租约不到期，不用续' };
+      if (op === 'extend' && rows.some(row => row.expires_at === null)) return refusal('LEASE_TTL', '这个前缀的租约不到期，不用续', 'The leases of this prefix do not expire, so there is nothing to extend');
       if (op === 'extend') {
         // Never shorten: the end moves to the later of the current end and now + ttl (a shorter ttl is a no-op on the
         // moment; the token still grows and the action is still written). The cumulative cap is unchanged.
         const next = new Date(now.getTime() + ttlSeconds * 1000);
         const capMs = acquired + (maxTtlSeconds ?? 2_592_000) * 1000;
-        if (next.getTime() > capMs) return { ok: false, code: 'LEASE_TTL', message: '续期超过累计上限' };
+        if (next.getTime() > capMs) return refusal('LEASE_TTL', '续期超过累计上限', 'The extension goes beyond the total limit of the lease');
         until = next.getTime() > Date.parse(until!) ? next.toISOString() : until;
       }
       for (const key of ordered) {
@@ -501,7 +506,7 @@ export class LeaseService {
         );
         if (changed.rowCount !== 1) {
           // The row was taken over or released between the lock and the update: nothing is written, not even an action record.
-          return { ok: false, code: op === 'extend' ? 'LEASE_EXPIRED' : 'LEASE_UNAVAILABLE', message: `键 ${key} 的租约已不在持有之下` };
+          return refusal(op === 'extend' ? 'LEASE_EXPIRED' : 'LEASE_UNAVAILABLE', `键 ${key} 的租约已不在持有之下`, `The lease on ${key} is not held any more`);
         }
         token += 1;
       }
@@ -510,12 +515,12 @@ export class LeaseService {
     });
   }
 
-  #validate(keys: string[], prefix: string, ttlSeconds: number | undefined, maxTtlSeconds: number | undefined): { ok: false; code: 'LEASE_PREFIX' | 'LEASE_TTL'; message: string } | null {
+  #validate(keys: string[], prefix: string, ttlSeconds: number | undefined, maxTtlSeconds: number | undefined): ({ ok: false; code: 'LEASE_PREFIX' | 'LEASE_TTL' } & Reason) | null {
     if (!keys.every((key) => KEY.test(key) && key.startsWith(prefix))) {
-      return { ok: false, code: 'LEASE_PREFIX', message: `键不在声明的前缀 ${prefix} 下` };
+      return refusal('LEASE_PREFIX', `键不在声明的前缀 ${prefix} 下`, `A key is not below the declared prefix ${prefix}`);
     }
     if (maxTtlSeconds !== undefined && (!Number.isInteger(ttlSeconds) || ttlSeconds! <= 0 || ttlSeconds! > maxTtlSeconds)) {
-      return { ok: false, code: 'LEASE_TTL', message: `期限要在 1 到 ${maxTtlSeconds} 秒之间` };
+      return refusal('LEASE_TTL', `期限要在 1 到 ${maxTtlSeconds} 秒之间`, `The duration must be 1 to ${maxTtlSeconds} seconds`);
     }
     return null;
   }

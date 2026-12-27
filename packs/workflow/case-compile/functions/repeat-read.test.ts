@@ -12,7 +12,7 @@ import { specializePlanIrSchema } from './generated/skills/command-tools/plan-lo
 import { BASE_IR_SCHEMA } from './plan-ir.ts';
 import { repeatMethods } from './repeat-method.ts';
 import { withoutRepeatWords } from './repeat-log.ts';
-import { readAgainNote, repeatedReads } from './repeat-read.ts';
+import { readAgainBy, readAgainNote, readAgainRule, repeatedReads } from './repeat-read.ts';
 import { sourceDocument } from './runtime-contract.ts';
 import { methodSource } from '../testing/contract-lookup-fixture.ts';
 import { assertion, call, EXPECTED, fixture, plan, positiveBlocks } from '../testing/blocks.ts';
@@ -161,4 +161,25 @@ test('a managed session is named in the row that reads again, and its proof is t
   // What the runner of such sessions is given for the row is the command, by the rules of the method it is sent through.
   const bytes = generateWorkbook(given), runtime = createCellRuntime({ recipes: [given], autoid: given.fields.autoid, workbook: { model: coreModel(bytes), sha256: createHash('sha256').update(bytes).digest('hex') }, readOutput: () => null });
   assert.deepEqual(runtime?.(proof!.row), { template: 'demo show', rendered: 'demo show' });
+});
+
+test('a writer is told by which methods a command is read again and how much later the next step can begin, and nothing where the executor has no such method', () => {
+  const { contract, profile } = repeatFixture(), by = readAgainBy(contract, profile), rule = readAgainRule(by), most = by[0]!.seconds;
+  assert.ok(rule?.includes('(ORBIT_0: command)') && rule.includes('at most 10 times with 2 s between two reads') && rule.includes('begins 18 s later'), String(rule));
+  assert.deepEqual(readAgainBy(fixture().contract, fixture().profile), []); assert.equal(readAgainRule([]), null);
+  // A method that the task does not offer to this case is not named, and two objects with the same methods stand together.
+  assert.equal(readAgainRule(by, () => false), null);
+  const more = [...by, { ...by[0]!, method: 'inside' }, { ...by[0]!, object: 'ORBIT_1' }];
+  assert.ok(readAgainRule(more, (_, method) => method !== 'inside')?.includes('(ORBIT_0, ORBIT_1: command)')); assert.ok(readAgainRule(more)?.includes('(ORBIT_0: command, inside; ORBIT_1: command)'));
+  // What it says is sent once is sent once, and what it says is sent again is.
+  assert.ok(rule!.includes(`where its timeout is above ${most} s`) && rule!.includes('where its checks only want a text to be absent') && rule!.includes('where a later step uses its output'), rule!);
+  const f = repeatFixture(), one = [found(EXPECTED)];
+  assert.deepEqual([most, most + 1].map((timeout) => again(f, observing(one, { keywords: { timeout } })).length), [1, 0]);
+});
+
+test('the rule is told exactly where the executor of the run reads again: not where its bounds leave no room for the pauses or for the least timeout, nor where the profile was certified without the method', () => {
+  const effect = (change: Record<string, unknown>) => repeatFixture((doc) => { for (const row of doc.entries as Array<Record<string, any>>) if (row.repeat_effect) Object.assign(row.repeat_effect, change); }), reads = (f: ReturnType<typeof repeatFixture>): [number, number] => [readAgainBy(f.contract, f.profile).length, again(f, observing([found(EXPECTED)])).length];
+  assert.deepEqual([reads(repeatFixture()), reads(effect({ seconds: 10 })), reads(effect({ timeout: [1, 10] })), reads(effect({ times: [2, 5] }))], [[1, 1], [0, 0], [0, 0], [0, 0]]);
+  const certified = repeatFixture(); Object.assign(certified.profile, { certification: { methods: [] } });
+  assert.equal(readAgainBy(certified.contract, certified.profile).length, 0);
 });

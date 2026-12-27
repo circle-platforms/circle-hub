@@ -2,7 +2,9 @@
 // free roles and interface addresses; the workflow books keys bed/<environment>/<device> from a document whose devices have one of five
 // types, so the Hub writes that document for the environment (hub/server/assemble/environments.ts publishes it) and the booking run
 // reads it. Everything here is a pure function of the registered inventory: the same inventory is the same document, byte for byte.
-import { DEVICE_TYPES, DEVICE_TYPE_LABEL, parseManifest, type DeviceType } from '../../workflow/test-bed/functions/manifest.ts';
+import { formatCallErrorEnglish } from '../../../contracts/generated/protocol.ts';
+import { countOf, quoted } from '../../../contracts/src/english.ts';
+import { DEVICE_TYPES, parseManifest, type DeviceType } from '../../workflow/test-bed/functions/manifest.ts';
 import type { AutomationBedInventory } from './types.ts';
 
 /**
@@ -39,9 +41,9 @@ const reservedRange = (entry: string): string => (entry.includes('-') ? entry : 
 export function inventoryDocumentOf(inventory: AutomationBedInventory): ({ ok: true } & InventoryDocument) | { ok: false; message: string } {
   const wrongRole = inventory.devices.filter((device) => typeOf(device) === null);
   if (wrongRole.length > 0) {
-    const kinds = DEVICE_TYPES.map((type) => `${type}（${DEVICE_TYPE_LABEL[type]}）`).join('、');
-    const more = wrongRole.length > 3 ? ` 等 ${wrongRole.length} 台设备` : '';
-    return { ok: false, message: `参数无效：设备 ${wrongRole.slice(0, 3).map((device) => `${device.name.slice(0, 40)}（角色 ${device.role.slice(0, 40)}）`).join('、')}${more} 的角色不是测试环境清单认得的类型。角色写这五种之一：${kinds}；装构建、被测试的设备（dispatch_target）不管角色叫什么，都按 load-balancer 登记。请改正后重新登记环境 ${inventory.bed_id.slice(0, 40)}。` };
+    const kinds = DEVICE_TYPES.map((type) => `"${type}"`).join(', ');
+    const more = wrongRole.length > 3 ? ` and ${countOf(wrongRole.length - 3, 'more device')}` : '';
+    return { ok: false, message: formatCallErrorEnglish('invalid_parameters', `The role of a device is not one that the inventory of a test environment knows: ${wrongRole.slice(0, 3).map((device) => `${device.name.slice(0, 40)} (${quoted(device.role.slice(0, 40))})`).join(', ')}${more}. Allowed: ${kinds}. A device under test (dispatch_target), on which a build is installed, is a load-balancer whatever its role is called`, `Correct the roles and register the environment ${inventory.bed_id.slice(0, 40)} again`) };
   }
   const manifest: InventoryDocument['manifest'] = {
     schema: 'test-bed-manifest@1',
@@ -63,8 +65,8 @@ export function inventoryDocumentOf(inventory: AutomationBedInventory): ({ ok: t
   };
   const parsed = parseManifest(manifest);
   if (!parsed.ok) {
-    const told = parsed.problems.slice(0, 3).map((problem) => `${problem.message}（${problem.fix}）`).join('；');
-    return { ok: false, message: `参数无效：环境 ${inventory.bed_id.slice(0, 40)} 的设备清单做不成预订用的清单：${told}${parsed.problems.length > 3 ? `；还有 ${parsed.problems.length - 3} 处` : ''}。请改正后重新登记。` };
+    const told = parsed.problems.slice(0, 3).map((problem) => `${problem.english.message}. ${problem.english.fix}`).join('; ');
+    return { ok: false, message: formatCallErrorEnglish('invalid_parameters', `The devices of the environment ${inventory.bed_id.slice(0, 40)} make no inventory that can be booked: ${told}${parsed.problems.length > 3 ? `; and ${parsed.problems.length - 3} more` : ''}`, 'Correct them and register again') };
   }
   const counts = new Map<DeviceType, number>();
   for (const device of inventory.devices) counts.set(typeOf(device)!, (counts.get(typeOf(device)!) ?? 0) + 1);

@@ -4,7 +4,7 @@ import { dirname, join, relative } from 'node:path';
 import { HOST_READS_DIRECTORY, readFileName } from '../functions/device-read-lines.ts';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { named, pythonOf } from '../functions/host-facts.ts';
-import { answerFiles, readPackage, type HostPackage, type PythonHost } from '../functions/package-names.ts';
+import { ANSWER_PARTS, answerFiles, partFile, readPackage, type HostPackage, type PythonHost } from '../functions/package-names.ts';
 
 /** The hosts whose packages were read, by name. `digest` stands for all that was read. */
 export interface PythonHosts { digest: string; hosts: Map<string, PythonHost> }
@@ -17,13 +17,15 @@ export async function pythonHosts(root: string, run: string): Promise<PythonHost
     for (const name of await readdir(at).catch(() => [] as string[])) if (/^(?:python|names)-.+\.txt$/.test(name) && !files.has(name)) { const text = await readFile(join(at, name), 'utf8').catch(() => null); if (text !== null) files.set(name, text); }
     if (relative(root, folder) === '' || relative(root, folder).startsWith('..')) break;
   }
+  /** An answer with those that go on with it. */
+  const partsOf = (name: string): string[] => { const parts: string[] = []; for (let part = 1, text = files.get(readFileName(name)); text !== undefined && part <= ANSWER_PARTS; text = files.get(readFileName(partFile(name, ++part)))) parts.push(text); return parts; };
   const packages = new Map<string, HostPackage | null>(), hosts = new Map<string, PythonHost>();
   for (const [name, text] of files) {
     const host = /^python-(.+)\.txt$/.exec(name)?.[1], python = host === undefined ? null : pythonOf({ host, text });
     // One in /usr/local/bin is found before that of the system and may have other packages.
     if (!python || text.includes('/usr/local/bin/python3')) continue;
     for (const one of python.packages) if (!packages.has(one)) {
-      const { structure, values } = answerFiles(one), [first, second] = [files.get(readFileName(structure)), files.get(readFileName(values))], names = first === undefined || second === undefined ? null : readPackage(first, second), [title, version = ''] = named(one).split(' ');
+      const { structure, values } = answerFiles(one), [first, second] = [structure, values].map((name) => partsOf(name)) as [string[], string[]], names = !first.length || !second.length ? null : readPackage(first, second), [title, version = ''] = named(one).split(' ');
       packages.set(one, names && { name: title!, version, names });
     }
     const [major, minor] = python.version.split('.').map(Number), read = python.packages.flatMap((one) => packages.get(one) ?? []);

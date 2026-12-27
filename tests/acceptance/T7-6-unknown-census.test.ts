@@ -14,7 +14,7 @@ import { draft, startReview } from './support/review.ts';
 
 test('T7-6 every run in the synthetic world is inventoried and every current unknown has missing facts and an executable exit', async t => {
   const postgres = await startPostgres();
-  const bed = await openBed({postgres});
+  const bed = await openBed({postgres,syncTwoName:false,plm:false});
   t.after(async () => { await bed.close(); await postgres.stop(); });
   const client = await bed.connect(bed.reviewer, 'synthetic-census');
   const subject = await client.upload(bed.store.reviewMindmap(), 'synthetic-census.km.json');

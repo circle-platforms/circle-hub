@@ -9,7 +9,7 @@ import type { BedFacts } from './bed.ts';
 import type { RunnerCleanup } from './runtime-contract.ts';
 import { canonicalJson } from './canonical-json.ts';
 import { selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
-import { isGlobalOnlyCommand, pathSegments, within, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
+import { fillsPair, isGlobalOnlyCommand, owesNoUndo, pathSegments, within, type CommandPolicy, type DestructivePaths } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { entryLines, nodeLines } from './generated/skills/command-tools/command-check/knowledge-text.ts';
 import { readValueDomainClaims, type ValueDomainClaim } from './generated/skills/command-tools/command-check/value-domain.ts';
 import {
@@ -29,7 +29,7 @@ import { openIssueLine } from './open-issues.ts';
 import { SCOPE_RULINGS_ORIGIN } from './scope.ts';
 
 export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; under?: string; unsettled?: string; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
-export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[]; configuration_access?: string[]; global_only_prefixes?: string[]; global_only_sections?: string[][] }
+export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[]; no_undo?: Array<{ command_prefix: string; source: string }>; configuration_access?: string[]; global_only_prefixes?: string[]; global_only_sections?: string[][] }
 export interface BriefParameter { name: string; statement: string; reference: string }
 export interface BriefKnowledge { root: string; nodes: Map<string, BriefNode>; lines: Map<string, { file: string; line: number; count: number }>; parameters?: Map<string, BriefParameter[]>; valueDomains?: readonly unknown[] }
 
@@ -104,6 +104,7 @@ export function policyOf(value: unknown): BriefPolicy | null {
   const rules = value.inverse_rules.filter(isRecord).filter((rule) => typeof rule.source_prefix === 'string' && typeof rule.inverse_prefix === 'string')
     .map((rule) => ({ source_prefix: rule.source_prefix as string, inverse_prefix: rule.inverse_prefix as string, ...(typeof rule.leading_parameters === 'number' ? { leading_parameters: rule.leading_parameters } : {}) }));
   const pairs = Array.isArray(value.inverse_alternatives) ? value.inverse_alternatives.filter((pair): pair is string[] => Array.isArray(pair) && pair.every((member) => typeof member === 'string')) : [];
+  const without = (Array.isArray(value.no_undo) ? value.no_undo : []).filter(isRecord).flatMap((row) => (typeof row.command_prefix === 'string' && typeof row.source === 'string' ? [{ command_prefix: row.command_prefix, source: row.source }] : []));
   const levels = Array.isArray(value.configuration_access) ? value.configuration_access.filter((level): level is string => typeof level === 'string') : null;
   const globalOnlyPrefixes = Array.isArray(value.global_only_prefixes)
     ? value.global_only_prefixes.filter((prefix): prefix is string => typeof prefix === 'string' && Boolean(pathSegments(prefix)))
@@ -115,6 +116,7 @@ export function policyOf(value: unknown): BriefPolicy | null {
     inverse_rules: rules,
     inverse_alternatives: pairs,
     read_only: value.read_only.filter((prefix): prefix is string => typeof prefix === 'string'),
+    ...(without.length ? { no_undo: without } : {}),
     ...(levels?.length ? { configuration_access: levels } : {}),
     ...(globalOnlyPrefixes.length ? { global_only_prefixes: globalOnlyPrefixes } : {}),
     ...(globalOnlySections.length ? { global_only_sections: globalOnlySections } : {}),
@@ -150,13 +152,21 @@ function policyForGlobalCheck(policy: BriefPolicy | null): CommandPolicy | null 
   };
 }
 
-function isGlobalOnlyInBrief(policy: BriefPolicy | null, knowledge: BriefKnowledge, path: string): boolean {
+export function isGlobalOnlyInBrief(policy: BriefPolicy | null, knowledge: BriefKnowledge, path: string): boolean {
   const full = policyForGlobalCheck(policy);
   if (!full) return false;
   const canonical = canonicalPath(path);
   return isGlobalOnlyCommand(full, canonical, nodeSectionPaths(knowledge.nodes.get(canonical))) !== null;
 }
 
+/** The actions of a case that run in the global session and those that run in a partition, where it has both: by the claims of its record, on an environment without managed sessions. Null for any other case. */
+export function scopesByAction(execution: ReturnType<typeof executionFacts>): { global: string[]; partition: string[] } | null {
+  const claims = execution?.claims ?? [], of = (partition: boolean): string[] => [...new Set(claims.filter((claim) => unnamedSegment(claim.segment) === partition).map((claim) => String(claim.atom_id)))];
+  if (execution?.calls?.length || !claims.every((claim) => typeof claim.atom_id === 'string' && (claim.segment === null || unnamedSegment(claim.segment)))) return null;
+  const global = of(false), partition = of(true);
+  return global.length && partition.length ? { global, partition } : null;
+}
+const globalOnlyLine = (paths: readonly string[]): string => `The recomposition cites these too, which the product runs in the global session only, while the actions of this case are inside a partition: ${paths.map(words).join(', ')}.`;
 export function isSegmentScoped(execution: ReturnType<typeof executionFacts>, authoredExecutionContext?: unknown): boolean {
   if (!execution || authoredExecutionContext === null) return false;
   const scope = execution.scope;
@@ -168,20 +178,10 @@ export function isSegmentScoped(execution: ReturnType<typeof executionFacts>, au
   return false;
 }
 
-/** The access levels of a command node's signatures when the product declares configuration levels and every signature states a level
- * outside them: such a command leaves no configuration behind. Null otherwise. */
-function levelsOutsideConfiguration(policy: BriefPolicy, node: BriefNode): string[] | null {
-  if (!policy.configuration_access) return null;
-  const levels = new Set<string>();
-  let signatures = 0;
-  for (const entry of node.entries) for (const sig of isRecord(entry.data) && Array.isArray(entry.data.signatures) ? entry.data.signatures : []) {
-    signatures++;
-    const access = isRecord(sig) && isRecord(sig.access) && typeof sig.access.name === 'string' ? sig.access.name : null;
-    if (access === null || policy.configuration_access.includes(access)) return null;
-    levels.add(access);
-  }
-  return signatures ? [...levels] : null;
-}
+const signaturesOf = (node: BriefNode): unknown[] => node.entries.flatMap((entry) => (isRecord(entry.data) && Array.isArray(entry.data.signatures) ? entry.data.signatures : []));
+/** Why a plan gives no undo for a command, as the look-up says it (owesNoUndo). */
+const nothingOwed = (policy: BriefPolicy | null, node: BriefNode, path: string, destructive?: DestructivePaths): ReturnType<typeof owesNoUndo> =>
+  owesNoUndo(policy && { ...policy, read_only: policy.read_only.map(canonicalPath), ...(policy.no_undo ? { no_undo: policy.no_undo.map((row) => ({ ...row, command_prefix: canonicalPath(row.command_prefix) })) } : {}) }, path, signaturesOf(node), destructive);
 
 export function nodeBlock(node: BriefNode): string[] {
   return nodeLines(node.path, node.children.map((child) => child.name), node.entries);
@@ -435,7 +435,7 @@ export function buildNamedCommandEntry(
   knowledge: BriefKnowledge,
   policy: BriefPolicy | null,
   runnerCleanup: RunnerCleanup | null | undefined,
-  options: { excludeGlobalOnly?: boolean } = {},
+  options: { excludeGlobalOnly?: boolean; destructive?: DestructivePaths } = {},
 ): NamedCommandEntry {
   const node = knowledge.nodes.get(path)!, cmdWords = words(path);
   const parameters = [...(knowledge.parameters?.get(cmdWords) ?? [])];
@@ -448,15 +448,23 @@ export function buildNamedCommandEntry(
   const runnerNote = runnerHit
     ? `; also cleared by the executor (${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}): on those objects the program writes its undo only where a parameter takes one value of a mutually inverse pair`
     : '';
-  if (policy) {
-    const outside = levelsOutsideConfiguration(policy, node);
-    if (policy.read_only.some((prefix) => within(path, canonicalPath(prefix)))) {
+  const none = nothingOwed(policy, node, path, options.destructive);
+  if (none?.kind === 'never_sent' || none?.kind === 'nothing_to_undo') {
+    inverse = { kind: none.kind, detail: none.says, node_block: [] };
+  } else if (policy) {
+    if (none?.kind === 'read_only') {
       inverse = { kind: 'read_only', detail: 'Command is under a product-declared read-only prefix.', node_block: [] };
-    } else if (outside) {
-      inverse = { kind: 'not_configuration', detail: `Command access level (${outside.join(', ')}) is outside declared configuration levels; no undo needed.`, node_block: [] };
+    } else if (none) {
+      inverse = { kind: 'not_configuration', detail: `Command access level (${none.levels!.join(', ')}) is outside declared configuration levels; no undo needed.`, node_block: [] };
     } else {
-      const paired = pairedSibling(policy, knowledge, path), invRule = paired ? null : inverseOf(policy, path);
-      if (paired) {
+      const sibling = pairedSibling(policy, knowledge, path), paired = sibling && fillsPair(signaturesOf(node), signaturesOf(sibling.node)) ? sibling : null, invRule = paired ? null : inverseOf(policy, path);
+      if (sibling && !paired && !runnerHit && !(invRule && knowledge.nodes.get(invRule.path)?.entries.length)) {
+        inverse = {
+          kind: 'paired_sibling',
+          detail: `Product-declared mutually inverse pair ${sibling.pair.join('/')}: the sibling command takes more arguments than this one has, so a plan has to give it with all of them in manual_cleanup_blocks, with cleanup_mode "manual", unless the command takes back what the plan has set before`,
+          node_block: nodeBlock(sibling.node),
+        };
+      } else if (paired) {
         inverse = {
           kind: 'paired_sibling',
           detail: `Product-declared mutually inverse pair ${paired.pair.join('/')}: sibling command${runnerHit ? `; ${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}; the program writes this undo too, before the executor clears` : ''}`,
@@ -688,7 +696,7 @@ export function serviceLines(services: BedFacts['services']) {
   ];
 }
 
-export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = [], certification?: Certification, services?: BedFacts['services'], options?: { allowedCalls?: ReadonlyArray<{ object: string; method: string }>; responderServices?: ReadonlyArray<ResponderService>; seats?: RuntimeProfile['seats']; scripts?: ScriptGuide | null }): AuthoringBrief | null {
+export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = [], certification?: Certification, services?: BedFacts['services'], options?: { allowedCalls?: ReadonlyArray<{ object: string; method: string }>; responderServices?: ReadonlyArray<ResponderService>; seats?: RuntimeProfile['seats']; scripts?: ScriptGuide | null; destructive?: DestructivePaths }): AuthoringBrief | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
   const recomposition = fields ? recompositionOf(item) ?? null : null;
   const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
@@ -701,13 +709,13 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   const commands = segmentScoped
     ? collected.commands.filter((path) => !isGlobalOnlyInBrief(policy, knowledge, path))
     : collected.commands;
-  const { others, missing } = collected;
+  const { others, missing } = collected, globalOnly = collected.commands.filter((path) => !commands.includes(path));
   const shown = new Set<string>();
   const dedup = (path: string, lines: string[]): string[] => { const c = canonicalPath(path); if (shown.has(c)) return [`(entries for ${path} already shown above)`]; shown.add(c); return lines; };
   const out: string[] = [
     `# Authoring Brief ${index}: ${typeof fields.title === 'string' ? fields.title : ''}`,
     '',
-    `Pre-selected programmatically during download from items/${index}.json, run.json, and the locked command tree (not a plan). The recomposition conditions and open issues below are sentences the recomposition model wrote; adjudicated_by: null says that nobody has confirmed the condition. The rest was selected by the program and stands word for word: locked command-tree entries referenced by recomposition, parameter bounds and value_domains, verbatim manual parameter descriptions, product-declared undo rules, matching read-only forms, sibling syntaxes, other cited excerpts, and the plan file shell. Full recomposition record is in ${RECORDS_DIRECTORY}/${index}.json of the run directory, beside briefs/ (don't read late.json—it holds all items and its receipt changes per acceptance). Look up anything missing via cmd-lookup.ts --param/--heads instead of reading or searching raw knowledge/*.txt. Each entry begins with a "· Ref tree:..." heading line—that line is an annotation, not manual text; copy tree:... from it. Verbatim source text runs from the line below until the next "· Ref" or "# " line (preserving full-width punctuation and **); copy quotes contiguously from those text lines without annotations or ellipses. When a heading ends with "src <hex> line <a>-<b>", entries under that node follow source line order (adjacent lines are adjacent in the manual); entries without "src" follow Hub sort order rather than manual order.`,
+    `Pre-selected programmatically during download from items/${index}.json, run.json, and the locked command tree (not a plan). The recomposition conditions and open issues below are sentences the recomposition model wrote; adjudicated_by: null says that nobody has confirmed the condition. The rest was selected by the program and stands word for word: locked command-tree entries referenced by recomposition, parameter bounds and value_domains, verbatim manual parameter descriptions, product-declared undo rules, matching read-only forms, sibling syntaxes, other cited excerpts, and the plan file shell. Full recomposition record is in ${RECORDS_DIRECTORY}/${index}.json of the run directory, beside briefs/ (don't read late.json—it holds all items and its receipt changes per acceptance). Look up anything missing via cmd-lookup.ts --param/--heads. Each entry begins with a "· Ref tree:..." heading line—that line is an annotation, not manual text; copy tree:... from it. Verbatim source text runs from the line below until the next "· Ref" or "# " line (preserving full-width punctuation and **); copy quotes contiguously from those text lines without annotations or ellipses. When a heading ends with "src <hex> line <a>-<b>", entries under that node follow source line order (adjacent lines are adjacent in the manual); entries without "src" follow Hub sort order rather than manual order.`,
     '',
     `Item ${String(item.id ?? '')}; locked root ${knowledge.root}.`,
     '',
@@ -722,13 +730,14 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   if (groupedConditions.length) out.push('', '## Individual recomposition conditions', ...renderPreconditionRows(groupedConditions));
   out.push(...renderAdaptationParts(adaptationPartsOf(adaptationRows(record))));
   out.push('', `## Commands cited by recomposition (${commands.length})`);
-  if (!commands.length) out.push('', 'Recomposition cited no command-tree entries; query syntax with cmd-lookup.ts --heads \'<prefix>\' and --param \'<command words>\' instead of searching raw knowledge/ files.');
+  if (!commands.length && !globalOnly.length) out.push('', 'Recomposition cited no command-tree entries; cmd-lookup.ts --heads \'<prefix>\' and --param \'<command words>\' give the syntax.');
+  if (globalOnly.length) out.push('', globalOnlyLine(globalOnly));
   const commandWords: string[] = [];
   for (const path of commands) {
-    const cmd = buildNamedCommandEntry(path, knowledge, policy, runnerCleanup, { excludeGlobalOnly: segmentScoped });
+    const cmd = buildNamedCommandEntry(path, knowledge, policy, runnerCleanup, { excludeGlobalOnly: segmentScoped, destructive: options?.destructive });
     commandWords.push(cmd.words);
     out.push('', `### ${cmd.words}`, ...dedup(path, cmd.node_block), ...commandExtrasLines(cmd));
-    const invLabel = cmd.inverse.kind === 'read_only' || cmd.inverse.kind === 'not_configuration' ? cmd.inverse.detail
+    const invLabel = ['read_only', 'not_configuration', 'never_sent', 'nothing_to_undo'].includes(cmd.inverse.kind) ? cmd.inverse.detail
       : cmd.inverse.kind === 'runner_cleanup' ? `Cleared by the executor: ${cmd.inverse.detail}`
       : cmd.inverse.kind === 'none_declared' ? cmd.inverse.detail
       : `Undo (${cmd.inverse.detail}):`;
@@ -768,7 +777,7 @@ export const PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON =
   'history.json is absent from the run directory: prior test-execution records were not fetched from Hub when downloading this run.';
 export const DEVICE_OUTPUT_NOT_LOCAL = 'Device outputs from this test execution were not downloaded locally';
 export const PREREQ_SCAN_REASON =
-  'No prerequisites were extracted from recomposition or the product catalog; this does not prove none exist. Check same-build excerpts and cmd-lookup.ts prerequisites/examples before authoring (don\'t read or search raw knowledge/*.txt).';
+  'No prerequisites were extracted from recomposition or the product catalog; this does not prove none exist. Check same-build excerpts and cmd-lookup.ts prerequisites/examples before authoring.';
 export const PREREQ_PARTIAL_RECOMPOSE_REASON = 'Known prerequisites below came from record.preconditions (a prerequisite already met by a bound execution context or by a service registered in the inventory is provided by the run environment; don\'t add probe commands without assertions for it); none were extracted from the product catalog, so verify other prerequisites via pre-selected excerpts and cmd-lookup.ts.';
 export const PREREQ_STATES_UNREADABLE_REASON =
   'Cannot read record.preconditions (expected an array); this does not mean no prerequisites exist. Inspect the recomposition record shape before authoring.';
@@ -808,9 +817,11 @@ export interface CompileBriefV1 {
     commands_and_manual: {
       policy_present: boolean; declared_policy: BriefPolicy | null;
       runner_cleanup?: { source: string; sha256: string; objects: string[]; rule_count: number; order?: RunnerCleanup['order'] };
-      named_commands: Array<{ path: string; words: string; node_block: string[]; parameters: BriefParameter[]; parameter_bounds?: string[]; value_domains?: Array<{ parameter: string; reference: string; row: string }>; inverse: { kind: 'paired_sibling' | 'prefix_rule' | 'read_only' | 'not_configuration' | 'runner_cleanup' | 'none_declared'; detail: string; node_block: string[] }; read_only_forms: Array<{ prefix: string; node_block: string[] }>; sibling_syntaxes: { parent_path: string; where: string; total: number; shown: string[]; truncated: number } }>;
+      named_commands: Array<{ path: string; words: string; node_block: string[]; parameters: BriefParameter[]; parameter_bounds?: string[]; value_domains?: Array<{ parameter: string; reference: string; row: string }>; inverse: { kind: 'paired_sibling' | 'prefix_rule' | 'read_only' | 'not_configuration' | 'never_sent' | 'nothing_to_undo' | 'runner_cleanup' | 'none_declared'; detail: string; node_block: string[] }; read_only_forms: Array<{ prefix: string; node_block: string[] }>; sibling_syntaxes: { parent_path: string; where: string; total: number; shown: string[]; truncated: number } }>;
       referenced_other_nodes: Array<{ path: string; where: string; included: boolean; node_block: string[] }>;
       missing_paths: string[];
+      /** Cited by the recomposition of a case inside a partition, and declared by the product to run in the global session only. */
+      global_only_paths?: string[];
     };
     prerequisites: { status: 'extracted' | 'partial_recompose_only' | 'none_declared_or_found_in_recompose' | 'recompose_states_unreadable'; from_recompose_states: BriefPrecondition[]; from_product_catalog: string[]; ancestor_command_hints: string[]; manual_scan_required: boolean; scan_reason: string };
     bed_facts: { bed_name: string | null; facts_status: 'extracted_from_frozen_manifest' | 'manifest_unavailable'; segments: BedFacts['segments']; listeners: BedFacts['listeners']; blind: BedFacts['blind']; backends: BedFacts['backends']; unknowns: BedFacts['unknowns']; trigger_types: string[]; forbidden_combinations: string[];
@@ -919,6 +930,7 @@ export interface BuildCompileBriefInput {
   maxWaitSeconds?: number | null;
   scripts?: ScriptGuide | null;
   runnerCleanup?: RunnerCleanup | null;
+  destructive?: DestructivePaths;
   sessions?: readonly ManagedSession[];
   certification?: Certification;
   allowedCalls?: ReadonlyArray<{ object: string; method: string }>;
@@ -1000,9 +1012,9 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
   const commands = segmentScoped
     ? collected.commands.filter((path) => !isGlobalOnlyInBrief(policy, input.knowledge, path))
     : collected.commands;
-  const { others, missing } = collected;
+  const { others, missing } = collected, globalOnly = collected.commands.filter((path) => !commands.includes(path));
 
-  const namedCommands = commands.map((path) => buildNamedCommandEntry(path, input.knowledge, policy, input.runnerCleanup, { excludeGlobalOnly: segmentScoped }));
+  const namedCommands = commands.map((path) => buildNamedCommandEntry(path, input.knowledge, policy, input.runnerCleanup, { excludeGlobalOnly: segmentScoped, destructive: input.destructive }));
 
   let quotedCount = 0;
   const referencedOtherNodes = others.map((path) => {
@@ -1147,6 +1159,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
         named_commands: namedCommands,
         referenced_other_nodes: referencedOtherNodes,
         missing_paths: missing.map((p) => decodeURI(p)),
+        ...(globalOnly.length ? { global_only_paths: globalOnly } : {}),
       },
       prerequisites: prerequisitesBlock,
       bed_facts: {
@@ -1384,7 +1397,7 @@ export function withScopeUserRulings(brief: CompileBriefV1, rulings: ReadonlyArr
   return result;
 }
 
-/** What to do about prerequisites is said to the writer alone: an analyst has no look-up tool, and was told not to search the files that hold the manual. */
+/** What to do about prerequisites is said to the writer alone: an analyst has no look-up tool. */
 export function renderPrerequisiteLines(prereqs: CompileBriefV1['materials']['prerequisites'], forWriter = true): string[] {
   const explanation = !forWriter ? (prereqs.from_recompose_states.length || prereqs.from_product_catalog.length ? 'Those that the recomposition or the product catalog declares stand below, and there can be others. One that a bound execution context or a registered service meets is provided by the run environment.' : 'The recomposition and the product catalog declare none that could be read, which does not prove that there is none.')
     : prereqs.status === 'recompose_states_unreadable' ? PREREQ_STATES_UNREADABLE_REASON
@@ -1518,10 +1531,11 @@ export function renderSupplementaryDisclosureLines(brief: CompileBriefV1): strin
   if (brief.task.exclusions.length > 0) {
     out.push(...wrapProseLine('- Run-level exclusions: ', brief.task.exclusions.join(', ')));
   }
+  if (brief.materials.commands_and_manual.global_only_paths?.length) out.push(`- ${globalOnlyLine(brief.materials.commands_and_manual.global_only_paths)}`);
   if (brief.materials.commands_and_manual.missing_paths.length > 0) {
     out.push(
       ...wrapProseLine(
-        '- Missing knowledge-tree paths (look up via cmd-lookup.ts --heads/--param; don\'t read or search raw knowledge/*.txt): ',
+        '- Missing knowledge-tree paths (look up via cmd-lookup.ts --heads/--param): ',
         brief.materials.commands_and_manual.missing_paths.join(', '),
       ),
     );

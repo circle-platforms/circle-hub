@@ -26,8 +26,9 @@ import {
 } from './delivery.ts';
 import { GENERATOR, generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
+import { plainWords } from './plan-defaults.ts';
 import type { LeftOut } from './stop-words.ts';
-import { stopCause, stopJudged } from './root-cause.ts';
+import { RECORDED_CAUSE, stopCause, stopJudged } from './root-cause.ts';
 import { failCall, isRecord } from './text.ts';
 
 /** The workbook names the delivery of a scope holds: case.xlsx, and where there are several case-1.xlsx and so on beside it (put-together.ts names them). */
@@ -246,12 +247,9 @@ function shifted(outcome: CaseOutcome, by: number): CaseOutcome {
   if (by === 0) return copy;
   return { ...copy, history: copy.history.map((row) => ({ ...row, ordinal: row.ordinal + by })), ...(copy.not_executed ? { not_executed: copy.not_executed.map((row) => ({ ...row, ordinal: row.ordinal + by })) } : {}) };
 }
-const REFERENCES = /(?:run|usr|exe)_[a-z0-9]{26}\b|(?:src|rec):[a-f0-9]{64}|tree:[a-f0-9]{64}(?:\/[^\s，；。]+)?/gu;
-/** A text of the machine as one line that a person can read: no record numbers (the reports of a delivery carry none), the same scrub as plainWords in assemble-delivery.ts. */
-const plain = (text: string): string => text.replace(REFERENCES, '（对应记录见机器资料）').replace(/\s+/g, ' ').trim();
 /** The note of a case whose scope ended without a written plan: what the pipeline recorded, and that nothing ran (the sentences of neverRanNote in assemble-delivery.ts). */
 export function unwrittenNote(reason: string, stop?: LeftOut): CaseNote {
-  const said = plain(reason) || '没有记下原因';
+  const said = plainWords(reason) || '没有记下原因';
   return {
     judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${said}`,
     cause: `没有写成，没有测试执行：${said}`,
@@ -298,6 +296,7 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   },
   placedLast: (c) => ({ pass: c.inputs.flatMap((input) => input.placedLast?.pass ?? []), unsuccessful: [...c.args.placed.unsuccessful] }),
   scope: (c) => c.scope,
+  of_map: (c) => c.inputs.find((input) => input.of_map !== undefined)?.of_map,
   userRulings: (c) => unionPer(c.inputs, (input) => input.userRulings),
   unsent: (c) => c.inputs.flatMap((input) => input.unsent ?? []),
   checkpoints: (c) => unionPer(c.inputs, (input) => input.checkpoints),
@@ -315,6 +314,7 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   audit_advice: (c) => unionPer(c.inputs, (input) => input.audit_advice),
   went_back: (c) => unionPer(c.inputs, (input) => input.went_back),
   other_settings: (c) => unionPer(c.inputs, (input) => input.other_settings),
+  unanswered: (c) => unionPer(c.inputs, (input) => input.unanswered),
   replacements: (c) => unionPer(c.inputs, (input) => input.replacements),
   claims: (c) => unionPer(c.inputs, (input) => input.claims),
   logins: (c) => unionPer(c.inputs, (input) => input.logins),
@@ -356,7 +356,6 @@ export function mergeReportInputs(args: MergeArguments): ReportInput {
         const stop = entry.excluded?.find((row) => row.autoid === autoid), note = unwrittenNote(entry.reasons[at] ?? '', stop), judged = stop?.cause === undefined ? stopJudged(stop?.kind, stop?.said) : stop.judged === true;
         place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true, claims_by_program: programTexts(note).filter((text) => text !== 'root_cause' || !judged), ended: { by: judged ? 'model' : 'program', ...(stop?.compile_fault ? { compile_fault: true as const } : {}) } });
         notes[autoid] = note;
-        excluded.add(autoid);
       }
       continue;
     }
@@ -364,7 +363,8 @@ export function mergeReportInputs(args: MergeArguments): ReportInput {
     for (const outcome of entry.input.assembly.cases) place(outcome.autoid, entry.scope, shifted(outcome, earlier));
     Object.assign(notes, structuredClone(entry.input.notes.cases));
     Object.assign(originals, structuredClone(entry.input.originals));
-    for (const autoid of entry.input.excluded) excluded.add(autoid);
+    // Until 3.53.0 this list had the cases too that had left the compile. The note of one that the user left out says so.
+    for (const autoid of entry.input.excluded) if (entry.input.notes.cases[autoid]?.root_cause === RECORDED_CAUSE.left_out) excluded.add(autoid);
     for (const autoid of entry.input.scope?.cases ?? []) known.set(autoid, known.get(autoid) ?? '');
     for (const row of entry.input.scope?.outOfScope ?? []) known.set(row.autoid, row.title);
     earlier += entry.dispatches;

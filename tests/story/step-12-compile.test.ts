@@ -28,7 +28,7 @@ import { runCompileFlow } from './support/flow.ts';
 import { coreModel } from '../../packs/workflow/case-compile/testing/workbook-model.ts';
 import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
 import {
-  COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, PREPARATION, REQUEST_STEP, SPEC_PAGE, UNKNOWN_COMMAND, autoids, caseCause, clarificationsOf, closeCompileBed, openCompileBed, openMixedVersionCompileBed, standardCases, waitUntil,
+  COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, PREPARATION, REQUEST_STEP, SPACED_PAGE, SPEC_PAGE, UNKNOWN_COMMAND, autoids, caseCause, clarificationsOf, closeCompileBed, openCompileBed, openMixedVersionCompileBed, standardCases, waitUntil,
   type Compile, type CompileBed, type Delivery, type Job, type Stopped, type SubmitAnswer, type Verification,
 } from './support/compile.ts';
 
@@ -75,7 +75,8 @@ interface Ambiguous {
   /** The jobs of the first verification as they were before the two were compiled, and after. */
   rowsBefore: string;
   rowsAfter: string;
-  supplements: Array<{ id: string; job: Job }>;
+  /** The job of the later compile, which has the two alone. */
+  supplement: Job;
 }
 const undecided = (id: string): string => '手册、命令树和设备输出都定不了原始用例 ' + id + ' 的期望该怎么核对';
 let ambiguous: Promise<Ambiguous> | null = null;
@@ -98,14 +99,11 @@ function ambiguousStory(): Promise<Ambiguous> {
     await bed.release(booked.run);
     const later = await bed.book();
     assert.equal(later.answer.isError, false, '补编前重新预订：' + later.answer.text);
-    const supplements: Ambiguous['supplements'] = [];
-    for (const id of [b1, b2]) {
-      const one = await bed.startCompile({ cases, booking: later.run, autoid: id });
-      await bed.handIn(one);
-      supplements.push({ id, job: await bed.settle(await bed.verify(one)) });
-    }
+    const answered = await bed.startCompile({ cases, booking: later.run, exclude: [a, c] });
+    await bed.handIn(answered);
+    const supplement = await bed.settle(await bed.verify(answered));
     await bed.release(later.run);
-    return { a, b1, b2, c, first, planAnswer, rest, verification, job, delivery, rowsBefore, rowsAfter: JSON.stringify((await bed.jobs(verification.run)).map((one) => one.rows)), supplements };
+    return { a, b1, b2, c, first, planAnswer, rest, verification, job, delivery, rowsBefore, rowsAfter: JSON.stringify((await bed.jobs(verification.run)).map((one) => one.rows)), supplement };
   })();
   return ambiguous;
 }
@@ -151,7 +149,8 @@ test('S12-3 原始用例有歧义：编译结束时，交付里把定不了的�
 
 test('S12-3 原始用例有歧义：他回答以后补编，只编这几条，已经交付的结果不动', T, async () => {
   const s = await ambiguousStory();
-  for (const { id, job } of s.supplements) assert.deepEqual(job.items, [id], '补编只编这一条：' + id);
+  assert.deepEqual(s.supplement.items.slice().sort(), [s.b1, s.b2].sort(), '补编只编这两条');
+  assert.deepEqual((s.supplement.rows ?? []).map((row) => row.verdict), ['pass', 'pass']);
   assert.equal(s.rowsAfter, s.rowsBefore, '补编以后，已经交付的几条的结果没有变');
 });
 
@@ -215,8 +214,8 @@ test('S12-4 自动化用例里有一条命令不在命令树里：Hub 的核对�
   assert.ok(row.requirements.find((one) => one.requirement === 'commands_known')?.status === 'unsatisfied');
   const error = answers[0].errors.find((one) => one.item === compile.items.get(a) && one.requirement === 'contract_methods');
   assert.ok(error, '错误指到这一条的这项核对：' + said(answers[0]).slice(0, 600));
-  assert.match(error.message, /第 1 步第 1 个参数/, '写明是第几步的哪个参数：' + error.message);
-  assert.ok(error.message.includes('下一步') && (error.fix ?? '').length > 0, '带着下一步和怎么改：' + error.message);
+  assert.match(error.message, /step 1, argument 1/, '写明是第几步的哪个参数：' + error.message);
+  assert.ok(error.message.includes('Next:') && (error.fix ?? '').length > 0, '带着下一步和怎么改：' + error.message);
   assert.ok(layers.some((layer) => layer.attribution === 'producer_error'), '原因归在编写这一方：' + JSON.stringify(layers));
 });
 
@@ -227,7 +226,7 @@ test('S12-4 自动化用例里有一个参数超出范围：同样是错误，�
   assert.ok(layers.some((layer) => layer.verdict === 'fail'), '超出范围的参数也是错误：' + JSON.stringify(layers));
   const error = answers[0].errors.find((one) => one.item === compile.items.get(b) && one.requirement === 'contract_methods');
   assert.ok(error, '错误指到这一条：' + said(answers[0]).slice(0, 600));
-  assert.match(error.message, /第 1 步第 1 个参数/);
+  assert.match(error.message, /step 1, argument 1/);
 });
 
 test('S12-4 改对以后再提交：被接受，这一条的核对全部满足', T, async () => {
@@ -483,6 +482,36 @@ test('S12-20 续 规格书更新以后他要求重新编译：Hub 答得出这�
   }
 });
 
+// Until case-compile 3.53.0 a compile without a named specification had none. The tool reads the list of the manual store through the Hub into a file, goes by the number that the member said, and reads the file it finds.
+test('S12-9 续 他只说了需求号，没有点名规格书：找规格书的工具经 Hub 读手册库的列表，按号找到那一份并读过，写进绑定文件，名称里有空格的也读得到、开得了运行；他说的号哪一份都没有时，列表留在文件里交给子代理按标题挑', { ...T, timeout: 290_000 }, async () => {
+  const booked = await bed.book();
+  try {
+    // The user names this one as its file is called, with the blanks.
+    const opened = await bed.openByTool({ cases: standardCases(autoids(1)), booking: booked.run, spec: [{ file: SPACED_PAGE.file }] });
+    assert.equal(opened.code, 0, (opened.stdout + opened.stderr).slice(0, 600));
+    assert.deepEqual(opened.record?.spec, [SPACED_PAGE.named]);
+    const folder = opened.folder, subject = String(opened.record?.subject);
+    const find = async (words: string, more: string[] = []) => {
+      await writeFile(join(folder, 'scope.md'), '# 使用者原话，由主会话记录\n\n' + words + '\n');
+      const ran = await bed.inFolder(folder, 'find-specifications.ts', ['--hub', '%HUB_URL%', '--subject', subject, ...more], bed.member);
+      assert.equal(ran.code, 0, (ran.stdout + ran.stderr).slice(0, 600));
+      return JSON.parse(ran.stdout) as { done: boolean; found: Array<{ name: string; by: string; numbers: string[] }>; missing: string[]; spec?: string; task?: string; unread?: string };
+    };
+    const byNumber = await find('把需求 ' + SPEC_PAGE.requirement + ' 的脑图编译成 Excel');
+    assert.deepEqual([byNumber.done, byNumber.found.map((one) => [one.by, one.numbers]), byNumber.missing, byNumber.unread], [true, [['name', [SPEC_PAGE.requirement]]], [], undefined], JSON.stringify(byNumber));
+    assert.deepEqual(JSON.parse(await readFile(join(folder, byNumber.spec!), 'utf8')), [{ file: SPEC_PAGE.file }]);
+    const spaced = await find('把需求 ' + SPACED_PAGE.requirement + ' 的脑图编译成 Excel');
+    assert.deepEqual([spaced.done, spaced.found.map((one) => one.numbers), JSON.parse(await readFile(join(folder, spaced.spec!), 'utf8'))], [true, [[SPACED_PAGE.requirement]], [{ file: SPACED_PAGE.named }]], JSON.stringify(spaced));
+    const open = await find('把需求 90554 的脑图编译成 Excel');
+    assert.deepEqual([open.done, open.found, open.missing, open.task?.includes('specification-search/list.txt')], [false, [], ['90554'], true], JSON.stringify(open));
+    assert.equal(await readFile(join(folder, 'specification-search', 'list.txt'), 'utf8'), [SPEC_PAGE.path, SPACED_PAGE.path].map((path) => path.slice(1) + '\n').sort().join(''));
+    const settled = await find('把需求 90554 的脑图编译成 Excel', ['--picked', Buffer.from(JSON.stringify([SPEC_PAGE.path.slice(1)])).toString('base64')]);
+    assert.deepEqual([settled.done, settled.found, settled.missing], [true, [], ['90554']], '标题挑中的那一份里没有这个号，不绑定');
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
 // Decision 232, the devices: a member says only "compile this again", and the build is the one his devices run now. What the Hub kept from the booking can be days
 // old (on 2026-12-09 it was five days old and named another version line), so the start tool has the Hub read the devices at that moment; and a compile opened for
 // the build the devices ran then is one whose inputs changed once they run another.
@@ -592,25 +621,11 @@ test('S12-20 续 辅助设备的版本探针有原件却无构建，受测两台
 });
 
 test('S12-20 续 同一份预订下交计划后第二台设备换了构建：不派发，也不清理第一台设备', T, async () => {
-  const lines = ['peer-x 192.0.2.99'];
-  const { booked } = await leftover('member', lines);
-  const [id] = autoids(1);
-  try {
-    const compile = await bed.startCompile({ cases: standardCases([id]), booking: booked.run, autoid: id });
-    await bed.handIn(compile);
-    const { send, clean } = bed.gateway.calls;
-    bed.gateway.behaviour.versionBySeat = { 1: 'Rel_FAMX_10_6_1_58' };
-    const verification = await bed.verify(compile);
-    const job = await bed.settle(verification);
-    assert.equal(job.outcome, 'not_dispatched');
-    assert.equal(bed.gateway.calls.send, send);
-    assert.equal(bed.gateway.calls.clean, clean);
-    assert.deepEqual(bed.gateway.behaviour.residue.get(0), lines);
-    assert.ok((await bed.held()).some((row) => row.run === booked.run));
-  } finally {
-    bed.gateway.reset();
-    await bed.release(booked.run);
-  }
+  const { booking, otherBuild: s } = await ownLeftovers();
+  assert.equal(s.job.outcome, 'not_dispatched');
+  assert.deepEqual([s.sends, s.cleans], [0, 0]);
+  assert.deepEqual(s.residue, LEFT_BY_HIM);
+  assert.ok(s.held.some((row) => row.run === booking));
 });
 
 test('S12-21 交付的文件写在 Circle 的项目文件夹里，交付的工作簿就是 Hub 里验证过并留有记录的那一份', T, async () => {
@@ -640,31 +655,53 @@ test('S12-16 他合上电脑、关了 Circle：已经发到设备上的继续跑
 
 // ================================================================ S12-5 the cap of rounds, S12-19 nothing passes
 
-test('S12-5 有轮数上限：同一条改了三份不同内容仍没跑通，交付里标成没编成，写明原因和下一步，不再要第四轮', T, async () => {
-  const [x] = autoids(1);
-  const cases = standardCases([x]);
-  bed.gateway.behaviour.verdict.set(x, 'bad');
-  bed.gateway.behaviour.log.set(x, DEVICE_LOG.wrong);
-  const booked = await bed.book();
-  try {
-    const compiles: Compile[] = [];
-    const runs: string[] = [];
-    for (const step of [GOOD_STEP, 'widget health interval pool-a 59', 'widget health interval pool-a 58']) {
-      const compile = await bed.startCompile({ cases, booking: booked.run, autoid: x });
-      await bed.handIn(compile, { [x]: { step } });
-      const verification = await bed.verify(compile);
-      assert.equal((await bed.settle(verification)).rows?.[0]?.verdict, 'fail');
-      compiles.push(compile);
-      runs.push(verification.run);
+/**
+ * Two cases that fail in each of three rounds: the plan of one is changed in every round, the plan of the other goes to the device as it was. They are delivered twice, with another analysis of the second case each time.
+ * Three stories below ask about them; until 2026-12-26 each of them ran three rounds of its own.
+ */
+interface Thrice { changed: string; same: string; rounds: Array<Array<{ item: string; verdict: string }>>; sends: string[][]; delivery: Delivery; disputed: Delivery; claimed: { author: string; manual: string; reference: string } }
+const REFUSAL = 'ERROR: this build does not take an interval above 30';
+let thriceStory: Promise<Thrice> | null = null;
+function failedThrice(): Promise<Thrice> {
+  thriceStory ??= (async () => {
+    const [changed, same] = autoids(2);
+    const cases = standardCases([changed, same]);
+    for (const [id, text] of [[changed, DEVICE_LOG.wrong], [same, REFUSAL]] as const) { bed.gateway.behaviour.verdict.set(id, 'bad'); bed.gateway.behaviour.log.set(id, text); }
+    const booked = await bed.book();
+    try {
+      const compiles: Compile[] = [], runs: string[] = [], rounds: Thrice['rounds'] = [], sendsBefore = bed.gateway.submissions.length;
+      for (const step of [GOOD_STEP, 'widget health interval pool-a 59', 'widget health interval pool-a 58']) {
+        // a rework goes on with the recomposition of the first round: a plan that is not changed is then the same plan
+        const compile = await bed.startCompile({ cases, booking: booked.run, ...(compiles.length ? { reuse: compiles[0], predecessor: compiles.at(-1)!.planRun } : {}) });
+        await bed.handIn(compile, { [changed]: { step }, [same]: { step: GOOD_STEP } });
+        const verification = await bed.verify(compile);
+        rounds.push(((await bed.settle(verification)).rows ?? []).map(({ item, verdict }) => ({ item, verdict: String(verdict) })));
+        compiles.push(compile);
+        runs.push(verification.run);
+      }
+      const sends = bed.gateway.submissions.slice(sendsBefore).map((one) => one.ids);
+      const knowledge = await requestHttp(bed.world.hub.port, '/run-export/' + compiles[0].planRun + '/knowledge', { headers: { authorization: 'Bearer ' + bed.member.token } });
+      const node = knowledge.body.split('\n').filter(Boolean).map((line) => JSON.parse(line) as { path?: string; entries?: Array<{ reference: string; statement: string }> }).find((one) => one.path === '/commands/widget/health/interval');
+      const claimed = { author: GOOD_STEP + ' > ' + GOOD_EXPECTED, manual: node!.entries![0].statement + '（模型自己加的一句说明）', reference: node!.entries![0].reference };
+      const ofChanged = { round: 3, judged: '模型的判断：三种写法设备都没有让间隔生效', cause: '间隔没有生效', remedy: '由使用者决定怎么办', evidence: DEVICE_LOG.wrong, attribution: 'producer_error' };
+      const delivery = await bed.deliver(compiles[0], runs, { [changed]: ofChanged, [same]: { round: 3, judged: '模型的判断：设备拒绝了原始用例要求的间隔', cause: '设备拒绝了这条命令', remedy: '如实报告；是否报设备的问题由使用者定', evidence: REFUSAL, attribution: 'target_side', defect_candidate: { repro: GOOD_STEP, expected: GOOD_EXPECTED, actual: REFUSAL } } }, { keepBooking: true });
+      const disputed = await bed.deliver(compiles[0], runs, { [changed]: ofChanged, [same]: { round: 3, judged: '模型的判断：原始用例要的取值手册里没有', cause: '设备拒绝了这条命令', remedy: '由作者或使用者裁定原始用例', evidence: REFUSAL, attribution: 'author_input', author_conflict: claimed } });
+      return { changed, same, rounds, sends, delivery, disputed, claimed };
+    } finally {
+      await bed.release(booked.run).catch(() => undefined);
     }
-    const delivery = await bed.deliver(compiles[0], runs, { [x]: { round: 3, judged: '模型的判断：三种写法设备都没有让间隔生效', cause: '间隔没有生效', remedy: '由使用者决定怎么办', evidence: DEVICE_LOG.wrong, attribution: 'producer_error' } });
-    const one = (delivery.summary?.cases ?? []).find((row) => row.autoid === x) as { status: string; closing?: string; rounds?: number } | undefined;
-    assert.equal(one?.rounds, 3, '做了三轮：' + JSON.stringify(one));
-    assert.equal(one?.closing, 'authoring_failure', '到了上限，这一条标成没编成：' + JSON.stringify(one));
-    assert.equal(caseCause(delivery.report ?? '', x), '间隔没有生效。', '没有根本原因那一项的分析，用它的原因里的第一句');
-  } finally {
-    await bed.release(booked.run);
-  }
+  })();
+  return thriceStory;
+}
+const verdictsOf = (s: Thrice, id: string): Array<string | undefined> => s.rounds.map((rows) => rows.find((row) => row.item === id)?.verdict);
+
+test('S12-5 有轮数上限：同一条改了三份不同内容仍没跑通，交付里标成没编成，写明原因和下一步，不再要第四轮', T, async () => {
+  const s = await failedThrice();
+  assert.deepEqual(verdictsOf(s, s.changed), ['fail', 'fail', 'fail']);
+  const one = (s.delivery.summary?.cases ?? []).find((row) => row.autoid === s.changed) as { status: string; closing?: string; rounds?: number } | undefined;
+  assert.equal(one?.rounds, 3, '做了三轮：' + JSON.stringify(one));
+  assert.equal(one?.closing, 'authoring_failure', '到了上限，这一条标成没编成：' + JSON.stringify(one));
+  assert.equal(caseCause(s.delivery.report ?? '', s.changed), '间隔没有生效。', '没有根本原因那一项的分析，用它的原因里的第一句');
 });
 
 /** Two cases that both fail the same way on the device: delivered, and the booking this compile took is released by the delivery. */
@@ -709,34 +746,14 @@ test('S12-19 一条都没跑通：逐条写原因，共同的原因是同一句�
 // writer) is tested with the pack. This test holds what every client meets at the Hub: the same content is dispatched in each round, and the delivery
 // reports the device's words with the cause.
 test('S12-8 设备拒绝了原始用例要求的命令：不问使用者，同样的内容再上机确认，三轮都被拒后如实报告，原因写设备的问题', T, async () => {
-  const [x] = autoids(1);
-  const cases = standardCases([x]);
-  const refusal = 'ERROR: this build does not take an interval above 30';
-  bed.gateway.behaviour.verdict.set(x, 'bad');
-  bed.gateway.behaviour.log.set(x, refusal);
-  const booked = await bed.book();
-  try {
-    const compiles: Compile[] = [];
-    const runs: string[] = [];
-    const sendsBefore = bed.gateway.submissions.length;
-    for (let round = 1; round <= 3; round++) {
-      const compile = await bed.startCompile({ cases, booking: booked.run, autoid: x });
-      await bed.handIn(compile, { [x]: { step: GOOD_STEP } });
-      const verification = await bed.verify(compile);
-      assert.equal((await bed.settle(verification)).rows?.[0]?.verdict, 'fail', '第 ' + round + ' 轮：同样的内容照样发到设备，设备照样拒绝');
-      compiles.push(compile);
-      runs.push(verification.run);
-    }
-    assert.equal(bed.gateway.submissions.length - sendsBefore, 3, '三轮都发到了设备，没有哪一轮停下来等人');
-    const delivery = await bed.deliver(compiles[0], runs, { [x]: { round: 3, judged: '模型的判断：设备拒绝了原始用例要求的间隔', cause: '设备拒绝了这条命令', remedy: '如实报告；是否报设备的问题由使用者定', evidence: refusal, attribution: 'target_side', defect_candidate: { repro: GOOD_STEP, expected: GOOD_EXPECTED, actual: refusal } } });
-    const one = (delivery.summary?.cases ?? []).find((row) => row.autoid === x) as { status: string; closing?: string; dispatches?: unknown[] } | undefined;
-    assert.equal(one?.dispatches?.length, 3, '交付里列出三次上机：' + JSON.stringify(one?.dispatches?.length));
-    assert.equal(one?.closing, undefined, '设备缺陷由流水线的状态写明，这里没有：' + JSON.stringify(one?.closing));
-    assert.equal(caseCause(delivery.report ?? '', x), '设备拒绝了这条命令。', '报告写的是这次分析自己的那一句');
-    assert.ok(JSON.stringify(one).includes(JSON.stringify(refusal).slice(1, -1)), 'delivery.json 里有设备原话');
-  } finally {
-    await bed.release(booked.run);
-  }
+  const s = await failedThrice();
+  assert.deepEqual(verdictsOf(s, s.same), ['fail', 'fail', 'fail'], '每一轮同样的内容照样发到设备，设备照样拒绝');
+  assert.deepEqual(s.sends.map((ids) => ids.includes(s.same)), [true, true, true], '三轮都发到了设备，没有哪一轮停下来等人');
+  const one = (s.delivery.summary?.cases ?? []).find((row) => row.autoid === s.same) as { status: string; closing?: string; dispatches?: unknown[] } | undefined;
+  assert.equal(one?.dispatches?.length, 3, '交付里列出三次上机：' + JSON.stringify(one?.dispatches?.length));
+  assert.equal(one?.closing, undefined, '设备缺陷由流水线的状态写明，这里没有：' + JSON.stringify(one?.closing));
+  assert.equal(caseCause(s.delivery.report ?? '', s.same), '设备拒绝了这条命令。', '报告写的是这次分析自己的那一句');
+  assert.ok(JSON.stringify(one).includes(JSON.stringify(REFUSAL).slice(1, -1)), 'delivery.json 里有设备原话');
 });
 
 // The real compile of 2026-12-03 on the second instance: three rounds failed, the analysis of the third named the original case and added a
@@ -744,37 +761,14 @@ test('S12-8 设备拒绝了原始用例要求的命令：不问使用者，同�
 // remark after it). The delivery then stopped as incomplete and kept the environment booked until somebody corrected the quotations. Under
 // decision 218 nobody is asked: the delivery is finished, the case is not closed by the claim, and the report shows the claim as the model's.
 test('S12-8 续 三轮都没过，失败分析提出原始用例与手册冲突而引文不是逐字的：照样交付，报告里列出模型提出的两段话，不停下来等人改引文', T, async () => {
-  const [x] = autoids(1);
-  const cases = standardCases([x]);
-  const refusal = 'ERROR: this build does not take an interval above 30';
-  bed.gateway.behaviour.verdict.set(x, 'bad');
-  bed.gateway.behaviour.log.set(x, refusal);
-  const booked = await bed.book();
-  try {
-    const compiles: Compile[] = [];
-    const runs: string[] = [];
-    for (let round = 1; round <= 3; round++) {
-      const compile = await bed.startCompile({ cases, booking: booked.run, autoid: x });
-      await bed.handIn(compile, { [x]: { step: GOOD_STEP } });
-      const verification = await bed.verify(compile);
-      await bed.settle(verification);
-      compiles.push(compile);
-      runs.push(verification.run);
-    }
-    const knowledge = await requestHttp(bed.world.hub.port, '/run-export/' + compiles[0].planRun + '/knowledge', { headers: { authorization: 'Bearer ' + bed.member.token } });
-    const node = knowledge.body.split('\n').filter(Boolean).map((line) => JSON.parse(line) as { path?: string; entries?: Array<{ reference: string; statement: string }> }).find((one) => one.path === '/commands/widget/health/interval');
-    const claimed = { author: GOOD_STEP + ' > ' + GOOD_EXPECTED, manual: node!.entries![0].statement + '（模型自己加的一句说明）', reference: node!.entries![0].reference };
-    const delivery = await bed.deliver(compiles[0], runs, { [x]: { round: 3, judged: '模型的判断：原始用例要的取值手册里没有', cause: '设备拒绝了这条命令', remedy: '由作者或使用者裁定原始用例', evidence: refusal, attribution: 'author_input', author_conflict: claimed } });
-    assert.equal(delivery.code, 0, '交付做完了，没有因为引文停下：' + delivery.stderr + JSON.stringify(delivery.out.hints));
-    assert.deepEqual(delivery.out.hints, [], '没有留给人去补的缺项');
-    const one = (delivery.summary?.cases ?? []).find((row) => row.autoid === x) as { status: string; closing?: string; dispatches?: unknown[] } | undefined;
-    assert.equal(one?.dispatches?.length, 3, '交付里列出三次上机');
-    assert.notEqual(one?.closing, 'author_conflict', '没有核对上的冲突不算定论：' + JSON.stringify(one?.closing));
-    assert.equal(caseCause(delivery.report ?? '', x), '设备拒绝了这条命令。');
-    assert.deepEqual((one as { model_claims?: { author_conflict?: unknown } } | undefined)?.model_claims?.author_conflict, claimed, 'delivery.json 里照样有模型提出的两段话');
-  } finally {
-    await bed.release(booked.run);
-  }
+  const s = await failedThrice();
+  assert.equal(s.disputed.code, 0, '交付做完了，没有因为引文停下：' + s.disputed.stderr + JSON.stringify(s.disputed.out.hints));
+  assert.deepEqual(s.disputed.out.hints, [], '没有留给人去补的缺项');
+  const one = (s.disputed.summary?.cases ?? []).find((row) => row.autoid === s.same) as { status: string; closing?: string; dispatches?: unknown[] } | undefined;
+  assert.equal(one?.dispatches?.length, 3, '交付里列出三次上机');
+  assert.notEqual(one?.closing, 'author_conflict', '没有核对上的冲突不算定论：' + JSON.stringify(one?.closing));
+  assert.equal(caseCause(s.disputed.report ?? '', s.same), '设备拒绝了这条命令。');
+  assert.deepEqual((one as { model_claims?: { author_conflict?: unknown } } | undefined)?.model_claims?.author_conflict, s.claimed, 'delivery.json 里照样有模型提出的两段话');
 });
 
 // ================================================================ S12-9: a device dies while the workbook runs
@@ -901,20 +895,45 @@ async function leftover(who: 'member' | 'other', lines: string[]) {
   return { person, booked };
 }
 
+/**
+ * He has compiled on this bed before and left something on seat 0. His next compile hands its workbook in three times: while the second device runs another build, while what he left cannot be cleaned, and when it can.
+ * Until 2026-12-26 each of the three was a story with two compiles of its own.
+ */
+interface Sent { job: Job; /** What went to the devices for it: workbooks, and cleanings. */ sends: number; cleans: number; ofIt: number; residue: string[] | undefined; seatsWithResidue: number; held: Array<{ run: string }> }
+interface OwnLeftovers { booking: string; otherBuild: Sent; notCleanable: Sent; cleaned: Sent }
+const LEFT_BY_HIM = ['peer-x 192.0.2.99'];
+let ownStory: Promise<OwnLeftovers> | null = null;
+function ownLeftovers(): Promise<OwnLeftovers> {
+  ownStory ??= (async () => {
+    const { booked } = await leftover('member', LEFT_BY_HIM), behaviour = bed.gateway.behaviour;
+    try {
+      const [id] = autoids(1);
+      const compile = await bed.startCompile({ cases: standardCases([id]), booking: booked.run, autoid: id });
+      await bed.handIn(compile);
+      const send = async (): Promise<Sent> => {
+        const { send: sends, clean: cleans } = bed.gateway.calls, verification = await bed.verify(compile), job = await bed.settle(verification);
+        return { job, sends: bed.gateway.calls.send - sends, cleans: bed.gateway.calls.clean - cleans, ofIt: bed.gateway.submissions.filter((one) => one.digest === sha256(verification.workbook)).length, residue: behaviour.residue.get(0)?.slice(), seatsWithResidue: behaviour.residue.size, held: await bed.held() };
+      };
+      behaviour.versionBySeat = { 1: 'Rel_FAMX_10_6_1_58' };
+      const otherBuild = await send();
+      behaviour.versionBySeat = undefined;
+      behaviour.cleanable = false;
+      const notCleanable = await send();
+      behaviour.cleanable = true;
+      return { booking: booked.run, otherBuild, notCleanable, cleaned: await send() };
+    } finally {
+      bed.gateway.reset();
+      await bed.release(booked.run);
+    }
+  })();
+  return ownStory;
+}
+
 test('S12-12 设备上有他自己上一次编译留下的东西：开始前自动清理，然后接着上机，不用找管理员', T, async () => {
-  const { booked } = await leftover('member', ['peer-x 192.0.2.99']);
-  try {
-    const [y] = autoids(1);
-    const compile = await bed.startCompile({ cases: standardCases([y]), booking: booked.run, autoid: y });
-    await bed.handIn(compile);
-    const verification = await bed.verify(compile);
-    const job = await bed.settle(verification);
-    assert.equal(job.outcome, 'effective', '清理以后上机了：' + JSON.stringify([job.outcome, jobWords(job).slice(0, 400)]));
-    assert.equal(bed.gateway.submissions.filter((one) => one.digest === sha256(verification.workbook)).length, 1, '发到设备上一次');
-    assert.equal(bed.gateway.behaviour.residue.size, 0, '设备上他自己留下的东西已经清掉');
-  } finally {
-    await bed.release(booked.run);
-  }
+  const { cleaned: s } = await ownLeftovers();
+  assert.equal(s.job.outcome, 'effective', '清理以后上机了：' + JSON.stringify([s.job.outcome, jobWords(s.job).slice(0, 400)]));
+  assert.equal(s.ofIt, 1, '发到设备上一次');
+  assert.equal(s.seatsWithResidue, 0, '设备上他自己留下的东西已经清掉');
 });
 
 test('S12-12 设备上有别人留下的东西：不动它，写明留下的是什么（哪一台、哪条核对），这次不上机', T, async () => {
@@ -939,20 +958,10 @@ test('S12-12 设备上有别人留下的东西：不动它，写明留下的是�
 });
 
 test('S12-12 设备上自己留下的东西清不掉：写明留下的是什么，这次不上机，也不动别的', T, async () => {
-  const { booked } = await leftover('member', ['peer-y 192.0.2.98']);
-  bed.gateway.behaviour.cleanable = false;
-  try {
-    const [y] = autoids(1);
-    const compile = await bed.startCompile({ cases: standardCases([y]), booking: booked.run, autoid: y });
-    await bed.handIn(compile);
-    const verification = await bed.verify(compile);
-    const job = await bed.settle(verification);
-    assert.equal(job.outcome, 'not_dispatched', '没有上机：' + job.outcome);
-    assert.equal(bed.gateway.submissions.filter((one) => one.digest === sha256(verification.workbook)).length, 0, '什么也没有发到设备上');
-    assert.ok(jobWords(job).includes('dut0'), '写明留下东西的是哪一台：' + jobWords(job).slice(0, 600));
-  } finally {
-    await bed.release(booked.run);
-  }
+  const { notCleanable: s } = await ownLeftovers();
+  assert.equal(s.job.outcome, 'not_dispatched', '没有上机：' + s.job.outcome);
+  assert.deepEqual([s.sends, s.ofIt], [0, 0], '什么也没有发到设备上');
+  assert.ok(jobWords(s.job).includes('dut0'), '写明留下东西的是哪一台：' + jobWords(s.job).slice(0, 600));
 });
 
 test('S12-12 续 测试环境声明了上机前清理：发到设备上的自动化用例 Excel 里，第一条用例以声明的清理调用开头，整份只出现一次，之后才是这条用例自己的步骤', T, async () => {
@@ -1035,8 +1044,15 @@ function quietStop(): Promise<QuietStop> {
   return quietStory;
 }
 
-/** He says stop while a job is on the devices and the device is still working on it; the device then finishes by itself. */
+/**
+ * One compile on which stop is said four times: another member and the administrator name its booking before the workbook goes out, he says it while a job is on the devices and the device is still
+ * working on it, the device then finishes by itself, and he says it once more.
+ */
 interface RunningStop {
+  byOther: Stopped;
+  byAdmin: Stopped;
+  heldAfterOther: Array<{ key: string; holder: string; run: string }>;
+  heldAfterAdmin: Array<{ key: string; holder: string; run: string }>;
   compile: Compile;
   verification: Verification;
   stopped: Stopped;
@@ -1045,6 +1061,8 @@ interface RunningStop {
   heldAfter: Array<{ key: string; holder: string; run: string }>;
   jobAtEnd: Job;
   sends: { atStop: number; atEnd: number };
+  stoppedAtEnd: Stopped;
+  heldAtEnd: Array<{ key: string }>;
 }
 let runningStory: Promise<RunningStop> | null = null;
 function runningStop(): Promise<RunningStop> {
@@ -1054,6 +1072,8 @@ function runningStop(): Promise<RunningStop> {
     try {
       const compile = await bed.startCompile({ cases: standardCases([x]), booking: booked.run, autoid: x });
       await bed.handIn(compile);
+      const byOther = await bed.stop(compile, { as: bed.other }), heldAfterOther = await bed.held();
+      const byAdmin = await bed.stop(compile, { as: bed.admin }), heldAfterAdmin = await bed.held();
       bed.gateway.behaviour.working = true;
       const sent = bed.gateway.submissions.length;
       const verification = await bed.verify(compile);
@@ -1064,64 +1084,15 @@ function runningStop(): Promise<RunningStop> {
       const heldAfter = await bed.held();
       const atStop = bed.gateway.submissions.length;
       bed.gateway.behaviour.working = false;
-      const jobAtEnd = await bed.settle(verification);
-      return { compile, verification, stopped, jobAtStop, jobAfterStop, heldAfter, jobAtEnd, sends: { atStop, atEnd: bed.gateway.submissions.length } };
+      const jobAtEnd = await bed.settle(verification), atEnd = bed.gateway.submissions.length;
+      const stoppedAtEnd = await bed.stop(compile, { at: 'waiting' });
+      return { byOther, byAdmin, heldAfterOther, heldAfterAdmin, compile, verification, stopped, jobAtStop, jobAfterStop, heldAfter, jobAtEnd, sends: { atStop, atEnd }, stoppedAtEnd, heldAtEnd: await bed.held() };
     } finally {
       bed.gateway.behaviour.working = false;
       await bed.release(booked.run).catch(() => undefined);
     }
   })();
   return runningStory;
-}
-
-/** He says stop after the job on the devices has ended. */
-interface EndedStop {
-  stopped: Stopped;
-  heldAfter: Array<{ key: string }>;
-  job: Job;
-}
-let endedStory: Promise<EndedStop> | null = null;
-function endedStop(): Promise<EndedStop> {
-  endedStory ??= (async () => {
-    const [x] = autoids(1);
-    const booked = await bed.book();
-    try {
-      const compile = await bed.startCompile({ cases: standardCases([x]), booking: booked.run, autoid: x });
-      await bed.handIn(compile);
-      const job = await bed.settle(await bed.verify(compile));
-      const stopped = await bed.stop(compile, { at: 'waiting' });
-      return { stopped, heldAfter: await bed.held(), job };
-    } finally {
-      await bed.release(booked.run).catch(() => undefined);
-    }
-  })();
-  return endedStory;
-}
-
-/** Another member and the administrator each say stop with the booking of the compile of the member. */
-interface OthersStop {
-  byOther: Stopped;
-  byAdmin: Stopped;
-  heldAfterOther: Array<{ key: string; holder: string; run: string }>;
-  heldAfterAdmin: Array<{ key: string; holder: string; run: string }>;
-}
-let othersStory: Promise<OthersStop> | null = null;
-function othersStop(): Promise<OthersStop> {
-  othersStory ??= (async () => {
-    const [x] = autoids(1);
-    const booked = await bed.book();
-    try {
-      const compile = await bed.startCompile({ cases: standardCases([x]), booking: booked.run, autoid: x });
-      await bed.handIn(compile);
-      const byOther = await bed.stop(compile, { as: bed.other });
-      const heldAfterOther = await bed.held();
-      const byAdmin = await bed.stop(compile, { as: bed.admin });
-      return { byOther, byAdmin, heldAfterOther, heldAfterAdmin: await bed.held() };
-    } finally {
-      await bed.release(booked.run).catch(() => undefined);
-    }
-  })();
-  return othersStory;
 }
 
 test('S12-17 他说停就停：设备上没有在跑的作业时，回答写明停在哪一步、设备上没有没跑完的、测试环境已经释放', T, async () => {
@@ -1178,7 +1149,7 @@ test('S12-17 他中途停下时设备上已经有一份在跑：停就停了，�
 
 // The booking is his: whoever else names it in a stop can neither give it back nor be told it was given back.
 test('S12-17 别的成员拿他的预订去停：放不掉他的测试环境，答复也不会说成已经释放', T, async () => {
-  const s = await othersStop();
+  const s = await runningStop();
   assert.ok(s.heldAfterOther.length > 0 && s.heldAfterOther.every((row) => row.holder === bed.member.user.name), '他的预订还在他名下：' + JSON.stringify(s.heldAfterOther));
   assert.ok(s.byOther.said !== null, noStop(s.byOther));
   assert.notEqual(s.byOther.said.environment_released, true, '预订没有放掉，不能说已经释放：' + JSON.stringify(s.byOther.said));
@@ -1186,7 +1157,7 @@ test('S12-17 别的成员拿他的预订去停：放不掉他的测试环境，�
 });
 
 test('S12-17 管理员拿他的预订去停：放不掉他的测试环境，答复也不会说成已经释放', T, async () => {
-  const s = await othersStop();
+  const s = await runningStop();
   assert.ok(s.heldAfterAdmin.length > 0 && s.heldAfterAdmin.every((row) => row.holder === bed.member.user.name), '他的预订还在他名下：' + JSON.stringify(s.heldAfterAdmin));
   assert.ok(s.byAdmin.said !== null, noStop(s.byAdmin));
   assert.notEqual(s.byAdmin.said.environment_released, true, '预订没有放掉，不能说已经释放：' + JSON.stringify(s.byAdmin.said));
@@ -1393,8 +1364,17 @@ test('S09-7 续 规格书依据逐字绑定，同一动作的多个前提和改�
       code: error.code, path: error.path, requirement: error.requirement,
     })) }));
 
-    // The same user's earlier readable specification is not authority for a
-    // run that did not bind it, even though the object exists in the Hub.
+    // A specification that another run is bound to is no authority for a run that did not bind it, even though the object exists in the Hub: the case that cites it is not satisfied, and the answer says that the run has no such source.
+    const apart = await opened(false);
+    const cited = await submit(apart, [simple(apart.items[0]!), simple(apart.items[1]!, [specRef])]);
+    notAccepted(cited.envelope, apart.items[1]!.id, specRef);
+    assert.ok(!answerStatuses(cited.envelope).some(row => row.item === apart.items[1]!.id &&
+      row.requirements.some(requirement => requirement.requirement === 'record' && requirement.status === 'satisfied')));
+    assert.ok(!(claimOf(cited.body, apart.items[1]!.id).grounds ?? []).includes(specRef));
+
+    // Nor is one that the same user has read by himself, which he can read and the other readers of the run cannot.
+    const readBefore = await (await bed.connect(bed.member)).call('start_run', { pack: 'source-read', inputs: { manual_file: { external: SPEC_PAGE.file } } });
+    assert.equal(readBefore.isError, false, readBefore.text);
     const unbound = await opened(false);
     const absent = await submit(unbound, [simple(unbound.items[0]!), simple(unbound.items[1]!, [specRef])]);
     // The whole result is refused at the audience check. Per-item diagnostics
@@ -1440,18 +1420,19 @@ test('S09-7 上百条原始用例开编译时给出完整批次，没有耗时�
   }
 });
 
-// Decision 229: a mind map that names its requirement is compiled with the specification of that requirement. The compile binds the
-// file to the recomposition only when a verbatim line of each holds the number whole; otherwise nothing is opened.
-test('S09-7 续 脑图写了需求号：开编时绑定这份需求的规格书，用例重组读得到它；对不上原文的不绑定，也不开运行', { ...T, timeout: 290_000 }, async () => {
+// Which specifications belong to a compile is for the user to say. Until case-compile 3.52.0 a file was bound only with the number of its requirement, in a line of the file and one of the mind map; a mind map without a number was
+// compiled by the manual alone. A file that the store does not have opens nothing, and the failure names it.
+test('S09-7 续 用户点名规格书：脑图没有写需求号也绑定，用例重组读得到它；手册库里没有这份时不开运行，写明是哪一份', { ...T, timeout: 290_000 }, async () => {
   const [id] = autoids(1);
-  const cases = standardCases([id]).map((spec) => ({ ...spec, title: '合成需求 ' + SPEC_PAGE.requirement + ' 取文件' }));
-  const spec = { file: SPEC_PAGE.file, requirement: SPEC_PAGE.requirement, spec_quote: SPEC_PAGE.header, subject_quote: '合成需求 ' + SPEC_PAGE.requirement };
+  const cases = standardCases([id]);
+  assert.ok(!JSON.stringify(cases).includes(SPEC_PAGE.requirement), '脑图里没有这份规格书的需求号');
   const booked = await bed.book();
   try {
-    const refused = await bed.openByTool({ cases, booking: booked.run, spec: [{ ...spec, spec_quote: '| 需求号 | 12346 |' }] });
-    assert.equal(refused.code, 65, '规格书原文里没有这一行，不绑定：' + (refused.stdout + refused.stderr).slice(0, 600));
+    const refused = await bed.openByTool({ cases, booking: booked.run, spec: [{ file: SPEC_PAGE.file }, { file: 'manual:file:spec/absent.md' }] });
+    assert.equal(refused.code, 65, '手册库里没有这份，不开运行：' + (refused.stdout + refused.stderr).slice(0, 600));
     assert.equal(refused.record, null, '没有绑定规格书就不开运行');
-    const opened = await bed.openByTool({ cases, booking: booked.run, spec: [spec] });
+    assert.ok((refused.stdout + refused.stderr).includes('"kind":"specification_unreadable","what":"spec/absent.md"'), '写明是哪一份读不到：' + (refused.stdout + refused.stderr).slice(0, 900));
+    const opened = await bed.openByTool({ cases, booking: booked.run, spec: [{ file: SPEC_PAGE.file }] });
     assert.equal(opened.code, 0, '开始编译这一步没有成功：' + (opened.stdout + opened.stderr).slice(0, 600));
     assert.deepEqual(opened.record?.spec, [SPEC_PAGE.file]);
     const exported = await requestHttp(bed.world.hub.port, '/run-export/' + String(opened.record?.recompose_run) + '/run', { headers: { authorization: 'Bearer ' + bed.member.token } });
@@ -1520,11 +1501,11 @@ test('S12-22 编译正常结束（全部跑通）：测试环境自动释放，�
 });
 
 test('S12-22 编译被中途停下（设备上没有在跑的作业）：测试环境自动释放，不用他另外说释放，答复里说明已经释放', T, async () => {
-  const s = await endedStop();
-  assert.equal(s.job.ended, 'done', '准备：停下的时候，发到设备上的那一份已经跑完');
-  assert.ok(s.stopped.said !== null, noStop(s.stopped));
-  assert.deepEqual(s.heldAfter, [], 'Hub 里测试环境已经释放：' + JSON.stringify(s.heldAfter));
-  assert.equal(s.stopped.said.environment_released, true, '答复里说明已经释放：' + JSON.stringify(s.stopped.said));
+  const s = await runningStop();
+  assert.equal(s.jobAtEnd.ended, 'done', '准备：停下的时候，发到设备上的那一份已经跑完');
+  assert.ok(s.stoppedAtEnd.said !== null, noStop(s.stoppedAtEnd));
+  assert.deepEqual(s.heldAtEnd, [], 'Hub 里测试环境已经释放：' + JSON.stringify(s.heldAtEnd));
+  assert.equal(s.stoppedAtEnd.said.environment_released, true, '答复里说明已经释放：' + JSON.stringify(s.stoppedAtEnd.said));
 });
 
 test('S12-22 编译被中途停下（还没有往设备上发）：测试环境自动释放，不用他另外说释放', T, async () => {

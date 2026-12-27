@@ -1,6 +1,7 @@
 import { confirmedAddresses, executableParameterTexts, parameterConfirms, positionalSlot, replacementApplied, sameAddress } from './address-position.ts';
 import { clip, isRecord, failCall, inEnglish, localMinute } from './text.ts';
 import { absentOnly, type AbsentOnly } from './absent-only.ts';
+import { adviceHeads } from './fidelity.ts';
 import type { Disagreement } from './open-issues.ts';
 import { confirmedUnsupported, shownUnsupported, statedUnsupported } from './unsupported.ts';
 import type { MovedCase } from './channels.ts';
@@ -74,13 +75,17 @@ type ContextCheck = {
     sent_sha256?:string; executed_sha256?:string; restored_sha256?:string }>;
 };
 export interface JobRow { execution_contexts?: ContextCheck; report_check?: { mapped_verdict?: string; [key: string]: unknown }; reported_verdict?: string | null; qualifier?: { epistemic: string; marks: string[] }; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; item: string; verdict: string; evidence?: { log?: string; sessions?: Record<string, string> }; audit?: RowAudit; not_executed?: NotExecuted }
+/** Why nothing went to a device, and what to do: in Chinese for people, with the English for a model beside it. A Hub of before 2026-12-25 has no English. */
+export interface UnsentFact { fact: string; next_action: string; english?: { fact?: string; next_action?: string } }
+/** The same as a model is told it. */
+export const factForModel = ({ english, ...fact }: UnsentFact): UnsentFact => ({ ...fact, ...english });
 /** Whether the runner had reported a verdict that the Hub does not take for one, as a fact is missing for it. The Hub names a fact as missing in each row without a verdict, also where the runner itself had none to report. */
 export const notProven = (row: Pick<JobRow, 'verdict' | 'reported_verdict' | 'missing_facts'>): boolean => {
   const said = row.reported_verdict;
   return row.verdict === 'inconc' && isVerdict(said) && (said === 'pass' || said === 'fail') && Boolean(row.missing_facts?.length);
 };
 export interface ExportedJob { job: string; verification_run: string; plan_run: string; items: string[]; sha256: string; ended: 'done' | 'unknown' | null; outcome: string; frozen: boolean; result: string | null; device_return: string | null; rows: JobRow[] | null;
-  missing_facts?: Array<{ fact: string; next_action: string }>; member_missing_facts?: Array<{ fact: string; next_action: string }>; next_action?: string }
+  missing_facts?: UnsentFact[]; member_missing_facts?: UnsentFact[]; next_action?: string }
 /**
  * The outcomes of a job that put nothing on a device: the Hub did not send it, or the executor did not take the workbook, or is known not to have run it. The Hub tries each of them again when the same plans are handed
  * in once more, so the workflow does the same after any of them.
@@ -91,8 +96,8 @@ export function neverReachedBed(run: string, jobs: readonly ExportedJob[]): bool
   const own = jobs.filter((job) => job.verification_run === run);
   return own.length > 0 && own.every((job) => job.ended === 'done' && reachedNoDevice(job.outcome));
 }
-/** `by_executor`: the executor did not take the workbook or did not run it. Else the Hub did not send it. */
-export interface Unsent { run: string; job: string; plan_run: string; sha256: string; items: string[]; missing_facts: Array<{ fact: string; next_action: string }>; member_missing_facts?: Array<{ fact: string; next_action: string }>; next_action?: string; by_executor?: true }
+/** `job`: absent where the Hub made none. `by_executor`: the executor did not take the workbook or did not run it. Else the Hub did not send it. */
+export interface Unsent { run: string; job?: string; plan_run: string; sha256: string; items: string[]; missing_facts: UnsentFact[]; member_missing_facts?: UnsentFact[]; next_action?: string; by_executor?: true }
 export function unsentOf(run: string, jobs: readonly ExportedJob[]): Unsent {
   const last = jobs.filter((job) => job.verification_run === run).at(-1)!;
   return { run, job: last.job, plan_run: last.plan_run, sha256: last.sha256, items: [...last.items], missing_facts: structuredClone(last.missing_facts ?? []), ...(last.member_missing_facts !== undefined ? { member_missing_facts: structuredClone(last.member_missing_facts) } : {}), ...(last.next_action ? { next_action: last.next_action } : {}), ...(last.outcome === 'not_dispatched' ? {} : { by_executor: true as const }) };
@@ -306,6 +311,11 @@ export const NOT_EXECUTED_NEXT = '修正前一条后重新测试执行；本次�
 export function notExecutedReason(by: NotExecuted['by'], title: string | undefined): string {
   return `同一份自动化用例 Excel 中排在前面的测试用例 ${by.item} ${title || '标题未知'} ${by.step === null ? '' : `在第 ${by.step} 步`}出现异常，执行器中止了整本，本条没有在设备上执行`;
 }
+/** The same for a model, which gets no sentence that is written for people. */
+export const notExecutedForModel = (by: NotExecuted['by']): { reason: string; next_action: string } => ({
+  reason: `the executor ended the workbook at test case ${by.item}${by.step === null ? '' : `, step ${by.step}`}, which stands before this one`,
+  next_action: 'execute this test case again when that one is corrected',
+});
 export function trailingUnreached(items: readonly string[], rows: readonly ReachRow[]): { last: string; later: string[] } | null {
   const ordered = items.flatMap((item) => rows.filter((row) => row.item === item));
   const last = ordered.findLastIndex((row) => row.reached);
@@ -613,7 +623,7 @@ export interface ReportInput {
   name: string; generatedAt: string; build: string | null;
   judge?: JudgeMode;
   /** By case, who judged the scenario fidelity of the plan that was used last. */
-  assembly: Assembly; notes: Notes; originals: Record<string, Original>; excluded: string[];
+  assembly: Assembly; notes: Notes; originals: Record<string, Original>; /** Those that the user left out. */ excluded: string[];
   artifacts?: string[];
   /** executed: workbooks in which cases that did not pass were executed last: those of managed cases, for a managed workbook is never put together from parts, and those of cases that have not run since the pack changed. */
   files: { pass: { sha256: string } | null; unsuccessful: { sha256: string } | null; executed?: ExecutedWorkbook[] };
@@ -621,6 +631,8 @@ export interface ReportInput {
   passAudit?: { markers: number | null; read: number; downgraded: number; wordless: number };
   placedLast?: { pass: MovedCase[]; unsuccessful: MovedCase[] };
   scope?: ScopeSummary;
+  /** What the plan run says of the whole mind map (ofMap of round-position.ts). */
+  of_map?: { cases?: number; unnumbered?: number; not_automated?: number; repeated?: { cases: number; autoids: string[] } };
   userRulings?:Record<string,Array<{source:string;target:string;ruling:string}>>;
   unsent?: Unsent[];
   checkpoints?: Record<string, ModelCheckpoint[]>;
@@ -663,6 +675,8 @@ export interface ReportInput {
    * Which settings these are stands in the last reply alone: the files of a delivery lie in the folder in which subagents work, and no program tells a model what a plan lacks.
    */
   other_settings?: Record<string, true | null>;
+  /** For a case that ended without a solution: the analysis of its last run laid the failure on the device, and the replies to the commands that configure it did not come back (blindFinding of device-defect.ts). */
+  unanswered?: Record<string, true>;
 }
 const title = (input: ReportInput, autoid: string): string => input.originals[autoid]?.title || '标题未知';
 const byProgram = (outcome: CaseOutcome, text: NoteText): boolean => outcome.claims_by_program?.includes(text) === true;
@@ -682,7 +696,8 @@ export function rootCause(input: Pick<ReportInput, 'notes' | 'unsent'>, outcome:
   const given = input.notes.cases[outcome.autoid], note = given?.absent ? undefined : given, last = outcome.history.at(-1);
   if (outcome.closing === 'missing_fact') return program(outcome.missing?.request_kind === 'clarification' ? RECORDED_CAUSE.unclear : RECORDED_CAUSE.lacking);
   if (outcome.missing?.kind === 'repair_exhausted') return program(RECORDED_CAUSE.unfit);
-  if (!last && !outcome.closing) {
+  // Where the state says why a case without a plan or a job at the Hub is out, that stands, and not a workbook that it had been in before.
+  if (!last && !outcome.closing && !outcome.unwritten) {
     const unsent = input.unsent?.findLast((one) => one.items.includes(outcome.autoid));
     if (unsent) return unsent.by_executor ? { ...program(RECORDED_CAUSE.turned_down), compile_fault: true } : program(RECORDED_CAUSE.no_environment);
     if (outcome.not_executed?.length) return program(RECORDED_CAUSE.cut_short);
@@ -751,7 +766,9 @@ const endsSaid = (rows: readonly Unpassed[], all?: readonly Unpassed[]): string 
 /** How many cases passed, and how the others ended. */
 export const countsSaid = (passed: number, rows: readonly Unpassed[]): string => `通过 ${passed} 条，${endsSaid(rows) || '没有通过 0 条'}`;
 /** The same of a delivery. */
-export const countsOf = (input: ReportInput): string => countsSaid(input.assembly.totals?.accepted ?? 0, unpassedRows(input));
+/** Those of the report that the user left out. They are told apart, and are in no other count. */
+const leftOut = (input: ReportInput): string[] => input.excluded.filter((id) => input.assembly.cases.some((one) => one.autoid === id));
+export const countsOf = (input: ReportInput): string => { const left = leftOut(input); return countsSaid(input.assembly.totals?.accepted ?? 0, unpassedRows(input).filter((row) => !left.includes(row.autoid))); };
 /** The cause of a case, and behind it whose word the end is where somebody gave it: the user ruled on the case himself, or it was written into the state of the compile by hand. */
 const causeSaid = ({ sentence, ruled, by_hand }: Unpassed): string => `${sentence}${ruled ? '（由您认定是设备缺陷）' : by_hand ? '（这个结论是手工写入编译记录的）' : ''}`;
 /** That nobody has confirmed the causes, once for all that are a model's. A reader of 2026-12-25 found a case of his own ruling under “这些原因没有经过人工确认。”. */
@@ -796,7 +813,7 @@ function printedOf(quote: string): string {
 function unshownLines(input: ReportInput, rows: readonly Unpassed[]): string[] {
   const short = (text: string, chars: number): string => cell(clip(text.replace(/\s+/g, ' ').trim(), chars)), lines = rows.flatMap(({ autoid }) => {
     const finding = input.notes.cases[autoid]?.defect_candidate, count = input.counted?.[autoid], kept = notAgainSaid(input, autoid);
-    const why = !(count?.complete ?? finding?.in_force) ? '没有在设备的输出里找到能证明这项功能起了作用的内容。' : input.other_settings?.[autoid] ? '已通过的同类用例还做了别的设置，这一条没有做。' : kept || '执行的结果还不足以认定是设备缺陷。';
+    const why = input.unanswered?.[autoid] ? '配置命令的设备输出没有完整取回，不知道设备有没有接受这些配置，所以这次执行不能说明是设备的问题。' : !(count?.complete ?? finding?.in_force) ? '没有在设备的输出里找到能证明这项功能起了作用的内容。' : input.other_settings?.[autoid] ? '已通过的同类用例还做了别的设置，这一条没有做。' : kept || '执行的结果还不足以认定是设备缺陷。';
     return finding === undefined ? [] : [`- ${autoid}：测试用例的预期结果是“${short(finding.expected, 200)}”，设备的输出是“${short(printedOf(finding.actual), 400)}”。${count && (count.runs_in_all ?? count.runs) > 1 ? `${planRunsSaid(count)}。` : ''}${why}`];
   });
   return lines.length ? ['', `${lines.length === rows.length ? '这些' : `其中 ${lines.length} 条`}用例，失败分析认为是设备的问题，但是没有算作设备缺陷：`, '', ...lines] : [];
@@ -834,8 +851,10 @@ function defectLines(input: ReportInput, rows: readonly Unpassed[]): string[] {
 /** What stands under the heading of a class: the defects of the device one by one, the others in a table. */
 const bodyOf = (input: ReportInput, list: CauseList): string[] => [...(list.end === 'device_defect' ? defectLines(input, list.rows) : [...causeTable(list), ...unconfirmed(list.rows).flatMap((line) => ['', line]), ...(list.end === 'unsolved' ? unshownLines(input, list.rows) : list.end === 'conflict' ? conflictLines(input, list.rows) : [])]), ...adviceOutLines(input, list.rows)];
 export function resultLine(input: ReportInput): string {
-  const cases = input.assembly.totals?.cases ?? input.assembly.cases.length, whole = input.scope?.totalCases ?? cases, counts = countsOf(input) + '。';
-  return whole === cases ? `测试脑图共 ${cases} 条测试用例：${counts}` : `测试脑图共 ${whole} 条测试用例，这次编译了其中 ${cases} 条：${counts}`;
+  const cases = input.assembly.totals?.cases ?? input.assembly.cases.length, { unnumbered = 0, not_automated = 0, repeated, cases: inMap = 0 } = input.of_map ?? {}, out = leftOut(input).length, counts = countsOf(input) + '。';
+  // Until 3.52.0 the cases without a number of their own were in no count, and the sum of the others stood for that of the mind map: 173 for 512.
+  const whole = Math.max(inMap, (input.scope?.totalCases ?? cases) + unnumbered + not_automated + (repeated?.cases ?? 0)), without = `${unnumbered ? `，${unnumbered} 条没有用例编号` : ''}${repeated ? `，${repeated.cases} 条的用例编号重复` : ''}${not_automated ? `，${not_automated} 条写明不自动化` : ''}${out ? `，${out} 条您要求不编译` : ''}`;
+  return whole === cases && !out ? `测试脑图共 ${cases} 条测试用例：${counts}` : `测试脑图共 ${whole} 条测试用例${without}，这次编译了其中 ${cases - out} 条：${counts}`;
 }
 /** The cases that passed and that a person should look at again, by what the reason is. The lists behind the counts are in delivery.json. */
 export function toReview(input: ReportInput): { rewritten: string[]; unmet: string[]; all: string[] } {
@@ -946,7 +965,7 @@ function disagreementLines(input: ReportInput): string[] {
 /** The delivered cases of which an audit had found something that nobody put right, each with that. */
 function adviceLines(input: ReportInput): string[] {
   const rows = acceptedOf(input).filter(({ autoid }) => input.audit_advice?.[autoid] !== undefined);
-  return rows.length ? ['', `## 审核提了意见、没有改掉的 ${rows.length} 条`, '', '这些用例执行通过了，已经交付。它们的自动化用例，审核提过意见，到最后也没有改掉。意见是模型提的，没有经过人工确认，请您看一下这些用例有没有测到您要测的内容。', '',
+  return rows.length ? ['', `## 审核提了意见、没有改掉的 ${rows.length} 条`, '', '这些用例执行通过了，已经交付。它们的自动化用例，审核提过意见，到最后也没有改掉。意见是模型提的，没有经过人工确认，请您看一下这些用例有没有测到您要测的内容。意见的原话是写给编写子代理的，在 `' + REPORT_FILES.summary + '` 里每条用例的 `audit_advice`。', '',
     ...rows.map(({ autoid }) => `- ${autoid} ${cell(title(input, autoid))}：${adviceSaid(input, autoid)}`)] : [];
 }
 /** What the writers could not settle is said to the next one of them as much, with the numbers and the words of the compile: the report says for how many cases there is any, and where it stands. */
@@ -959,10 +978,19 @@ function auditSaidLines(input: ReportInput): string[] {
   const n = input.assembly.cases.filter(({ autoid }) => input.audit_said?.[autoid] !== undefined).length;
   return n ? ['', `审核给 ${n} 条用例写了说明，包括哪些内容没有检查，没有经过人工确认。全文在 \`${REPORT_FILES.summary}\` 里每条用例的 \`audit_said\`。`] : [];
 }
-/** What an audit found in the plan of a case, and what became of the plans that were written for it where the case has the one again that had passed. */
-const adviceSaid = (input: ReportInput, autoid: string): string => cell(input.audit_advice![autoid]!) + (input.went_back?.[autoid] === undefined ? '' : `。按这条意见重新编写过，没有写出能通过的自动化用例（${cell(input.went_back[autoid].replace(/[。；]$/, ''))}），所以用的还是以前通过的那一份`);
+/**
+ * Which test steps an audit found something at in the plan of a case, and what became of the plans that were written for it where the case has the one again that had passed. The words of the auditor name the blocks of the plan and stand in
+ * delivery.json. A reason that names one was left out where it was noted (backToPassed of pipeline.ts): which ids a plan has is known there.
+ */
+function adviceSaid(input: ReportInput, autoid: string): string {
+  const back = input.went_back?.[autoid], why = (Object.values<string | undefined>(STOPS).includes(back) ? back : plainSentence(back))?.replace(/。$/, '');
+  return (adviceHeads(input.audit_advice![autoid]!).join('、') || '有意见') + (back === undefined ? '' : `。按这条意见重新编写过，没有写出能通过的自动化用例${why === undefined ? '' : `（${cell(why)}）`}，所以用的还是以前通过的那一份`);
+}
 /** The same under the table of a class, for the cases of it that did not pass. */
-const adviceOutLines = (input: ReportInput, rows: readonly Unpassed[]): string[] => rows.filter(({ autoid }) => input.audit_advice?.[autoid] !== undefined).flatMap(({ autoid }, n) => [...(n ? [] : ['']), `- ${autoid} 的自动化用例，审核提过意见，没有改掉：${adviceSaid(input, autoid)}`]);
+function adviceOutLines(input: ReportInput, rows: readonly Unpassed[]): string[] {
+  const lines = rows.filter(({ autoid }) => input.audit_advice?.[autoid] !== undefined).map(({ autoid }) => `- ${autoid} 的自动化用例，审核提过意见，没有改掉：${adviceSaid(input, autoid)}`);
+  return lines.length ? ['', ...lines, '', `意见的原话在 \`${REPORT_FILES.summary}\` 里每条用例的 \`audit_advice\`。`] : [];
+}
 
 export function unsuccessfulReport(input: ReportInput): string {
   const lists = causeLists(unpassedRows(input)), [only] = lists.length === 1 ? lists : [];

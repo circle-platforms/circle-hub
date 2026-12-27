@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "xml-format",
-  "version": "1.0.27",
+  "version": "1.0.28",
   "kind": "skill",
   "title": "XML 格式",
   "description": "按原件结构读取通用有序 XML 元素树与命令树，不承担工作角色判断",
@@ -45,6 +45,11 @@
       "path": "skill.json",
       "sha256": "69040d5c7228edc17140b1dd07fca3bf92fcf2cca08edc55889751dc838a536a",
       "size": 492
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "a08bca9281642882a18079300c819735265eb5e967e77dcb88b83cdf57d95cea",
+      "size": 3331
     }
   ]
 }

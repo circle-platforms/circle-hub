@@ -24,7 +24,6 @@ const REAL_TOOL_REASON = 'real-system diagnostic/probe/review runner test: outsi
 export const NOT_RUN: readonly NotRunEntry[] = [
   ...withReason(REAL_TOOL_REASON, [
     'scripts/real/accept-circle.test.ts',
-    'scripts/real/benchmark/inject.test.ts',
     'scripts/real/console-page-resources.test.ts',
     'scripts/real/hub-call.test.ts',
     'scripts/real/inject-defects.test.ts',
@@ -49,7 +48,6 @@ export const NOT_RUN: readonly NotRunEntry[] = [
   ]),
   ...withReason(REAL_ACCEPT_REASON, [
     'scripts/real/accept/capability-scenarios.test.ts',
-    'scripts/real/accept/case-location.candidates.test.ts',
     'scripts/real/accept/case-location.test.ts',
     'scripts/real/accept/closure2.test.ts',
     'scripts/real/accept/command-index.test.ts',
@@ -60,7 +58,6 @@ export const NOT_RUN: readonly NotRunEntry[] = [
     'scripts/real/accept/id-spot-check.test.ts',
     'scripts/real/accept/location-index.test.ts',
     'scripts/real/accept/location-tree.test.ts',
-    'scripts/real/accept/rendered-labels.test.ts',
     'scripts/real/accept/scope-cases.test.ts',
     'scripts/real/accept/story-traceability.test.ts',
     'scripts/real/accept/template-gap-metamorphic-circle.test.ts',

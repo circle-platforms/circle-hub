@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "maintenance-sweep",
-  "version": "1.8.18",
+  "version": "1.8.19",
   "kind": "workflow",
   "title": "维护巡检",
   "description": "按两个构建的影响视图（限定命令目录：catalog=commands@1）先按路径列出整个命令差（变更种类、前一构建用例数），再列出较早构建里需要维护的用例：命令已删除的记阻断，命令定义有差异的记提示并逐字段给出两边的值。只含事实要求，开始运行时由 Hub 直接算出结果",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "9c0a712962f44b8156d108450cbcc775a0f2caaad60abee94491f043b1219c16",
-      "size": 4318
+      "sha256": "f1cc1142900344a4eac9c6d0450c2e9b9b685949f3e63f37c3fd9076e54a8a35",
+      "size": 4313
     },
     {
       "path": "checks.json",
@@ -100,6 +100,11 @@
       "path": "tables/codes.json",
       "sha256": "1417795db2237a2781875d2291dcfcfb1a6da061ac6b1e9362d5a1bd6b139c3f",
       "size": 5050
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "2702465ddcede9079ff1eac90b140c36a56b77c50bb1645d7aedcfad51bda11e",
+      "size": 30862
     },
     {
       "path": "workflow.json",

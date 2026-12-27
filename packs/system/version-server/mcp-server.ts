@@ -6,8 +6,10 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { formatCallErrorEnglish } from '../../../contracts/generated/protocol.ts';
+import { countOf, quoted } from '../../../contracts/src/english.ts';
 import { InMemoryVersionRepository, renderVersionCatalogXml, verifyArtifactBytes } from './catalog.ts';
-import type { VersionCatalogEntry } from './types.ts';
+import { CHECKSUM_MISMATCH, type VersionCatalogEntry } from './types.ts';
 
 const LookupXmlInput = z.strictObject({
   product: z.string().min(1).max(128).optional(),
@@ -79,11 +81,12 @@ const VERSION_TOOL_DEFINITIONS = [
   },
 ] as const;
 
-function toolError(message: string) {
+/** code: a registered code of this pack, where a caller goes on differently for this error. */
+function toolError(message: string, code?: string) {
   return {
     isError: true,
     content: [{ type: 'text' as const, text: message }],
-    structuredContent: { ok: false, message },
+    structuredContent: { ok: false, message, ...(code === undefined ? {} : { code }) },
   };
 }
 
@@ -97,7 +100,7 @@ function toolOk(text: string, structuredContent: Record<string, unknown>) {
 
 /** Creates an embeddable SDK Server instance backed by any InMemoryVersionRepository. */
 export function createVersionMcpServer(repository: InMemoryVersionRepository, info = { name: 'version-server', version: '1.0.0' }): Server {
-  const server = new Server(info, { capabilities: { tools: {} } });
+  const server = new Server(info, { capabilities: { tools: {} }, instructions: 'Always respond to the user in Chinese. These tools read the builds of a version server and how long an install takes. They install nothing.' });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: VERSION_TOOL_DEFINITIONS.map((tool) => ({ ...tool })),
@@ -109,10 +112,10 @@ export function createVersionMcpServer(repository: InMemoryVersionRepository, in
 
     if (name === 'version/lookup_xml') {
       const parsed = LookupXmlInput.safeParse(rawArgs);
-      if (!parsed.success) return toolError('参数无效：version/lookup_xml 只接受可选 product、version_line、build 字符串。请修正查询参数后重试。');
+      if (!parsed.success) return toolError(formatCallErrorEnglish('invalid_parameters', 'version/lookup_xml takes the texts product, version_line and build, and nothing else. Each may be left out'));
       const entries = repository.list(parsed.data);
       const xml = renderVersionCatalogXml(entries);
-      return toolOk(`已查询版本目录：匹配 ${entries.length} 条记录`, {
+      return toolOk(`The catalog has ${countOf(entries.length, 'build')} for this query.`, {
         schema: 'version-catalog@1',
         entries,
         xml,
@@ -121,16 +124,16 @@ export function createVersionMcpServer(repository: InMemoryVersionRepository, in
 
     if (name === 'version/get_artifact') {
       const parsed = GetArtifactInput.safeParse(rawArgs);
-      if (!parsed.success) return toolError('参数无效：version/get_artifact 必须提供非空 build。请填写目标构建名后重试。');
+      if (!parsed.success) return toolError(formatCallErrorEnglish('invalid_parameters', '/build is required: the name of the build'));
       const stored = repository.findBuild(parsed.data.build);
       if (stored === null) {
-        return toolError(`不存在：版本服务器未找到构建 ${parsed.data.build}。请用 version/lookup_xml 检查可用构建名后重试。`);
+        return toolError(formatCallErrorEnglish('not_found', `The version server has no build ${parsed.data.build}`, 'Look up the builds with version/lookup_xml'));
       }
       const checked = verifyArtifactBytes(stored.bytes, stored.entry);
       if (!checked.ok) {
-        return toolError(`暂不可用：${checked.message}。请联系版本服务器维护者重新同步或检查校验和。`);
+        return toolError(formatCallErrorEnglish('temporarily_unavailable', checked.message, 'The maintainer of the version server syncs this build again'), CHECKSUM_MISMATCH);
       }
-      return toolOk(`构建 ${stored.entry.build} 校验通过（${stored.entry.size_bytes} 字节，SHA-256 ${stored.entry.sha256}）`, {
+      return toolOk(`The build ${stored.entry.build} is verified (${stored.entry.size_bytes} bytes, SHA-256 ${stored.entry.sha256}).`, {
         ok: true,
         ...stored.entry,
         verified: true,
@@ -140,21 +143,21 @@ export function createVersionMcpServer(repository: InMemoryVersionRepository, in
 
     if (name === 'version/estimate_upgrade') {
       const parsed = EstimateUpgradeInput.safeParse(rawArgs);
-      if (!parsed.success) return toolError('参数无效：version/estimate_upgrade 必须提供 build。请填写目标构建名后重试。');
+      if (!parsed.success) return toolError(formatCallErrorEnglish('invalid_parameters', '/build is required: the name of the build'));
       const stored = repository.findBuild(parsed.data.build);
       if (stored === null) {
-        return toolError(`不存在：版本服务器未找到构建 ${parsed.data.build}，无法估算升级耗时。请检查目标构建名后重试。`);
+        return toolError(formatCallErrorEnglish('not_found', `The version server has no build ${parsed.data.build}, so how long an install takes is not known`, 'Look up the builds with version/lookup_xml'));
       }
       if (
         parsed.data.target_model !== undefined &&
         stored.entry.target_models.length > 0 &&
         !stored.entry.target_models.includes(parsed.data.target_model)
       ) {
-        return toolError(`参数无效：构建 ${stored.entry.build} 声明适用型号为 ${stored.entry.target_models.join('、')}，不匹配 ${parsed.data.target_model}。请更换匹配的构建后重试。`);
+        return toolError(formatCallErrorEnglish('invalid_parameters', `The build ${stored.entry.build} is for the models ${stored.entry.target_models.join(', ')}, and not for ${parsed.data.target_model}`, 'Choose a build for this model'));
       }
       const count = parsed.data.device_count ?? 1;
       const estimatedSeconds = stored.entry.estimated_install_seconds * count;
-      const disclosure = `升级到构建 ${stored.entry.build}（${count} 台设备）预计需要约 ${estimatedSeconds} 秒，请先确认后开始升级。`;
+      const disclosure = `Installing the build ${stored.entry.build} on ${countOf(count, 'device')} takes about ${estimatedSeconds} seconds.`;
       return toolOk(disclosure, {
         ok: true,
         build: stored.entry.build,
@@ -165,7 +168,7 @@ export function createVersionMcpServer(repository: InMemoryVersionRepository, in
       });
     }
 
-    return toolError(`参数无效：未知工具 ${name}。请从 tools/list 返回的工具中选择调用。`);
+    return toolError(formatCallErrorEnglish('invalid_parameters', `There is no tool ${quoted(name)}`, 'Call one of the tools of tools/list'));
   });
 
   return server;
@@ -323,7 +326,7 @@ export interface VersionServerClient {
   lookupXml(filter?: { product?: string; version_line?: string; build?: string }): Promise<{ ok: boolean; entries: VersionCatalogEntry[]; xml: string; message?: string }>;
   getArtifact(build: string, options?: { verify_bytes?: boolean }): Promise<
     | { ok: true; entry: VersionCatalogEntry; bytes?: Uint8Array }
-    | { ok: false; message: string }
+    | { ok: false; message: string; code?: string }
   >;
   estimateUpgrade(input: { build: string; target_model?: string; device_count?: number }): Promise<
     | { ok: true; estimated_install_seconds: number; disclosure: string }
@@ -348,20 +351,20 @@ export async function connectVersionServerMcpClient(options: { mcpUrl: string; t
     async lookupXml(filter = {}) {
       const res = await client.callTool({ name: 'version/lookup_xml', arguments: filter });
       const sc = (res.structuredContent ?? {}) as { ok?: boolean; entries?: VersionCatalogEntry[]; xml?: string; message?: string };
-      if (res.isError) return { ok: false, entries: [], xml: '', message: sc.message ?? '查询版本目录失败' };
+      if (res.isError) return { ok: false, entries: [], xml: '', message: sc.message ?? 'The version catalog could not be read' };
       return { ok: true, entries: sc.entries ?? [], xml: sc.xml ?? '' };
     },
     async getArtifact(build, opts = {}) {
       const res = await client.callTool({ name: 'version/get_artifact', arguments: { build, ...(opts.verify_bytes !== undefined ? { verify_bytes: opts.verify_bytes } : {}) } });
       const sc = (res.structuredContent ?? {}) as Record<string, unknown>;
-      if (res.isError) return { ok: false, message: String(sc.message ?? '获取构建构件失败') };
+      if (res.isError) return { ok: false, message: String(sc.message ?? 'The build could not be fetched'), ...(typeof sc.code === 'string' ? { code: sc.code } : {}) };
       const bytes = typeof sc.payload_base64 === 'string' ? Uint8Array.from(Buffer.from(sc.payload_base64, 'base64')) : undefined;
       return { ok: true, entry: sc as unknown as VersionCatalogEntry, ...(bytes !== undefined ? { bytes } : {}) };
     },
     async estimateUpgrade(input) {
       const res = await client.callTool({ name: 'version/estimate_upgrade', arguments: input });
       const sc = (res.structuredContent ?? {}) as Record<string, unknown>;
-      if (res.isError) return { ok: false, message: String(sc.message ?? '估算升级耗时失败') };
+      if (res.isError) return { ok: false, message: String(sc.message ?? 'How long the install takes could not be read') };
       return {
         ok: true,
         estimated_install_seconds: Number(sc.estimated_install_seconds),

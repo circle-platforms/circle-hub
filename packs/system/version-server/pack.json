@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "version-server",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "system",
   "title": "版本服务器（系统包）",
   "description": "通用只读版本服务器与构件下载系统包：XML 版本索引清单、构建元数据及 SHA-256 校验下载，不硬编码产品或命令",
@@ -15,6 +15,11 @@
       "path": "system.json",
       "sha256": "111adacb663c9835b5a487cd5c510f70cf0d28c6db129aba83ecc900af7fe303",
       "size": 3478
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "3b37df14853618b2c3c69e47b77b0f8c04d266d3cb8782461e5f73736cbe3023",
+      "size": 4049
     }
   ]
 }

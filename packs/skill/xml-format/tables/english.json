@@ -1,0 +1,30 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "locate 一次最多接受 256 个选择器": "One call of locate accepts at most 256 selectors",
+    "把选择器分成最多 256 个的一批后重试": "Split the selectors into batches of at most 256, then try again",
+    "属性值里有未转义的引号，已按原文恢复": "An attribute value contains a quotation mark that is not escaped. The value was restored as it stands in the original",
+    "属性值里有未转义的 <，已按原文恢复": "An attribute value contains a < that is not escaped. The value was restored as it stands in the original",
+    "DOCTYPE 头部语法不对": "The syntax of the DOCTYPE header is wrong",
+    "DOCTYPE 根名称语法不对": "The syntax of the root name in the DOCTYPE is wrong",
+    "DOCTYPE 内部子集结束后只能有空白": "Only white space may follow the end of the internal subset of the DOCTYPE",
+    "DOCTYPE 注释没有结束": "A comment in the DOCTYPE has no end",
+    "DOCTYPE 内部的处理指令没有结束": "A processing instruction in the DOCTYPE has no end",
+    "DOCTYPE 外部标识的引号没有结束": "A quotation mark of the external identifier in the DOCTYPE is not closed",
+    "不接受 DOCTYPE 中的实体声明（防止实体扩展与外部实体）": "An entity declaration in the DOCTYPE is not accepted (to prevent entity expansion and external entities)",
+    "不接受 DOCTYPE 参数实体引用": "A parameter entity reference in the DOCTYPE is not accepted",
+    "展开参数实体引用后重新上传不依赖实体的 XML": "Expand the parameter entity references. Then upload the XML again in a form that does not depend on entities",
+    "DOCTYPE 内部声明没有结束": "A declaration in the DOCTYPE has no end",
+    "当前解析器不处理 DOCTYPE 内部属性声明，不能核实默认属性": "The current parser does not process attribute declarations in the DOCTYPE, so default attributes cannot be verified",
+    "提供显式属性且不依赖内部属性声明的 XML 导出后重新上传": "Export the XML with explicit attributes, so that it does not depend on internal attribute declarations. Then upload it again",
+    "DOCTYPE 内部子集含不支持的内部声明或参数引用": "The internal subset of the DOCTYPE contains an internal declaration or a parameter reference that is not supported",
+    "提供不依赖这些内部声明或参数引用的 XML 导出后重新上传": "Export the XML so that it does not depend on these internal declarations or parameter references. Then upload it again",
+    "DOCTYPE 内部子集没有结束": "The internal subset of the DOCTYPE has no end",
+    "起始标签里有 U+0000，已删除": "The start tag contained U+0000. It was removed",
+    "起始标签写法不规范（{0}）": "The start tag is not well-formed ({0})",
+    "XML 格式不对：不符合 XML 语法": "The XML is malformed: it does not follow the XML syntax",
+    "XML 格式不对": "The XML is malformed",
+    "XML 没有根元素": "The XML has no root element",
+    "按原件结构读取通用有序 XML 元素树与命令树，不承担工作角色判断": "Reads general ordered XML element trees and command trees by the structure of the original. It does not judge what role the content has in the work"
+  }
+}

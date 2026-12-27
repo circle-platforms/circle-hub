@@ -379,7 +379,7 @@ export async function knowledgeSeed(knowledge: Knowledge, packs: PacksPort, by: 
   if (directory && directory !== 'several' && manualProducer && typeof directoryRoot === 'string' && !svnBlocked) {
     const bound = await bindDirectorySources({
       producer: manualProducer, line: build.line, root: directoryRoot, layout: directoryLayout, lineRoots: directoryLineRoots, ...(directoryMains ? { mains: directoryMains } : {}),
-      loader: knowledgeSourceLoader(context, by, 'knowledge seed'), maxBytes: context.limits.maxBuildBytes, next: againCommand(shown, args.line),
+      loader: knowledgeSourceLoader(context, by, 'knowledge seed'), maxBytes: context.limits.maxBuildBytes, concurrency: context.limits.listReadConcurrency, next: againCommand(shown, args.line),
     });
     if (!bound.ok) report.missing.push(gap('cli-manual', publicText(bound.detail), bound.next));
     else { overlay = bound.sources; if (bound.sources !== null) walked = bound.skill; }

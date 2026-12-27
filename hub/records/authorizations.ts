@@ -1,6 +1,6 @@
 import { readTeamDefinitions } from './team-definitions.ts';
 import { isAdmin } from './permissions.ts';
-import {scopedRecordStore} from './read-scope.ts';
+import {scopedRecordStore,withReadScope} from './read-scope.ts';
 import {mayUsePersonalPack} from './personal-packs.ts';
 // Authorization records (B04): publish-right grants, pack assignment and removal, resource configuration, sharing, and the
 // publish records of pack owners. Each decision is an append-only `authorization@1` record; the latest record per
@@ -240,15 +240,13 @@ export class RecordAuthorizations implements Authorizations {
     const global = users.includes(WHOLE_HUB) ? await this.#wholeHubPacks() : [];
     return new Map([...new Set(users)].map(id=>[id,id===WHOLE_HUB?global:snapshots.get(id)?.packs()??[]]));
   }
-  async #wholeHubPacks(): Promise<string[]> {
-    const latest = new Map<string, AuthorizationRecord>();
-    let cursor: string | null = null;
-    do {
-      const page: Page<AuthorizationRecord> = await this.history({ permission: ASSIGN, subject: WHOLE_HUB, newestFirst: true, limit: 500, cursor });
-      for (const record of page.items) if (!latest.has(record.body.object)) latest.set(record.body.object, record);
-      cursor = page.next;
-    } while (cursor !== null);
-    return [...latest.values()].filter(record => PackId.safeParse(record.body.object).success && this.#active(record)).map(record => record.body.object).sort();
+  /** Every publication of an installed skill decides its installation anew: the index names the objects, and only the newest decision on each is read. */
+  #wholeHubPacks(): Promise<string[]> {
+    return withReadScope(async () => {
+      const objects = await this.#store.indexValues({ kind: 'authorization', key: 'authz.object-any', beside: { key: 'authz.subject', value: `${ASSIGN}|${WHOLE_HUB}` } });
+      const latest = await Promise.all(objects.filter(object => PackId.safeParse(object).success).map(object => this.#latest(ASSIGN, WHOLE_HUB, object)));
+      return latest.flatMap(record => record !== null && this.#active(record) ? [record.body.object] : []).sort();
+    });
   }
   async usersOfMany(packs: readonly string[]): Promise<Map<string,string[]>> {
     const users=(await this.#db.query('SELECT id FROM users WHERE NOT disabled AND deleted_at IS NULL')).rows.map(row=>String(row.id));

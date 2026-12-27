@@ -132,6 +132,8 @@ export const ENGINEER_UNAUTHORIZED_READ = 'show synthetic-details pool-a';
 export const ENGINEER_CHANGE = 'engineering synthetic-adjust pool-a';
 /** A specification page of the synthetic manual store (decision 229): its header names the requirement a mind map can name too. */
 export const SPEC_PAGE = { path: '/spec/synthetic-12345.md', file: 'manual:file:spec/synthetic-12345.md', requirement: '12345', header: '| 需求号 | 12345 |', body: '# 合成规格书\n\n| 需求号 | 12345 |\n| 标题 | 合成取文件 |\n\n不支持 telnet 协议。\n' } as const;
+/** Another one, with a blank in its name, as three of ten names of a real store have it. */
+export const SPACED_PAGE = { path: '/spec/合成需求 90638 v1.2.md', file: 'manual:file:spec/合成需求 90638 v1.2.md', named: 'manual:file:spec/合成需求%2090638%20v1.2.md', requirement: '90638', body: '# 合成规格书二\n\n不支持 rlogin 协议。\n' } as const;
 
 let serial = 0;
 /** Fresh case numbers (autoids), never shared between two calls: 18 digits as the pack's configured shape wants. */
@@ -613,6 +615,13 @@ export function clarificationsOf(delivery: Delivery): Clarification[] | null {
   });
 }
 
+/**
+ * Every tool of the pack is a Node process that loads the modules of the pack afresh. Node's compile cache keeps what it made of a module for the next process (215 ms for a start without it, 133 ms with it, measured
+ * 2026-12-19). It lies in the temporary folder of the test file and goes with it: the cache goes by the place of a module, and the tools of a compile lie in a new place each time. In a folder that stayed, 75,649 files
+ * had gathered in a day (2026-12-27). A runner gives its own for a whole run.
+ */
+process.env.NODE_COMPILE_CACHE ??= join(tmpdir(), 'compile');
+
 /** One run of a local tool of the compile pack: how it ended and what it printed. */
 async function runTool(argv: string[], stdin: string, cwd?: string): Promise<ToolRun> {
   const running = promisify(execFile)(process.execPath, argv, { encoding: 'utf8', ...(cwd === undefined ? {} : { cwd }) });
@@ -628,8 +637,25 @@ async function runTool(argv: string[], stdin: string, cwd?: string): Promise<Too
 
 let opening: Promise<CompileBed> | null = null;
 
+/**
+ * How many cases a batch holds in the stories that need more than one batch and do not ask how large it is. The published pack has 24, so that each of these stories wrote, audited and ran 26 cases to have a second batch: every
+ * case is four or five commands, each a process of its own, and ten stories took ten minutes for it (2026-12-26). step-12-flow-large and the stories of a hundred cases in step-12-compile keep the published size.
+ */
+export const SMALL_BATCH = 6;
+/** Writes the size into the dispatch policy of a staged pack; the manifest is made from its files afterwards, or here where it is there already. */
+async function batchSize(pack: string, size: number, manifest = false): Promise<void> {
+  const path = 'policies/dispatch.json', file = join(pack, path), text = await readFile(file, 'utf8'), stated = /"batch_items": \d+/;
+  assert.match(text, stated, 'the dispatch policy states the size of a batch');
+  const bytes = Buffer.from(text.replace(stated, '"batch_items": ' + String(size)));
+  await writeFile(file, bytes);
+  if (!manifest) return;
+  const listed = JSON.parse(await readFile(join(pack, 'pack.json'), 'utf8')) as { files: Array<{ path: string; sha256: string; size: number }> };
+  Object.assign(listed.files.find((one) => one.path === path)!, { sha256: sha256Hex(bytes), size: bytes.length });
+  await writeFile(join(pack, 'pack.json'), JSON.stringify(listed, null, 2) + '\n');
+}
+
 /** The one compile bed of this test file; opened on first use, with the clock the first call gives (the real one when it gives none), closed by closeCompileBed. */
-interface BedOptions { now?: () => Date; legacyPartitionMethods?: boolean; legacyRoutePeer?: boolean; legacyEngineerReads?: boolean; mixedVersionProbes?: boolean }
+interface BedOptions { now?: () => Date; /** How many cases a batch of its compile pack holds; without it, as many as in the published pack. */ batch?: number; legacyPartitionMethods?: boolean; legacyRoutePeer?: boolean; legacyEngineerReads?: boolean; mixedVersionProbes?: boolean }
 
 export function openCompileBed(options: BedOptions = {}): Promise<CompileBed> {
   opening ??= buildBed(options);
@@ -673,6 +699,7 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
   }
   files[treeKey] = { ...files[treeKey], body: Buffer.from(xml.replace('</scope>', () => inverse + '</scope>'), 'latin1') };
   const compilePack = await stage(join(staged, 'case-compile'));
+  if (options.batch !== undefined) await batchSize(compilePack, options.batch, true);
   const world = await openWorld({
     repositoryPacks: ['famx', 'build-site', 'test-bed', 'source-read', 'manual-store'],
     packs: [compilePack, await stageRecompose('recompose', join(staged, 'recompose'))],
@@ -689,7 +716,7 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
   const moreEndpoints: Array<Awaited<ReturnType<typeof startEndpoint>>> = [];
   let specStore: StubServer | undefined;
   /** What the manual store serves now: a test that rewrites the specification changes this, and the stub answers from it. */
-  const specFiles: Record<string, string> = { [SPEC_PAGE.path]: SPEC_PAGE.body };
+  const specFiles: Record<string, string> = { [SPEC_PAGE.path]: SPEC_PAGE.body, [SPACED_PAGE.path]: SPACED_PAGE.body };
   /** How many newer revisions of the command tree the build site has served (newerKnowledge). */
   let revisions = 0, packs = 0;
   try {
@@ -1179,6 +1206,7 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
         const root = join(staged, 'newer-' + String(packs)), copy = join(root, 'packs', 'workflow', 'case-compile'), directory = join(staged, 'case-compile-newer-' + String(packs));
         await mkdir(join(root, 'packs', 'workflow'), { recursive: true });
         await cp(PACK_DIR, copy, { recursive: true });
+        if (options.batch !== undefined) await batchSize(copy, options.batch);
         for (const name of ['hub', 'contracts', 'node_modules']) {
           const target = fileURLToPath(new URL('../../../' + name, import.meta.url));
           await symlink(existsSync(target) ? target : fileURLToPath(new URL('../../../../' + name, import.meta.url)), join(root, name));

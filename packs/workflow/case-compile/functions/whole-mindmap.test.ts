@@ -207,6 +207,9 @@ test('a whole run refuses autoids of another shape, naming the cases and their a
   const without = project(startInput(two(undefined)));
   assert.deepEqual(without.items.map((item) => item.fields.autoid), [AUTOID]);
   assert.match(without.groups[0].message, /另有 1 个用例没有 autoid，不编译/);
+  assert.deepEqual([(without.groups[0] as { unnumbered?: number }).unnumbered, (without.groups[0] as { cases_in_map?: number }).cases_in_map], [1, 2], 'the compile tells people how many, of how many');
+  const byHand = project(startInput(two(SECOND, 'NO'))).groups[0] as { cases_in_map?: number; not_automated?: number; unnumbered?: number };
+  assert.deepEqual([byHand.cases_in_map, byHand.not_automated, byHand.unnumbered], [2, 1, undefined], 'one that the author does by hand is a case of the mind map too');
   assert.doesNotMatch(project(recomposedStartInput(two(SECOND))).groups[0].message, /没有 autoid/);
   const listed = project(recomposedStartInput(parsed(Array.from({ length: 12 }, (_, k) => ({ ...caseOne, id: `case-${k}`, autoid: `synthetic-${k}` }))))).error!;
   assert.equal(listed.code, 'case-compile.autoid_invalid'); assert.equal(listed.message.match(/n\/case-\d+/g)?.length, 10); assert.match(listed.message, /等 12 个/);

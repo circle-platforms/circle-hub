@@ -1,3 +1,4 @@
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
@@ -8,6 +9,7 @@ import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inp
 import { renderAnalystTask, type TextFile } from '../functions/analyst-task.ts';
 import type { BriefKnowledge, BriefNode } from '../functions/authoring-brief.ts';
 import { searchPattern } from '../functions/block-runtime.ts';
+import { outputsOf } from '../functions/failure-packet.ts';
 import { hostFileLines } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
 
 const ITEM = 'doc-1:c-1', QUOTE = { reference: `src:${'1'.repeat(64)}/kityminder@1/n/e1`, text: '合成期望' }, PY = 'python3 <internal-path>';
@@ -22,7 +24,7 @@ const LOG = ['####### step2: 开启', '192.0.2.1 - sends command in config: widg
 /** What the analysis of a run is told of it. */
 const toldOf = ({ run }: FailurePacketBuilt): { text: string; files: TextFile[] } => renderAnalystTask({ autoid: '990000000000000001', path: ['合成'], atoms: [{ atom_id: 'a2', kind: 'expectation', text: '合成期望' }], rulings: [], round: 1, limit: 3, brief: null, run, rounds: [], logs: [], texts: 'round/analysis/00.texts', ofPlan: [], tried: [], said: [], specifications: [], left: [], before: [], files: [], workDir: '/work', scope: '' });
 /** A work folder with the plan that ran and the returns of its round, and beside it the plans of other cases of the round. `row` is what the returns say of the case besides its log. */
-async function packetOf(plan: unknown, options: { others?: Record<string, { plan: unknown; log: string }>; log?: string; session?: string; row?: Record<string, unknown> } = {}): Promise<{ text: string; files: TextFile[]; sameCheck: string[] }> {
+async function packetOf(plan: unknown, options: { others?: Record<string, { plan: unknown; log: string }>; log?: string; session?: string; row?: Record<string, unknown> } = {}): Promise<{ text: string; files: TextFile[]; sameCheck: string[]; packet: FailurePacketBuilt['packet'] }> {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'cc-packet-')));
   const put = async (file: string, text: string) => { await mkdir(dirname(join(cwd, file)), { recursive: true }); await writeFile(join(cwd, file), text); };
   try {
@@ -32,7 +34,7 @@ async function packetOf(plan: unknown, options: { others?: Record<string, { plan
     await put('round/returns-1/index.json', JSON.stringify({ schema: 'device-returns@1', jobs: [{ job: 'j', plan_run: null, rows: cases.map((one) => ({ item: one.item, verdict: 'fail', log: `j/${one.k}/log.txt`, sessions: options.session !== undefined && one.item === ITEM ? { 'dut0.txt': 'j/00/dut0.txt' } : {}, syntax_rejected: [], execution_refused: [], ...(one.item === ITEM ? options.row : {}) })) }] }));
     const made = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set([ITEM]), round: 1, pack: 'case-compile@test', knowledge: null });
     assert.ok(!('skipped' in made), JSON.stringify(made).slice(0, 400));
-    return { ...toldOf(made), sameCheck: made.packet.same_batch?.same_check ?? [] };
+    return { ...toldOf(made), sameCheck: made.packet.same_batch?.same_check ?? [], packet: made.packet };
   } finally { await rm(cwd, { recursive: true, force: true }); }
 }
 const times = (text: string, part: string): number => text.split(part).length - 1;
@@ -65,6 +67,19 @@ test('of a check that counts the material says how often the text stood in the o
     assert.match(text, /^ {4}check "\(w1\)" 100 times: FAILED$/m);
     assert.match((await packetOf(planOf(data), { log })).text, /^- step (?:b2|2), "\(w1\)" 100 times \(log line 4\)$/m);
   }
+});
+
+// What a check read stands in the log under it and in the session of its device. A conclusion can quote it from either, and the log of a long run comes back without the place where the check failed.
+test('the packet has the lines of a session that a failed check was given, also where the log came back without that place, and none where the log does not say which of two steps it is', async () => {
+  const show = 'show widget links', steps = [call('dut0', 'exec', ['widget on "w1"']), call('dut0', 'exec', [show]), call('dut0', 'exec', ['show widget'])], text = 'w1 idle', at = (...lines: string[]) => lines.map((line) => `2026-12-23 12:00:09 ${line}`), end = at('################# The failed check point num:   1   ####', `#### Fail Num 1: fail to find: ${text}`);
+  const session = ['dut0# widget on "w1"', `dut0# ${show}`, 'Client  Widget', '198.51.100.1  w1 busy', 'dut0# show widget', 'w1 up', 'dut0# '].join('\r\n'), whole = [...at('####### step2: 开启', '192.0.2.1 - sends command in config: widget on "w1"', '####### step3: 查看', `192.0.2.1 - sends command in enable: ${show}`, `#### Fail Num 1: fail to find ${text} in : `, show, 'Client  Widget', '198.51.100.1  w1 busy', 'dut0#', '####### step5: 再查看', '192.0.2.1 - sends command in enable: show widget'), ...end];
+  const packet = async (log: readonly string[], checks: readonly number[]) => (await packetOf(planOf({ steps, expects: checks.map((after) => ({ text, after, quote: QUOTE })) }), { log: log.join('\n'), session })).packet, cut = ['(90000 characters before this line are left out)', '', ...end];
+  for (const log of [whole, cut]) {
+    const one = await packet(log, [2]);
+    assert.deepEqual(one.failed_checks.map(({ read }) => read), [{ excerpt: 'dut0', from_line: 3, to_line: 4 }]);
+    assert.equal(outputsOf(one).at(-1), 'Client  Widget\r\n198.51.100.1  w1 busy');
+  }
+  assert.deepEqual([(await packet(cut, [2, 3])).failed_checks[0]!.read, (await packet(whole, [2, 3])).failed_checks[0]!.read?.from_line], [undefined, 3], 'the step that the log names');
 });
 
 test('every call of the plan that ran has the second at which it began by the log, in a plan of steps and in one of blocks', async () => {

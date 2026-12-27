@@ -2,6 +2,7 @@
 // Hub no longer uses the macOS keychain, decision 137), its errors naming the operator token, its key service resolved as
 // the vault master key's, the token form, CIRCLE_HUB_TOKEN taken out of the environment, and secrets read from a pipe or a
 // terminal without echo (special keys, characters split across reads, a terminal that closes).
+import '../../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';

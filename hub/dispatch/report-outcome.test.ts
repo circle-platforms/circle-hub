@@ -93,9 +93,9 @@ test('a long run of items that were not reached is named by its first few', () =
   assert.match(first, /其后 8 条（synthetic-2、synthetic-3、synthetic-4、synthetic-5、synthetic-6 等）没有/);
 });
 
-test('a report that is incomplete without an execution that ended keeps the advice to read it again later', () => {
+test('an incomplete report that does not show where the execution ended says that the job ended, and what one more reading can tell', () => {
   const kept = (checks: ReportCheck[], why: string) => {
-    for (const check of checks) { assert.equal(check.missing_fact, OLD_FACT, why); assert.equal(check.next_action, OLD_NEXT, why); }
+    for (const check of checks) { assert.equal(check.missing_fact, OLD_FACT, why); assert.match(check.next_action!, /^执行已结束，报告在补读时限内仍不完整：.*读到的仍是同一份就不会再有新内容；/, why); }
   };
   kept(run(report(ITEMS.map(id => ({ case_id: id, result: 'PASS', log: closed(id) })))), 'every item reached');
   kept(run(report([])), 'no item in the report');

@@ -66,6 +66,8 @@ test('within one device the later configuration is still cleaned first, and a st
   assert.ok(!result.some((row) => /demo relay|逆序的?位置/.test(row.statement)), JSON.stringify(result));
 });
 
-test('a cleanup step that undoes nothing live on its device is still an extra operation, even when another device has it live', () => {
-  refused(twoDevices([on(A, 'demo pool add one 10'), undo(A, 'no demo pool add one'), undo(B, 'no demo pool add one')]), '清理段含没有对应执行命令的额外配置操作');
+test('a cleanup step that undoes on its device what another one was given is taken, and one that undoes what the plan made nowhere is still an extra operation', () => {
+  // A pair passes on to the other device what one of them is given, and no command of the plan shows it.
+  supported(twoDevices([on(A, 'demo pool add one 10'), undo(A, 'no demo pool add one'), undo(B, 'no demo pool add one')]));
+  for (const object of [A, B]) refused(twoDevices([on(A, 'demo pool add one 10'), undo(A, 'no demo pool add one'), undo(object, 'no demo pool add two')]), '清理段含没有对应执行命令的额外配置操作');
 });

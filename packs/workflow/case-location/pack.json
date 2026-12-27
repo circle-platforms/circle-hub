@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-location",
-  "version": "1.4.17",
+  "version": "1.4.18",
   "kind": "workflow",
   "dependencies": [
     {
@@ -13,8 +13,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "0deb691dff4a18b47d07232437f75b81b23bb8c33d80f24209baf8d1318aae30",
-      "size": 3533
+      "sha256": "85183a4accaaed64b63f0c4bc04624946be4f86a51420a2135fec3d6048abb90",
+      "size": 3487
     },
     {
       "path": "checks.json",
@@ -23,8 +23,8 @@
     },
     {
       "path": "functions/candidates.ts",
-      "sha256": "db8fb403c58d5ca32044ce8be951acbcda1990045080606e855d72d898b34c4f",
-      "size": 14706
+      "sha256": "a001e025293d5ba139e42a4973de6167aaca732f6fadc4ed4736e1da2f2f86fc",
+      "size": 14715
     },
     {
       "path": "functions/check.ts",
@@ -135,6 +135,11 @@
       "path": "tables/codes.json",
       "sha256": "3640c6b83ae1770bab73b83eb16e26eb859ef72a7acf2452f7522628737c1e34",
       "size": 6107
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "1f930be514b271c99565a9137887390d5237334b9a5ae0fc3a36ef2dae57233b",
+      "size": 38871
     },
     {
       "path": "workflow.json",

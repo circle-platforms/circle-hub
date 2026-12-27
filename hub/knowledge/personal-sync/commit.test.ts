@@ -167,7 +167,10 @@ test('unverified sync revisions under an existing directory grant are excluded b
  const quote=object('bytes',{bytes_base64:Buffer.from('合成错误引文').toString('base64')}),values=Array.from({length:3},(_,n)=>object('entry_revision',{item_id:randomUUID(),parents:[],directory_id:root.item_id,content:{kind:'observation',statement:'合成仅本人候选 '+n,data:{},applicability:null},grounds:[{reference:'src:'+'0'.repeat(64),quotation:personalSyncObjectId(quote)}]})),candidate=snapshot([...baseRows,...values.map(o=>({kind:o.kind,item_id:(o.body as {item_id:string}).item_id,heads:[personalSyncObjectId(o)]}))],[s.state.snapshot!]);await upload(w,s,[quote,...values,candidate.page,candidate.snapshot]);
  await s.sync.commit(w.user,s.session,{schema:'personal-sync-commit@1',epoch:s.state.epoch,operation_id:randomUUID(),expected_state:s.state.state_version,base_snapshot:s.state.snapshot,snapshot:personalSyncObjectId(candidate.snapshot)});
  const owner=await w.knowledge.spaces!.search(w.user,'合成仅本人候选','personal');assert.equal(owner.matches.length,3);
- const hidden=await w.knowledge.spaces!.search(w.outsider,'合成仅本人候选','shared',null,1),absent=await w.knowledge.spaces!.search(w.outsider,'合成确实不存在','shared',null,1);assert.deepEqual(hidden,{matches:[],next:null});assert.deepEqual(absent,hidden);
+ const hidden=await w.knowledge.spaces!.search(w.outsider,'合成仅本人候选','shared',null,1),absent=await w.knowledge.spaces!.search(w.outsider,'合成确实不存在','shared',null,1);assert.deepEqual(hidden,{matches:[],next:null,examined:0,total:0,searched:[{space:w.user.id,line:null,entries:0}],missed:[],lines:null,open:false});assert.deepEqual(absent,hidden);
+ // By its reference such an entry is not told as one that is not there: the folder is shared, and the entry is the owner's alone (D05 R[3]).
+ const shared=(await w.knowledge.spaces!.current(w.user.id))!,kept=shared.body.entries.find(row=>row.private_only)!,{resolveReference}=await import('../../refs/api.ts');
+ const told=await resolveReference(`tree:${shared.root}/@${kept.entry}`,{reader:{user:w.outsider.id,role:w.outsider.role},parsers:w.knowledge.__context.parsers,trees:w.knowledge.treeReader()});assert.equal(told.resolved?null:told.code,'SOURCE_UNAVAILABLE');
 });
 
 test('sync retains capture provenance and read tiers when renaming a source, and refuses a conflicting media type', {timeout:60_000},async t=>{

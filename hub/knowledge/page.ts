@@ -12,8 +12,8 @@ export interface ReadSource {
 /** The parsed page and the connector revision. Sync keeps only the page; seed also checks the revision. A declared
  *  parser (the producer's declaration for the file group) goes straight to the loader's single parse entry, so the
  *  same bytes parse the same way in a sync and in a seed and a changed declaration never reuses the old pick. */
-export async function readSource(loader: SourceLoader, id: string, maxBytes: number, declaredParser?: string): Promise<ReadSource> {
-  const load = await loader.read(id);
+export async function readSource(loader: SourceLoader, id: string, maxBytes: number, declaredParser?: string, signal?: AbortSignal): Promise<ReadSource> {
+  const load = await loader.read(id, undefined, signal);
   if (!load.ok) return { page: { ok: false, media_type: null, parser: null, model: null, reason: load.reason }, revision: null };
   const mediaType = load.artifact.body.media_type;
   const readable = await loader.readable(load, maxBytes);

@@ -1,6 +1,7 @@
 // The glossary has no word for a workbook as a "volume" (整卷, 交付卷, 不进卷, 本卷, 再交卷): what a user or an administrator reads says 自动化用例 Excel, 测试执行 and 脚本合并 (issue 381).
 // Decision 262 (2026-12-18) also retired the words of RETIRED from published pack text.
-// This looks at every text file the pack publishes; the embedded copies of other skills (functions/generated) and the typed samples are not this pack's own words.
+// This looks at every text file the pack publishes; the embedded copies of other skills (functions/generated) and the typed samples are not this pack's own words, and tables/english.json repeats what the
+// functions say, theirs and those of the copies, to give each sentence its English.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,7 +11,7 @@ import { PACK_DIR, packFiles } from './pack-files.ts';
 import { assertEnglish } from './testing/english.ts';
 
 test('no text of the pack says 卷 for an Excel or for a step of the compile', async () => {
-  const own = (await packFiles()).filter((path) => /\.(ts|js|md|json)$/.test(path) && !path.startsWith('functions/generated/') && !path.startsWith('samples/'));
+  const own = (await packFiles()).filter((path) => /\.(ts|js|md|json)$/.test(path) && !path.startsWith('functions/generated/') && !path.startsWith('samples/') && path !== 'tables/english.json');
   assert.ok(own.length > 100, 'the files of the pack are listed');
   const hits = own.flatMap((path) => readFileSync(join(PACK_DIR, path), 'utf8').split('\n').flatMap((line, n) => (line.includes('卷') ? [`${path}:${n + 1}`] : [])));
   assert.deepEqual(hits, [], '卷 is not a term: say 自动化用例 Excel, 测试执行 or 脚本合并');
@@ -41,7 +42,7 @@ const BESIDE = ['recompose', 'adjudicate', 'authority', 'review', '../../skill/c
 
 test('published string literals and metadata of the pack, its stages and its skills avoid retired Chinese terms and corner quotes (decision 262)', async () => {
   const listed = (folder: string): string[] => ['pack.json', ...(JSON.parse(readFileSync(join(PACK_DIR, folder, 'pack.json'), 'utf8')) as { files: Array<{ path: string }> }).files.map(({ path }) => path)].map((path) => `${folder}/${path}`);
-  const own = ['pack.json', ...(await packFiles()), ...BESIDE.flatMap(listed)].filter((path) => /\.(ts|js|md|json)$/.test(path) && !/(?:^|\/)(?:functions\/generated|samples|examples)\//.test(path));
+  const own = ['pack.json', ...(await packFiles()), ...BESIDE.flatMap(listed)].filter((path) => /\.(ts|js|md|json)$/.test(path) && !/(?:^|\/)(?:functions\/generated|samples|examples)\/|(?:^|\/)tables\/english\.json$/.test(path));
   const hits: string[] = [], needed = new Set<string>();
   const look = (path: string, line: number, text: string, declared?: string): void => {
     let rest = text;

@@ -1,5 +1,6 @@
 // What a sandboxed function adds to its trace: a `run-function` step of type tool, the run and its time, the wait for a
 // slot, and a waiting call kept in the trace that asked. Synthetic packs in a temporary directory.
+import '../../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

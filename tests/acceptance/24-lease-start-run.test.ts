@@ -11,12 +11,12 @@ import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { INDEX } from '../../hub/runs/engine/store.ts';
-import { openBed, type Bed } from './support/hub.ts';
+import { openSmallBed, type SmallBed } from './support/hub.ts';
 import { type McpClient } from './support/mcp.ts';
 
 describe('scenario 24: start_run leases through the real Hub', () => {
   let postgres: TemporaryPostgres;
-  let bed: Bed;
+  let bed: SmallBed;
   let client: McpClient;
   let packRoot: string;
   let leases: import('../../hub/leases/service.ts').LeaseService;
@@ -47,7 +47,7 @@ export default function project(_input: unknown): unknown {
 
   before(async () => {
     postgres = await startPostgres();
-    bed = await openBed({ postgres });
+    bed = await openSmallBed({ postgres });
       packRoot = await mkdtemp(join(tmpdir(), 'circle-hub-accept-lease-'));
     leases = bed.hub.leases;
     // A minimal synthetic workflow pack with leases, written and published through the real registry.
@@ -196,7 +196,7 @@ export default function project(_input: unknown): unknown {
     assert.ok(error, 'the refusal carries its error');
       assert.equal(error.code, 'LEASE_UNAVAILABLE');
       assert.match(error.message, /meadow\/zone-1\/target-acceptance/);
-      assert.match(error.message, /最早空闲|free/i, 'the earliest free moment travels with the refusal');
+      assert.match(error.message, /free/i, 'the earliest free moment travels with the refusal');
     } finally {
       await leases.forceRelease({ keys: ['meadow/zone-1/target-acceptance'], by: 'test', reason: '场景收尾' });
     }

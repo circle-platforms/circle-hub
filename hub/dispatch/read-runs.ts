@@ -720,7 +720,7 @@ export async function readRunJobs(
   const out:RunJob[]=[];
   for(const [job,input] of jobs){
     let captured: StoredRecord<ActionBody>[] | undefined;
-    const {admin_release:_privateRelease,admin_release_missing:_privateMissing,...status}=await dispatch.status(by,job,{ onEvents: (events) => { captured = events; } });
+    const {admin_release:_privateRelease,admin_release_missing:_privateMissing,condition_readings:_privateReadings,...status}=await dispatch.status(by,job,{ onEvents: (events) => { captured = events; } });
     const history=captured ?? await records.store.findMany<ActionBody>({kind:'action',key:'dispatch.job',values:[job]});
     const prefix=history.slice(0,status.events);
     const choice=[...prefix].reverse().find(e=>e.body.detail.phase==='dispose'&&e.body.detail.disposition===status.disposition);

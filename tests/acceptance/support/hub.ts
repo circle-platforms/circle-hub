@@ -1,5 +1,5 @@
-// The acceptance bed: the real Hub assembled in-process (createTestHub of hub/server/testing-real.ts) with every pack of the
-// repository published through the real registry, the connectors' loopback stubs serving the synthetic fixtures of
+// The acceptance bed: the real Hub assembled in-process (createTestHub of hub/server/testing-real.ts) with the packs a review
+// needs, and those a test names, published through the real registry, the connectors' loopback stubs serving the synthetic fixtures of
 // tests/fixtures and of the packs' testing folders, one resource per system pack, the two products synced into roots, and a
 // reviewer the workflow packs are assigned to. Tests talk to it only through the MCP client of support/mcp.ts (and the
 // console over HTTP); records are read back through the records kit to assert what was stored.
@@ -34,8 +34,8 @@ export interface BedOptions {
   packs?: string[];
   limits?: Partial<Limits>;
   /**
-   * The repository packs to publish (default all of them). bedPacks() names the ones the bed itself uses: a test that needs
-   * no other pack passes it and saves publishing the rest.
+   * The repository packs to publish beside the ones the bed itself uses (bedPacks). A test names what it needs: publishing all of
+   * them takes three seconds more in every file, two of them for the compile workflow alone.
    */
   repositoryPacks?: string[];
 }
@@ -81,7 +81,7 @@ export async function openBed(options: BedOptions): Promise<Bed> {
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.packs === undefined ? {} : { packs: options.packs }),
     ...(options.limits === undefined ? {} : { limits: options.limits }),
-    ...(options.repositoryPacks === undefined ? {} : { repositoryPacks: options.repositoryPacks }),
+    repositoryPacks: [...new Set([...(await bedPacks()), ...(options.repositoryPacks ?? [])])],
   });
   let plmStub: StubServer | null = null;
   const clients: McpClient[] = [];
@@ -171,4 +171,35 @@ export async function openBed(options: BedOptions): Promise<Bed> {
     await hub.close();
     throw error;
   }
+}
+
+/** What the tests of a small bed use of a Bed. */
+export type SmallBed = Pick<Bed, 'hub' | 'reviewer' | 'user' | 'connect' | 'close'>;
+
+/**
+ * A Hub with users and the packs a test names, and nothing else: no product, no business system, no format skill. It starts in half a
+ * second. `packs` are directories of synthetic packs, `repositoryPacks` ids of packs of this repository; the reviewer has none of them.
+ */
+export async function openSmallBed(options: Pick<BedOptions, 'postgres' | 'packs' | 'repositoryPacks' | 'limits' | 'now'>): Promise<SmallBed> {
+  const hub = await createTestHub({ ...options, repositoryPacks: options.repositoryPacks ?? false, stubs: false, mindmapSkill: false, workbookSkill: false, xmlSkill: false, htmlSkill: false });
+  const clients: McpClient[] = [];
+  const user: Bed['user'] = async (name, packs = []) => {
+    const created = await hub.createUser(name);
+    for (const pack of packs) await hub.assignPack(created.principal, pack);
+    return created;
+  };
+  return {
+    hub,
+    user,
+    reviewer: await user('评审人'),
+    async connect(who, session) {
+      const client = await connect(hub, who.token, session);
+      clients.push(client);
+      return client;
+    },
+    async close() {
+      for (const client of clients) await client.close().catch(() => undefined);
+      await hub.close();
+    },
+  };
 }

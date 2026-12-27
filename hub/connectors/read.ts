@@ -157,6 +157,9 @@ function entryPath(path: string): string {
   return `${path.slice(0, MAX_PATH - 80)}…sha256:${sha256Hex(path)}`;
 }
 
+/** The sandbox did not run the function, or the function ran out of its time by the clock, which a busy machine brings about too. A limit of processor time is the function's own. */
+const notTheFunction = (error: unknown): error is SandboxError => error instanceof SandboxError && (error.code === 'SANDBOX_UNAVAILABLE' || error.code === 'SANDBOX_TIMEOUT' && error.detail.limit === 'time');
+
 /** Whether a failed request still shows that the source accepted the token for authentication (it answered otherwise than 401). */
 function judged(error: ConnectorError): boolean {
   const status = error.detail.status;
@@ -692,12 +695,14 @@ export class ReadEngine {
             if(state){state.failure=final;if(state.view.error)Object.assign(state.view.error,{retry_at:at,attempts});}
             const entry=entries.findLast(value=>value.key===planned.key && value.attempt===attempts);
             if(entry)entry.retry_at=at;
-            if(retries>=READ_TRANSPORT_RETRIES || delay+waited>READ_RETRY_WAIT_MS)throw final;
+            if(retries>=READ_TRANSPORT_RETRIES || delay+waited>READ_RETRY_WAIT_MS || context.signal?.aborted)throw final;
             retries++;waited+=delay;
             await (this.#o.readRetrySleep??(ms=>new Promise(resolve=>setTimeout(resolve,ms))))(delay);
+            if(context.signal?.aborted)throw final;
           }
         }
       };
+      if (context.signal?.aborted) throw new ConnectorError('READ_ABANDONED');
       if (!carries) {
         try {
           await retryAttempt(null, false);
@@ -706,7 +711,7 @@ export class ReadEngine {
         }
         return;
       }
-      const guarded = <T>(fn:()=>Promise<T>)=>runtime.gate?runtime.gate.run(fn):fn();
+      const guarded = <T>(fn:()=>Promise<T>)=>runtime.gate?runtime.gate.run(fn,context.signal):fn();
       if (auth.kind === 'static_header') {
         return guarded(async()=>{
         const credential = runtime.credential;
@@ -919,6 +924,8 @@ export class ReadEngine {
       failure = asConnectorError(error, 'STORE_FAILED');
       absent=undefined;
     }
+    // A read that was given up before it sent anything read nothing of the source: there is nothing to record of it.
+    if (failure?.code === 'READ_ABANDONED' && entries.length === 0) return { ok: false, external: subject.id, code: failure.code, reason: failure.message, manifest: null };
 
     // Whole-object absence is a determined observation, backed only by originals this read actually stored.
     const firstState=original===null?undefined:responses.get(original);
@@ -1205,7 +1212,7 @@ export class ReadEngine {
       } catch (error) {
         // A sandbox that could not run or watch the function says nothing about the function (decision 114, D05 R[3]: a reader
         // error is retried inside the service first). Pack functions have no effects, so one more call is safe.
-        if (!(error instanceof SandboxError && error.code === 'SANDBOX_UNAVAILABLE')) throw error;
+        if (!notTheFunction(error)) throw error;
         retried.first = error;
         const output = await this.#o.callFunction(target, input, kind);
         if (warnings.length < 50) warnings.push(`系统包函数 ${ref.module} 第一次没能在沙箱里运行完（${typeof error.detail.reason === 'string' ? error.detail.reason : error.code}），服务内重试一次成功`);
@@ -1216,10 +1223,10 @@ export class ReadEngine {
       const code = error instanceof SandboxError ? error.code : error instanceof RangeError ? 'INPUT_TOO_LARGE' : 'FUNCTION_ERROR';
       const reason = error instanceof SandboxError && typeof error.detail.reason === 'string' ? `，${error.detail.reason}` : '';
       const what = error instanceof SandboxError ? SANDBOX_ERRORS[error.code] : '函数调用无效';
-      const unavailable = error instanceof SandboxError && error.code === 'SANDBOX_UNAVAILABLE';
+      const unavailable = notTheFunction(error);
       const failed: ConnectorErrorCode = unavailable ? 'SANDBOX_UNAVAILABLE' : kind === 'plan' ? 'FUNCTION_FAILED' : 'PROJECTION_FAILED';
       if (unavailable && retried.first !== undefined) {
-        const earlier = typeof retried.first.detail.reason === 'string' ? retried.first.detail.reason : 'SANDBOX_UNAVAILABLE';
+        const earlier = typeof retried.first.detail.reason === 'string' ? retried.first.detail.reason : retried.first.code;
         const failure = new ConnectorError(failed, `系统包函数 ${ref.module} 两次都没能在沙箱里运行完（${code}${reason}；第一次 ${earlier}）：${what}`, { layer: 'plugin', detail: { module: ref.module, sandbox: code, attempts: 2 } });
         if (typeof error.detail.message === 'string' && error.detail.message.trim() !== '') this.#adminReasons.set(failure, this.#o.redactor.text(error.detail.message));
         throw failure;

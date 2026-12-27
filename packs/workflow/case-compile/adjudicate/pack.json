@@ -97,6 +97,11 @@
       "size": 590
     },
     {
+      "path": "tables/english.json",
+      "sha256": "c778696a3b358caa0acdfb5983b28ac2849ffaf49fc724dc385b381fcc02f561",
+      "size": 6803
+    },
+    {
       "path": "tables/quotes.json",
       "sha256": "d1b1ade026f691e4761e4a84b71642d9ff1f42b4f687156bb64d18b44710c979",
       "size": 658

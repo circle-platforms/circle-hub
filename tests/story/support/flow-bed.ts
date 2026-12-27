@@ -15,13 +15,13 @@
 // Run them all: TZ=UTC node --test tests/story/step-12-flow-*.test.ts
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach } from 'node:test';
-import { COMPILE_SKIP, closeCompileBed, openCompileBed, type CompileBed } from './compile.ts';
+import { COMPILE_SKIP, SMALL_BATCH, closeCompileBed, openCompileBed, type CompileBed } from './compile.ts';
 
-/** The story's Hub and bed: opened before the file's first test, tidied before each. A test file that imports this has these hooks. */
+/** The story's Hub and bed: opened before the file's first test, tidied before each. A test file that imports this has these hooks. A batch holds SMALL_BATCH cases here; step-12-flow-large opens a bed of its own with the published size. */
 export let bed: CompileBed;
 
 before(async () => {
-  if (!COMPILE_SKIP) bed = await openCompileBed();
+  if (!COMPILE_SKIP) bed = await openCompileBed({ batch: SMALL_BATCH });
 }, { timeout: 300_000 });
 beforeEach(async () => {
   if (!COMPILE_SKIP) await bed.tidy();

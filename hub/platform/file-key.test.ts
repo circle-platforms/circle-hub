@@ -1,3 +1,4 @@
+import '../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {mkdtemp, chmod, lstat, readdir, rename, rm, symlink, writeFile} from 'node:fs/promises';

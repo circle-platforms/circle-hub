@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { suiteTestFiles, testSuiteProblems } from '../.github/checks/test-suites.ts';
+import { localWidth } from './heavy-turn.ts';
 import { unitArguments, unitFiles, PARSER_BOUNDS, SENTINELS, classifyLanes, laneArguments, runUnitTests, sentinelConcurrency, sharedConcurrency, unitLane, unitSeconds, unitShardFiles, UNIT_MEASURED_SECONDS } from './run-unit-tests.ts';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 test('CI test partitions are disjoint and cover every unit test',()=>{
@@ -56,7 +57,7 @@ test('lanes partition the suite and keep private clusters and timing sentinels o
 test('local concurrency tracks this machine and the public partitions stay capped', () => {
   assert.equal(sharedConcurrency('regular'), 2);
   assert.equal(sharedConcurrency('parser-bounds'), 1);
-  assert.ok(sharedConcurrency('all') >= 2 && sharedConcurrency('all') <= 14);
+  assert.equal(sharedConcurrency('all'), localWidth());
   assert.equal(sentinelConcurrency('parser-bounds'), 1);
   assert.equal(sentinelConcurrency('regular'), sharedConcurrency('regular'));
   assert.equal(sentinelConcurrency('all'), 2);

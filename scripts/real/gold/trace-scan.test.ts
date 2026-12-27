@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';

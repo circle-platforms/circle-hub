@@ -171,14 +171,14 @@
     "check": "core-names-no-pack",
     "path": "contracts/src/tools.ts",
     "what": "hub-doc",
-    "reason": "Permitted by T01 (model 94, agy-1127-goal.md L229/L321): the Hub documentation skill ships with the core as its bundled skill, and the server instructions name it so that a connected client can find it (line 51)",
+    "reason": "Permitted by T01 (model 94, agy-1127-goal.md L229/L321): the Hub documentation skill ships with the core as its bundled skill, and the server instructions name it so that a connected client can find it",
     "removeWhen": "never (unless the bundled skill is found without the instructions naming it)"
   },
   {
     "check": "core-names-no-pack",
     "path": "contracts/src/tools.ts",
     "what": "hub-observability",
-    "reason": "Permitted by T01 (model 84, decision 180): the call observability skill ships with the core as its bundled method pack, and the server instructions name it so that a connected client can find it (line 38)",
+    "reason": "Permitted by T01 (model 84, decision 180): the call observability skill ships with the core as its bundled method pack, and the server instructions name it so that a connected client can find it",
     "removeWhen": "never (unless the bundled skill is found without the instructions naming it)"
   },
   {
@@ -292,6 +292,34 @@
     "what": "packs/skill/write-agent-messages",
     "reason": "The owner requested the writing skill as a Hub default on 2026-12-03. The server reads and verifies this bundled method from its release under T01.",
     "removeWhen": "when this skill is no longer bundled from packs/"
+  },
+  {
+    "check": "core-names-no-pack",
+    "path": "hub/server/english/knowledge.ts",
+    "what": "knowledge-contribution",
+    "reason": "The English of a sentence in hub/knowledge/applicability-fields.ts that names the pack (decision 407)",
+    "removeWhen": "with the exception of that sentence"
+  },
+  {
+    "check": "core-names-no-pack",
+    "path": "hub/server/english/knowledge.ts",
+    "what": "source-read",
+    "reason": "The English of a sentence in hub/knowledge/views.ts and hub/knowledge/feeding.ts that names the pack (decision 407)",
+    "removeWhen": "with the exception of that sentence"
+  },
+  {
+    "check": "core-names-no-pack",
+    "path": "hub/server/english/runs.ts",
+    "what": "criterion-review",
+    "reason": "The English of a sentence in hub/runs/engine/criterion-changes.ts that names the pack (decision 407)",
+    "removeWhen": "with the exception of that sentence"
+  },
+  {
+    "check": "core-names-no-pack",
+    "path": "hub/server/english/runs.ts",
+    "what": "source-read",
+    "reason": "The English of a sentence in hub/runs/engine/index-default.ts that names the pack (decision 407)",
+    "removeWhen": "with the exception of that sentence"
   },
   {
     "check": "doc-set",

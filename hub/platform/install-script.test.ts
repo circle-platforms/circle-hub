@@ -163,6 +163,7 @@ test('a Linux dry run plans the service account, lingering, the sandbox tools, t
   assert.match(out, /CIRCLE_HUB_ALLOWED_HOSTS=192\.0\.2\.20,hub\.example/);
   assert.match(out, /--https-port 7443 --https-host 192\.0\.2\.20/);
   assert.match(out, /https:\/\/192\.0\.2\.20:7443\/console\//);
+  assert.match(out, /首次在浏览器打开和首次在 Circle 连接各确认一次即可/, 'the closing words say what to expect of the certificate on an internal address too');
   assert.doesNotMatch(out, /部署定义样例：/);
   assert.doesNotMatch(out, /下一步：circle-hub apply/);
 });

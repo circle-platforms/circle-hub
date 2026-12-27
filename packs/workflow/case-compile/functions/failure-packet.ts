@@ -23,9 +23,9 @@ export interface PacketExcerpt { id: string; kind: 'verbatim'; source: PacketSou
 /**
  * text: what the check looks for, as the plan has it. late: the command whose reply the check was given instead of its own, where the readings of a host run one command behind. step is the place of the check in the runner log; command is the
  * call of the plan whose output the check reads, or null where that is not established, and call its number there. An executor_check is none of the plan: the executor records a failure of its own as a check that failed.
- * found: for a check that counts or wants a number, what that output has of it.
+ * found: for a check that counts or wants a number, what that output has of it. read: where a session has the reply that the check was given.
  */
-export interface PacketFailedCheck { id: string; lines: number[]; step: number | null; check: LoggedCheck['check'] | 'expected_count_differs' | 'executor_check'; text: string; command: string | null; call?: string; marker: string; excerpt: string; late?: string; found?: Found }
+export interface PacketFailedCheck { id: string; lines: number[]; step: number | null; check: LoggedCheck['check'] | 'expected_count_differs' | 'executor_check'; text: string; command: string | null; call?: string; marker: string; excerpt: string; late?: string; found?: Found; read?: { excerpt: string; from_line: number; to_line: number } }
 /** names: the names of 64 characters and more in it, with their measured length. */
 export interface PacketRejection { kind: 'verdict'; source: 'syntax_rejected' | 'execution_refused'; session?: string; command: string; reply?: string[]; names?: LongName[] }
 export interface PacketCommand { id: string; kind: 'reference'; command: string; path: string; text: string }
@@ -74,6 +74,8 @@ export interface FailurePacketInput {
   sent?: PlanSent | null;
   /** What the sessions have of what the checks of the plan count, or of the numbers they want, by the call that each reads. */
   counted?: ReadonlyArray<{ number: string; check: LooksFor; found: Found }>;
+  /** Where the sessions have the replies that the failed checks were given, by the numbers of these in the log (failedReplies of last-round.ts). */
+  replies?: ReadonlyArray<{ n: number; file: string; from_line: number; to_line: number }>;
   /** The texts that plan brought to the test hosts, and its calls to the devices with their replies. */
   programs?: readonly HostProgram[];
   device_calls?: readonly DeviceCall[];
@@ -311,8 +313,8 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
     declared = found.declared;
     excerpts.push(whole(logName, input.log, beginningMissing(input.log.text)));
     for (const c of found.checks) {
-      const read = checkedStep(c, input.sent), stood = foundFor(c, read, input);
-      failed_checks.push({ id: 'F' + c.n, lines: c.lines, step: c.step, check: kindOf(c, input.sent), text: lookedFor(c, input.sent), command: input.sent ? read?.command ?? null : c.command && c.on ? c.on + ': ' + c.command : c.command, ...(read?.number === undefined ? {} : { call: read.number }), marker: c.marker, excerpt: logName, ...(c.late === undefined ? {} : { late: c.late }), ...(stood ? { found: stood } : {}) });
+      const read = checkedStep(c, input.sent), stood = foundFor(c, read, input), reply = input.replies?.find(({ n }) => n === c.n), session = sessionNames[input.sessions.findIndex(({ file }) => file === reply?.file)];
+      failed_checks.push({ id: 'F' + c.n, lines: c.lines, step: c.step, check: kindOf(c, input.sent), text: lookedFor(c, input.sent), command: input.sent ? read?.command ?? null : c.command && c.on ? c.on + ': ' + c.command : c.command, ...(read?.number === undefined ? {} : { call: read.number }), marker: c.marker, excerpt: logName, ...(c.late === undefined ? {} : { late: c.late }), ...(stood ? { found: stood } : {}), ...(reply && session !== undefined ? { read: { excerpt: session, from_line: reply.from_line, to_line: reply.to_line } } : {}) });
     }
     looks = lookedForIn(failed_checks, found.checks, input.sent, linesOf(input.log.text));
     if (declared !== null && declared !== found.checks.length) unknown.push('the log declares ' + declared + ' failed check points and ' + found.checks.length + ' are marked in it');
@@ -360,13 +362,14 @@ export const withoutPacked = (line: string): string => line.replace(/\bprintf %s
 export const lineSaid = (line: string): string => line.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ?/, '').trimEnd();
 const PEERS = 3;
 const peers = (rows: readonly PacketPeer[]): string => rows.slice(0, PEERS).map((row) => row.case + ' (' + row.log + ')').join(', ') + (rows.length > PEERS ? ' and ' + (rows.length - PEERS) + ' more' : '');
+export const WHAT_A_CHECK_READS = 'A check reads the whole answer of its step, also a part that was not returned.';
 /**
  * What a reader of device output has to know of the run it comes from. A loop that one case left on a test host sent requests for a day: ten analysts took them for those of their own case,
  * and one took a row of it for a defect of the device: it came from the host of that case, whose own output did not name its port. No output says for certain whose a request is, so what can stand in it is said.
  */
 export const HOW_A_ROUND_RUNS: readonly string[] = [
   '- The cases run one after another on the same devices and test hosts. What a shell command put into the background on a host goes on after its case until it ends or is stopped, and its connections and requests can stand in the outputs of later cases.',
-  '- A check reads the whole answer of its step, also a part that was not returned.'];
+  `- ${WHAT_A_CHECK_READS}`];
 /**
  * What the writer of a plan needs of that. The connections of other cases are for one who explains an output: told of them, three writers of one compile built counts, ports and filters against rows that
  * none of 430 logs has.
@@ -417,6 +420,32 @@ export function printedLines(file: string, text: string, sent: ReadonlySet<strin
     out.push(!entry && !own && at > banner && (said.trim() === '' ? out.at(-1) === true : /[^\s#]/.test(said) && !PROMPTED.test(said) && !sent.has(searched(said)) && !(at === 0 && ofOneStep(file))));
   }
   return out;
+}
+/**
+ * What the failed checks of a run were given: the text that the log prints under each, and that reply where a session has it. The log can come back without the place where a check failed: in 7 of 261 failed runs only its end named one, and the session had the whole output (2026-12-26).
+ * log: the text of the log. replies: the lines of a session, with its text.
+ */
+export function failedOutputs(log: string, replies: ReadonlyArray<{ text: string; from_line: number; to_line: number }>): string[] {
+  const lines = linesOf(log);
+  return [...failedChecksOfLog(log).checks.map((check) => searchedText(lines, check.lines[0]!).join('\n')), ...replies.map((one) => linesAsWritten(one.text, one.from_line, one.to_line))];
+}
+/** The same for the run that a packet is of. */
+export function outputsOf(packet: FailurePacket): string[] {
+  const textOf = (is: (one: PacketExcerpt) => boolean): string => packet.excerpts.find(is)?.text ?? '';
+  return failedOutputs(textOf((one) => one.source.file === packet.checks.counted_from), packet.failed_checks.flatMap(({ read }) => (read ? [{ ...read, text: textOf((one) => one.id === read.excerpt) }] : [])));
+}
+/** The words of a text without the times of a log and without control codes, with one blank for any run of them, so that a line that is broken in one file reads as in the other. */
+const words = (text: string): string => ` ${linesOf(text).map(lineSaid).join(' ').replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim()} `;
+/** What the executor says of a script beside its output, in the log in other words than in the session: how it ended, and that only the end of a long output is there. */
+const OF_SCRIPT = /^ \[(?:.+, call (?:\d+-)?[0-9a-f]{8}|the last \d+ characters|脚本[^\]]*)\] $/;
+/**
+ * Why a passage that a finding gives as what shows the function at work (`in_force`) shows nothing of the kind: all of its lines, but for what the executor says of a script, stand in the output that the finding gives as the answer of the device (`actual`), or in one that a failed
+ * check of the run was given (`outputs`), whichever file it was taken from. Null where some line stands in neither. A client could not connect, and its error was given as both (matrix row 761).
+ */
+export function notAtWork(in_force: string, actual: string, outputs: readonly string[]): string | null {
+  const all = linesOf(in_force).map(words).filter((line) => /[\p{L}\p{N}]/u.test(line)), own = all.filter((line) => !OF_SCRIPT.test(line)), failed = outputs.map(words);
+  const stands = (texts: readonly string[]): boolean => all.length > 0 && (own.length ? own : all).every((line) => texts.some((one) => one.includes(line)));
+  return stands([words(actual)]) ? 'is the output that it also gives as actual, and what failed does not show the function at work' : stands([words(actual), ...failed]) ? 'is the output that a failed check read, and what failed does not show the function at work' : null;
 }
 /**
  * The passage a conclusion names as its evidence: lines of an output file of the run, by the name the task gives it or by its path. The program takes

@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-review",
-  "version": "1.1.33",
+  "version": "1.1.34",
   "kind": "workflow",
   "title": "测试脑图评审（初评）",
   "description": "按团队的评审方法（test-list-review）初评一份测试脑图：Hub 判定字面问题、命令与目录、引文与位置，模型写七类评审发现和 P0-P7 等级；结论由复核工作流 case-review-verify 独立复核",
@@ -13,8 +13,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "de3207d447bf8f3d06eff08d7eea9a844ed3a23d0e97fd86519339ea867dd6a5",
-      "size": 8478
+      "sha256": "9c2880cec7fe72e9862b05bb5c243db2b1749973060760e3629d68f2aec42b03",
+      "size": 8575
     },
     {
       "path": "checks.json",
@@ -53,8 +53,8 @@
     },
     {
       "path": "functions/expected-sources.ts",
-      "sha256": "ce5949f97b9aacb4ddb53b768412e5d44984209668be7f0fec9d5eb8a07f7b45",
-      "size": 13451
+      "sha256": "c5d4bda096020eb7b2bed9a5c5b753dbd3e6a1e16a7aef84ca74bc02ee7fcc8e",
+      "size": 13452
     },
     {
       "path": "functions/expected.ts",
@@ -73,8 +73,8 @@
     },
     {
       "path": "functions/lines.ts",
-      "sha256": "23e60be80031d29d4892b4ffaf8b111a3418a90a189ce96bfafae7387b36f48d",
-      "size": 2865
+      "sha256": "ac78efd2aa57caee2c6542843cfc3db4f8aa3b86bc9a51ec3d0a3fed670ea6cf",
+      "size": 3092
     },
     {
       "path": "functions/project.ts",
@@ -318,13 +318,18 @@
     },
     {
       "path": "tables/codes.json",
-      "sha256": "3235596e84044af1b1c89be49441b756814e072b438720ff700783ca7debe7f2",
+      "sha256": "7ba352559794fea78f4b831a9122bd99e8aa65b46eed385bc845cb28976f90b9",
       "size": 13294
     },
     {
       "path": "tables/command-claims.json",
       "sha256": "32cf2962088c5122fb6ac1258677ecf770a09d396723039b4f49a452f35ab0ac",
       "size": 1288
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "2574b49559c1bb4721984f8241269f38d43cc5c5a386d4a5c511cfb187dabe07",
+      "size": 53263
     },
     {
       "path": "tables/findings-quotes.json",

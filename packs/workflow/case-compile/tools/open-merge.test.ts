@@ -35,6 +35,8 @@ async function world(openExtra: Record<string, unknown> = {}) {
   return dir;
 }
 const ids = ['990000000000000001', '990000000000000002', '990000000000000009'];
+/** A specification that the plan run of a compile is bound to. */
+const SPEC = { reference: 'src:' + '6'.repeat(64), artifact: '7'.repeat(64) }, BOUND = { ...SPEC, slot: 'evidence', role: 'expected', media_type: 'text/markdown; charset=utf-8' };
 function makeDeps(answers: { plan: string; merge: string }, parameters: Record<string, unknown> = { exclude: [ids[2]] }, references = false, lateResult?: string, sourceResult?: string) {
   const calls: Array<{ fn: string; run?: string; timeoutSec?: number }> = [];
   let n = 0;
@@ -55,7 +57,7 @@ function makeDeps(answers: { plan: string; merge: string }, parameters: Record<s
         { slot: 'inventory', reference: 'src:' + '3'.repeat(64), external: 'doc:doc:bed-topology@' + '3'.repeat(64) },
         { slot: 'profile', reference: 'src:' + '4'.repeat(64), external: 'doc:doc:runtime-profile@' + '4'.repeat(64) },
         { slot: 'recomposition_run', reference: 'rec:' + 'a'.repeat(64) },
-        ...(sourceResult ? [{ slot: 'recomposition_result', reference: sourceResult }] : []),
+        ...(sourceResult ? [{ slot: 'recomposition_result', reference: sourceResult }] : []), BOUND,
       ].map((source) => references ? { slot: source.slot, reference: source.reference } : source) }));
       await writeFile(join(input.out, 'result.json'), '{}'); await writeFile(join(input.out, 'submission.json'), '{}');
       if (lateResult) await writeFile(join(input.out, 'late.json'), JSON.stringify({ schema: 'run-late@1', run: PLAN, resolved_at: '2026-01-01T00:00:00.000Z', late: { inputs: [{ slot: 'recomposition_result', run: RECOMPOSE, reference: lateResult }], refresh: null }, items: [] }));
@@ -66,7 +68,6 @@ function makeDeps(answers: { plan: string; merge: string }, parameters: Record<s
       await writeFile(input.outPath, WORKBOOK);
       return { sha256: DIGEST, items: 2, warnings: [] } as unknown as Awaited<ReturnType<NonNullable<OpenMergeDeps['generateWorkbook']>>>;
     },
-    readRun: async (_origin, _bearer, run) => { calls.push({ fn: 'readRun', run }); throw new Error('synthetic: the run cannot be read'); },
   };
   return { deps, calls };
 }
@@ -142,18 +143,19 @@ test('segmented merge executes one bounded step per call using AIP-151 LRO and m
   const s3 = await step(dir, h.connect, d.deps);
   assert.deepEqual([s3.code, s3.json.done, s3.json.metadata.step, s3.json.metadata.merge_run], [0, false, 'start_merge_run', MERGE]);
   const persisted = JSON.parse(await readFile(join(dir, 'merge', 'merge-state.json'), 'utf8'));
-  assert.deepEqual([persisted.schema, persisted.merge_run, persisted.step], [MERGE_STATE_SCHEMA, MERGE, 'submit_merge']);
+  assert.deepEqual([persisted.schema, persisted.merge_run, persisted.step, persisted.plans], [MERGE_STATE_SCHEMA, MERGE, 'submit_merge', 'plans'], 'with the collection that its workbook was made from');
+  assert.ok(Math.abs(Date.now() - Date.parse(persisted.opened_at)) < 60_000, 'and when its run was opened');
 
   const s4 = await step(dir, h.connect, d.deps);
   assert.deepEqual([s4.code, s4.json.done, s4.json.metadata.step], [0, true, 'done']);
-  assert.deepEqual(s4.json.response, { schema: 'open-merge@1', plan_run: PLAN, merge_run: MERGE, workbook: 'src:' + DIGEST, xlsx: join('merge', 'case.xlsx'), items: 2 });
+  assert.deepEqual(s4.json.response, { schema: 'open-merge@1', plan_run: PLAN, merge_run: MERGE, workbook: 'src:' + DIGEST, xlsx: join('merge', 'case.xlsx'), items: 2, plans: 'plans', opened_at: persisted.opened_at });
   assert.deepEqual(d.calls.map((c) => `${c.fn}:${c.run ?? ''}`), [`submitPlans:${PLAN}`, `fetchRun:${PLAN}`, 'generateWorkbook:', `submitPlans:${MERGE}`]);
   assert.deepEqual(h.calls[1]!.args.parameters, { exclude: ['990000000000000009'], plan_run: PLAN });
   const start = h.calls[1]!.args as { inputs: Record<string, unknown> } & Record<string, unknown>;
   assert.deepEqual([start.pack, start.product, start.build, start.predecessor, start.version], ['case-compile', 'widget', 'Fixture_Build_A', PLAN, undefined], 'product and build beside the pack, no version line of its own');
   assert.deepEqual(start.inputs, {
     subject: { external: 'agile:mindmap:900001' }, contract: { external: 'doc:doc:runner-contract@' + '2'.repeat(64) }, inventory: { external: 'doc:doc:bed-topology@' + '3'.repeat(64) }, profile: { external: 'doc:doc:runtime-profile@' + '4'.repeat(64) },
-    recomposition_run: { reference: 'rec:' + 'a'.repeat(64) }, recomposition_result: { run: RECOMPOSE }, plan_result: { run: PLAN }, workbook: { reference: 'src:' + DIGEST },
+    recomposition_run: { reference: 'rec:' + 'a'.repeat(64) }, recomposition_result: { run: RECOMPOSE }, plan_result: { run: PLAN }, workbook: { reference: 'src:' + DIGEST }, evidence: [SPEC],
   }, 'the documents are the revisions the plan run froze, not the names alone; only the mind map loses its revision');
 
   const idempotent = await step(dir, h.connect, d.deps);
@@ -271,18 +273,17 @@ test('what is not satisfied is read from every partition of the answer; the work
   assert.equal(unsatisfied(envelope).refused.length, 3);
 });
 
-// The answer to a hand-in has the codes of the checks (Prefer: return=minimal). What a check says to a model stands in the result of the run, beside the place.
-test('a refusal has the English of its check and the place in the plan for the next writer, from the result the Hub keeps, and where that cannot be read the code', async () => {
-  const minimal = (rows: unknown[]) => `合成答复\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', item_statuses: rows })}`, words = '合成：命令不在命令树里';
-  const plan = minimal([{ item: 'doc:1', disposition: 'accepted', requirements: [{ requirement: 'commands_known', status: 'satisfied' }] }, { item: 'doc:2', disposition: 'pending', requirements: [
-    { requirement: 'commands_known', status: 'unsatisfied', statements: [{ text: words, verdict: 'fail', code: 'unknown_command' }] }, { requirement: 'workbook_verified', status: 'pending' }] }]);
-  const kept = { schema: 'run-export@1', run: { run: PLAN }, result: { run: PLAN, partitions: { pending: [{ item: 'doc:2', requirements: [{ requirement: 'commands_known', status: 'unsatisfied', claims: [
-    { pointer: '/steps/0', statement: { verdict: 'pass', data: { english: 'This command is known.' } } }, { pointer: '/steps/3', statement: { text: words, verdict: 'fail', code: 'unknown_command', data: { english: 'No command of the tree begins with "widget init".' } } }] }] }] } } };
-  const refusal = async (readRun: OpenMergeDeps['readRun']) => (await step(await world(), hub({}).connect, { ...makeDeps({ plan, merge: '' }).deps, readRun })).json.error.cases;
-  const row = { item: 'doc:2', requirement: 'commands_known', words };
-  assert.deepEqual(await refusal(async (_origin, _bearer, run) => { assert.equal(run, PLAN); return Buffer.from(JSON.stringify(kept)); }), [{ ...row, english: 'commands_known: /steps/3: No command of the tree begins with "widget init".' }]);
-  assert.deepEqual(await refusal(async () => { throw new Error('synthetic: 503'); }), [{ ...row, english: 'commands_known: unknown_command' }]);
-  assert.deepEqual(await refusal(async () => Buffer.from(JSON.stringify({ ...kept, result: { ...kept.result, run: MERGE } }))), [{ ...row, english: 'commands_known: unknown_command' }], 'the result of another run says nothing of this one');
+// The answer to a hand-in (Prefer: return=minimal) has what a check says to a model, and the place, beside the Chinese. A check of an older pack may have no English: then its code is told.
+test('a refusal has the English of its check and the place in the plan for the next writer, and the code where the check has no English', async () => {
+  const words = '合成：命令不在命令树里', row = { item: 'doc:2', requirement: 'commands_known', words };
+  const refusal = async (statement: Record<string, unknown>) => {
+    const rows = [{ item: 'doc:1', disposition: 'accepted', requirements: [{ requirement: 'commands_known', status: 'satisfied' }] }, { item: 'doc:2', disposition: 'pending', requirements: [
+      { requirement: 'commands_known', status: 'unsatisfied', statements: [{ text: words, verdict: 'fail', code: 'unknown_command', ...statement }] }, { requirement: 'workbook_verified', status: 'pending' }] }];
+    const plan = `合成答复\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', item_statuses: rows })}`;
+    return (await step(await world(), hub({}).connect, makeDeps({ plan, merge: '' }).deps)).json.error.cases;
+  };
+  assert.deepEqual(await refusal({ english: 'No command of the tree begins with it.', pointer: '/steps/3' }), [{ ...row, english: 'commands_known: /steps/3: No command of the tree begins with it.' }]);
+  assert.deepEqual(await refusal({}), [{ ...row, english: 'commands_known: unknown_command' }]);
 });
 
 // The third batch of a real compile on 2026-12-23: the Hub took the workbook of 24 cases and the function that builds what is checked broke for every one of them. The words and the shape are those of its answer.
@@ -391,13 +392,15 @@ test('a part of a batch that was taken apart is merged in runs that have its cas
   await writeBatchRuns(join(dir, 'open-compile.json'), new Map([[2, runs]]));
   const read: string[] = [], started: Array<Record<string, unknown>> = [], { deps } = makeDeps({ plan: '', merge: answerOf(ROWS('pending')) });
   deps.retry = { fetch: async (url) => { read.push(String(url).split('/run-export/')[1]!); return new Response(JSON.stringify({ schema: 'run-export@1', run: { run: PLAN, parameters: { exclude: [all[0]] }, sources: [
-    { slot: 'subject', reference: 'src:' + compileMindmap(all).sha256 }, ...['contract', 'inventory', 'profile'].map((slot, n) => ({ slot, reference: 'src:' + String(n + 2).repeat(64) })), { slot: 'recomposition_run', reference: 'rec:' + 'a'.repeat(64) },
+    { slot: 'subject', reference: 'src:' + compileMindmap(all).sha256 }, ...['contract', 'inventory', 'profile'].map((slot, n) => ({ slot, reference: 'src:' + String(n + 2).repeat(64) })), { slot: 'recomposition_run', reference: 'rec:' + 'a'.repeat(64) }, BOUND,
   ] } })); } };
-  const call: CallTool = async (name, args) => { assert.equal(name, 'start_run'); started.push({ parameters: args.parameters, predecessor: args.predecessor, cases: (project(args) as Array<{ fields: { autoid: string } }>).map((item) => item.fields.autoid) }); return said({ call_result: 'ok', record: 'rec:' + 'c'.repeat(64), run: { run: MERGE, items: [] } }); };
+  const evidence: unknown[] = [];
+  const call: CallTool = async (name, args) => { assert.equal(name, 'start_run'); evidence.push((args.inputs as Record<string, unknown>).evidence); started.push({ parameters: args.parameters, predecessor: args.predecessor, cases: (project(args) as Array<{ fields: { autoid: string } }>).map((item) => item.fields.autoid) }); return said({ call_result: 'ok', record: 'rec:' + 'c'.repeat(64), run: { run: MERGE, items: [] } }); };
   const opened = await step(dir, () => call, deps, undefined, ['--batch', '3']);
   assert.deepEqual([opened.code, opened.json.metadata.step, opened.json.metadata.batch_plan_run], [0, 'start_plan_run', MERGE], opened.err);
   assert.deepEqual(started, [{ parameters: { exclude: [all[0], ...second.slice(4)], batch: 2 }, predecessor: PLAN, cases: part }], 'the Hub knows the batch by its own number, and projects the cases of the part alone');
   assert.deepEqual(read, [`${PLAN}/run`], 'the run the batch was given has all its cases and is not asked for');
+  assert.deepEqual(evidence, [[SPEC]], 'its plans can quote the specifications of the plan run that they were checked against');
   // The directory lacks the plan of the case that left the round. It is of another part.
   assert.equal((await step(dir, () => call, deps, undefined, ['--batch', '3'])).json.metadata.next_step, 'build_and_upload_workbook');
 
@@ -408,7 +411,8 @@ test('a part of a batch that was taken apart is merged in runs that have its cas
   const begun = await step(early, () => call, deps, undefined, given);
   assert.deepEqual([begun.code, begun.json.metadata.step, started.at(-1)], [0, 'start_plan_run', { parameters: { exclude: [all[0], ...late], batch: 2 }, predecessor: PLAN, cases: second.slice(0, 3) }], begun.err);
   assert.equal((await step(early, () => call, deps, undefined, given)).json.metadata.next_step, 'build_and_upload_workbook');
-  assert.deepEqual(JSON.parse(await readFile(join(early, 'merge', 'merge-state.json'), 'utf8')).without, late, 'a launch that goes on with the merge finds them there');
+  const kept = JSON.parse(await readFile(join(early, 'merge', 'merge-state.json'), 'utf8'));
+  assert.deepEqual([kept.without, kept.plans], [late, 'plans'], 'a launch that goes on with the merge finds them there');
   for (const [words, said] of [[['--batch', '2', '--without', all[1]!], /不在第 2 批里/], [['--batch', '2', '--without', second.join(',')], /全部用例/], [['--without', late[0]!], /--without/]] as Array<[string[], RegExp]>) {
     const refused = await step(await world({ batches: [{ batch: 1, total: 2, cases: all.slice(0, 24) }, { batch: 2, total: 2, cases: second }], items: 30 }), () => call, deps, undefined, words);
     assert.equal(refused.code, SYSEXITS.EX_USAGE); assert.match(refused.err + JSON.stringify(refused.json ?? ''), said);
@@ -434,6 +438,19 @@ test('the plans of a round that has another booking than its plan run was opened
     if (words.length) continue;
     for (const next of ['build_and_upload_workbook', 'start_merge_run', 'submit_merge']) assert.equal((await step(dir, () => call, d.deps)).json.metadata.next_step, next);
     assert.deepEqual([came(), d.calls.map((c) => c.run).filter(Boolean)], [[[NEW, PLAN], [JUDGED, PLAN]], [JUDGED, JUDGED]]);
+  }
+});
+
+test('the only workbook of a compile that is merged anew is judged in a plan run of its own where a merge run follows that of the compile, and in that one where none does', async () => {
+  const JUDGED = 'run_01judgedjudgedjudgedjud0', sources = [{ slot: 'subject', external: 'agile:mindmap:900001' }, ...['runner-contract', 'bed-topology', 'runtime-profile'].map((name, n) => ({ slot: ['contract', 'inventory', 'profile'][n], external: `doc:doc:${name}@${String(n + 2).repeat(64)}` })), { slot: 'recomposition_run', reference: 'rec:' + 'a'.repeat(64) }];
+  for (const [before, successors, own] of [['merge-1', [MERGE], true], ['merge-1', [], false], ['notes', [MERGE], false]] as const) {
+    const dir = await world(), d = makeDeps({ plan: answerOf(ROWS('pending')), merge: answerOf(ROWS('satisfied')) }), starts: Array<Record<string, unknown>> = [], asked: string[] = [];
+    await mkdir(join(dir, before));
+    const call: CallTool = async (_name, args) => { starts.push(args); return said({ call_result: 'ok', record: 'rec:' + 'c'.repeat(64), run: { run: JUDGED, items: [] } }); };
+    d.deps.retry = { fetch: async (url) => { const [run, what] = String(url).split('/run-export/')[1]!.split('/') as [string, string]; asked.push(what); return new Response(JSON.stringify(what === 'successors' ? { schema: 'run-successors@1', run, successors } : { schema: 'run-export@1', run: { run, parameters: {}, sources } })); } };
+    const begun = await step(dir, () => call, d.deps);
+    assert.ok(begun.json, begun.err);
+    assert.deepEqual([begun.json.metadata.step, starts.map((args) => [args.predecessor, args.knowledge_of]), asked.includes('successors')], [own ? 'start_plan_run' : 'submit_plan', own ? [[PLAN, PLAN]] : [], before === 'merge-1'], before + successors.length);
   }
 });
 

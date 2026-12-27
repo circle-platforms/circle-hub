@@ -26,6 +26,7 @@ import { createDecipheriv } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { sharedValidator } from '../../../hub/testing/shared-validator.ts';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../../../hub/server/app.ts';
 import type { TestHub, TestUser, ToolCallResult } from '../../../hub/server/testing-real.ts';
@@ -172,7 +173,7 @@ export async function takenAt(credential: Credential): Promise<boolean> {
 export async function actingWith(credential: Credential): Promise<McpClient> {
   const hub = {
     async client(token: string) {
-      const client = new Client({ name: 'synthetic-bot-host', version: '0.0.0' });
+      const client = new Client({ name: 'synthetic-bot-host', version: '0.0.0' }, sharedValidator);
       await client.connect(new StreamableHTTPClientTransport(new URL(credential.url), { requestInit: { headers: { authorization: 'Bearer ' + token } } }));
       await client.listTools();
       return {
@@ -284,7 +285,7 @@ export function openedWith(key: Buffer, envelope: Envelope): unknown {
   return JSON.parse(Buffer.concat([decipher.update(Buffer.from(envelope.ciphertext, 'base64url')), decipher.final()]).toString('utf8'));
 }
 
-/** Places only the administrator reads, beyond the ones whereItAppears of support/bot.ts reads: the page that manages the bot, the member's page, the exported call log. */
+/** Places only the administrator reads, beyond the ones everyPlace of support/bot.ts reads: the page that manages the bot, the member's page, the exported call log. */
 export async function placesOfTheAdministrator(story: StoryHub, member: Pick<TestUser, 'user'>): Promise<Record<string, string>> {
   const admin = await story.console();
   const places: Record<string, string> = {};

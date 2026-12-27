@@ -19,10 +19,14 @@ test('member capabilities union assignments without leaking installed or other-t
   await records.authorizations.assignResource(admin, 'assigned-resource', one.id);
   const seen: string[] = [];
   const sources: MemberCapabilitySources = {
-    publicWorkflowIds: async () => ['assigned-workflow', 'unassigned-workflow', 'unassigned-workflow'],
-    canUsePack: async (by, pack) => {
+    unassignedWorkflows: async by => {
+      const assigned = await records.authorizations.packsFor(by.id);
+      return ['assigned-workflow', 'unassigned-workflow', 'unassigned-workflow'].filter(id => !assigned.includes(id));
+    },
+    usablePacks: async (by, packs) => {
       assert.equal(requestPermissions(by.id)?.principalId, by.id, 'projection uses the target request snapshot');
-      return pack === 'generic-skill' || await records.authorizations.canUse(by.id, pack);
+      const assigned = await records.authorizations.packsFor(by.id);
+      return new Set(packs.filter(pack => pack === 'generic-skill' || assigned.includes(pack)));
     },
     packs: async by => { seen.push(by.id); return [
       { id: 'assigned-workflow', version: '1.0.0', title: '可用工作流', kind: 'workflow' },

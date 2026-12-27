@@ -48,6 +48,28 @@ test('the writer\'s brief lists no inverse for a command of a level outside the 
  assert.equal(buildNamedCommandEntry('/commands/fetch',knowledge,policyOf({...policy,configuration_access:undefined})!,null).inverse.kind,'prefix_rule');
 });
 
+test('the brief, the look-up and the check of a plan agree on which command owes no undo: one that is never sent, one that the product says leaves nothing behind, and one whose pair wants more than it says',async()=>{
+ const {verifyCommands}=await import('../../../skill/command-tools/api.ts'),{proposedInverses}=await import('./command-obligations.ts'),{destructiveHit}=await import('./runtime-contract.ts');
+ const text=(name:string)=>({name,type:'string',native_type:{name:'STRING',declaration:'src:'+ROOT+'/xml@1/x/arg',grammar:'famx-command-tree@2'}}),heads:Array<[string,number]>=[['wipe',1],['note',1],['pool',1],['no pool',1],['link on',2],['link off',1],['trap on',1],['trap off',1]];
+ const nodes=new Map<string,any>([['/commands',{path:'/commands',name:'commands',children:[],entries:[]}]]);
+ for(const [line,count] of heads){const words=line.split(' ');words.forEach((word,at)=>{const path='/commands/'+words.slice(0,at+1).join('/'),up=nodes.get(at?'/commands/'+words.slice(0,at).join('/'):'/commands');if(!nodes.has(path)){nodes.set(path,{path,name:word,children:[],entries:[]});up.children.push({name:word,path});}});
+  const entry=definition(words,'DEMO_LEVEL_CONFIG',String(nodes.size%10));entry.data.signatures[0]!.params=Array.from({length:count},(_,i)=>text('arg'+(i+1)));nodes.get('/commands/'+words.join('/')).entries.push(entry);}
+ const tree=lockedTree([{schema:'run-knowledge@1',run:'run_1',root:ROOT,nodes:nodes.size,entries:heads.length},...nodes.values()],{run:'run_1',root:ROOT}) as Exclude<ReturnType<typeof lockedTree>,string>;
+ const full={...policy,no_undo:[{command_prefix:'/commands/note',source:'合成手册：只写一条记录'}],inverse_alternatives:[['on','off']]},destructive={source:'fixture',sha256:'e'.repeat(64),exact:['/commands/wipe'],prefixes:[],segments:[]};
+ const knowledge:BriefKnowledge={root:ROOT,nodes,lines:new Map()},raw={root:ROOT,entries:[...nodes.values()].flatMap(node=>node.entries.map((entry:any)=>({words:entry.data.words,signatures:entry.data.signatures,reference:entry.reference}))),policy:full};
+ const brief=(line:string)=>buildNamedCommandEntry('/commands/'+line.replaceAll(' ','/'),knowledge,policyOf(full),null,{destructive}).inverse;
+ const told=(line:string,...args:string[])=>verifyCommands({tree,run:{run:'run_1',root:ROOT,command_policy:full},cleared:[],destructive},[[line,...args].join(' ')])[0]!.undo,asked=(line:string,...args:string[])=>proposedInverses([{object:'dut',line:[line,...args].join(' '),pointer:'/steps/0',cleanup:false}],raw,undefined,undefined,path=>destructiveHit({destructive},path)!==null).get('/steps/0');
+ assert.deepEqual([brief('wipe').kind,brief('note').kind,brief('pool').kind,brief('trap on').kind],['never_sent','nothing_to_undo','prefix_rule','paired_sibling']);
+ assert.equal(brief('wipe').detail,'the contract declares the command destructive: it is not sent, and a plan with it is refused');
+ assert.equal(brief('note').detail,'the product declares that it leaves nothing to undo: 合成手册：只写一条记录');
+ for(const line of ['wipe','note'])assert.deepEqual([told(line,'"a"').kind,told(line,'"a"').note,asked(line,'"a"')],['none_needed',brief(line).detail,undefined],line);
+ // The other side of the pair wants a second argument, which "link off h1" does not say.
+ assert.match(brief('link off').detail,/^Product-declared mutually inverse pair on\/off: the sibling command takes more arguments than this one has, so a plan has to give it with all of them in manual_cleanup_blocks, with cleanup_mode "manual", unless the command takes back what the plan has set before$/);
+ assert.ok('no_undo' in asked('link off','"h1"')!&&told('link off','"h1"').candidates.every(one=>!one.in_tree));
+ assert.deepEqual([(asked('link on','"h1"','"p"') as {path:string}).path,told('link on','"h1"','"p"').candidates[0]!.line],['/commands/link/off','link off "h1"']);
+ assert.match(brief('link on').detail,/^Product-declared mutually inverse pair on\/off: sibling command$/);
+});
+
 test('plan lowering is told which device lines write configuration, from the locked tree',()=>{
  const tree=lockedTree([
   {schema:'run-knowledge@1',run:'run_1',root:ROOT,nodes:3,entries:2},

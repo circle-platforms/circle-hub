@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "agile-platform",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "kind": "system",
   "title": "敏捷测试平台（系统包）",
   "description": "敏捷测试平台的只读系统包：根、子树（一次读全部配置的根）、脑图文档（content 与 meta）和配置根里文档的清单（关键词检索已退役：不打分、不选文档、不读正文）；登录换令牌，失败不重试",
@@ -13,8 +13,13 @@
     },
     {
       "path": "system.json",
-      "sha256": "0bada453c8bf96522896b8aeade5808a3e674cdb01488b4dc9f1cd45fd64b7b5",
+      "sha256": "886e505dda6576cc91d2ad49f447ef7b723084600d49464aef610e46be4319b7",
       "size": 5231
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "5cb1c19fc2c4a5b3da0115b05a2c1c31ad19cdfb2aa421ada812a1603809fcb9",
+      "size": 8943
     }
   ]
 }

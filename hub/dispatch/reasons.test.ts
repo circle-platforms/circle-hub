@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { canonicalBytes, sha256Hex } from '../records/api.ts';
-import { BOOKING_NEXT, releaseMissingFacts, reportMissingFacts, statusDiagnostics } from './reasons.ts';
+import { BOOKING_NEXT, readConditionFact, releaseMissingFacts, reportMissingFacts, statusDiagnostics } from './reasons.ts';
 import { runnerNote } from './accepted.ts';
 import type { RunJob } from './read-runs.ts';
 import { releaseField } from './release-diagnostics.ts';
@@ -143,4 +143,26 @@ test('a run without the whole booking is told to book it and start the run again
   const diagnosed=statusDiagnostics(job({booking:{target:'合成环境',coverage_complete:false,required_resources:2,missing_resources:2,declared_device_count:2}}),false);
   assert.equal(diagnosed.next_action,BOOKING_NEXT);
   assert.doesNotMatch(BOOKING_NEXT,/脚本合并|脚本编写/);
+});
+
+test('a precheck without a name of its own is told to a member by its place, and without what it read', () => {
+  const told = (step: string) => statusDiagnostics({ job: 'j', ended: 'done', boundary_refused: false, status: { job: 'j', outcome: 'not_dispatched', frozen: false, failed_checks: [{ step, missing_fact: 'admin only', next_action: 'admin only' }] } } as unknown as Parameters<typeof statusDiagnostics>[0], false).missing_facts.map((row) => row.fact);
+  assert.deepEqual(['precheck.0', 'precheck.12', 'precheck.execution', 'precheck.failure', 'other'].map((step) => told(step)[0]), ['上机前的第 1 项环境只读检查没有通过', '上机前的第 13 项环境只读检查没有通过', '执行器的运行状态没有读成，或与登记的不一致', '上机前的一项环境只读检查没有读成', '上机前的一项环境只读检查没有通过']);
+  assert.ok(!JSON.stringify(told('precheck.0')).includes('admin only'));
+});
+
+test('a runner that was replaced without its registration is told as that, for each of the digests it states of itself', () => {
+  for (const [name, word] of [['interface_sha256', '接口摘要'], ['source_sha256', '源码摘要'], ['version', '版本']]) {
+    const told = readConditionFact({ pointer: `/runtime/case_submit_cell/${name}`, operator: 'equals' });
+    assert.equal(told.fact, `执行器现在的${word}与登记的不一致（检查项目 /runtime/case_submit_cell/${name}）`);
+    assert.match(told.next_action, /circle-hub executor update 更新登记/);
+  }
+  assert.match(readConditionFact({ pointer: '/seats/0/version', operator: 'equals' }).fact, /^缺少通过环境只读检查项目/);
+});
+
+test('a fact about state left on a device says so in a field, for a member and for an administrator', () => {
+  const failed = (check: string) => ({ step: 'device_probe', seat: 'unit-a', check, missing_fact: check + ' admin only', next_action: 'admin only' });
+  const source = job({ not_sent: true, failed_checks: [failed('version'), failed('residue-1')] });
+  for (const admin of [false, true]) assert.deepEqual(statusDiagnostics(source, admin).missing_facts.map((row) => row.residue), [undefined, true]);
+  assert.deepEqual(statusDiagnostics(job({ not_sent: true, failed_checks: [failed('interfaces')] }), false).missing_facts.map((row) => row.residue), [undefined]);
 });

@@ -242,11 +242,18 @@ test('POST /api/circle-login/v1 shares per-account and per-peer rate limiters wi
   }
   assert.equal((await postLogin({ username: user.name, password })).status, 429);
 
+  // A sign-in on the web page clears the counter as well: four failures, a success, and five more tries before the limit.
+  advancePastRateWindow();
+  for (let i = 0; i < 4; i++) assert.equal(await consolePostLogin(user.name, 'bad-password-6'), 401);
+  assert.equal(await consolePostLogin(user.name, password), 303);
+  for (let i = 0; i < 5; i++) assert.equal(await consolePostLogin(user.name, 'bad-password-7'), 401);
+  assert.equal(await consolePostLogin(user.name, password), 429);
+
   // Exhaust shared peer limiter (50 attempts/window) across different usernames and confirm /console/login hits 429 too.
   advancePastRateWindow();
-  for (let i = 0; i < 50; i++) {
-    const reply = await postLogin({ username: `合成同伴测试-${i}`, password: 'bad-password-5' });
-    assert.equal(reply.status, 401);
+  for (let batch = 0; batch < 5; batch++) {
+    const failed = await Promise.all(Array.from({ length: 10 }, (_, i) => postLogin({ username: `合成同伴测试-${batch * 10 + i}`, password: 'bad-password-5' })));
+    assert.deepEqual(failed.map((reply) => reply.status), Array(10).fill(401));
   }
   const peerLimitedApi = await postLogin({ username: user.name, password });
   assert.equal(peerLimitedApi.status, 429);

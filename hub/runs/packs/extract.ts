@@ -1,7 +1,8 @@
 // Extraction of published packs into read-only directories that pack functions run in (C03 R[0]): <root>/<pack digest>,
 // files 0400 and directories 0500, created atomically (a temporary directory renamed into place) and verified against the
-// object digests every time it is used. A tree that no longer matches is moved to <root>/.quarantine and built again from
+// object digests every time it is used, within one call of a tool the first time (checkTreesOnce). A tree that no longer matches is moved to <root>/.quarantine and built again from
 // the verified objects. Concurrent extractions of one digest share one build in a process and race safely across processes.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import { chmod, lstat, mkdir, rename, readdir } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
@@ -71,6 +72,32 @@ export function expectedFiles(manifest: PackManifest, digest: string, manifestSi
   return [...manifest.files.map((f) => ({ path: f.path, sha256: f.sha256, size: f.size })), { path: MANIFEST_FILE, sha256: digest, size: manifestSize }];
 }
 
+interface CheckedTrees { open: boolean; trees: Map<string, { identity: string; extraction: Extraction }> }
+const calls = new AsyncLocalStorage<CheckedTrees>();
+
+/**
+ * Within `work`, one call of a tool, the tree of a pack is checked when it is opened first and not at every opening after that: one call opens the same few packs up to hundreds of times, and each check reads every file
+ * of the pack. The next call checks again, and so does what this one leaves running when it has ended. A directory that is another one than was checked is checked at once.
+ */
+export async function checkTreesOnce<T>(work: () => Promise<T>): Promise<T> {
+  if (calls.getStore()?.open === true) return work();
+  const call: CheckedTrees = { open: true, trees: new Map() };
+  try { return await calls.run(call, work); } finally { call.open = false; call.trees.clear(); }
+}
+
+/** Which directory stands at a place, and that nothing was added to it or removed from it and its mode is the same; null when there is none. */
+async function identityOf(target: string): Promise<string | null> {
+  try { const { dev, ino, mode, ctimeNs } = await lstat(target, { bigint: true }); return [dev, ino, mode, ctimeNs].join(); } catch { return null; }
+}
+
+/**
+ * For the tests alone, where one process opens the same few packs hundreds of times (hub/testing/pack-trees.ts): it may answer with the tree that `run` has checked before. Nothing in the Hub sets this: there a tree is
+ * checked file by file at every opening.
+ */
+export type KeepTrees = (target: string, run: () => Promise<Extraction>) => Promise<Extraction>;
+let keptTrees: KeepTrees | undefined;
+export function keepTrees(keep: KeepTrees | undefined): void { keptTrees = keep; }
+
 export class Extractor {
   readonly root: string;
   readonly #onTamper?: (event: TamperEvent) => void;
@@ -99,11 +126,22 @@ export class Extractor {
   }
 
   /** The verified read-only directory of a pack version, built from its source when absent or when it did not match. */
-  extract(digest: string, source: () => Promise<ExtractionSource>): Promise<Extraction> {
-    const target = this.directoryOf(digest);
+  async extract(digest: string, source: () => Promise<ExtractionSource>): Promise<Extraction> {
+    const target = this.directoryOf(digest), call = calls.getStore();
+    if (call?.open !== true) return this.#checked(digest, target, source);
+    const before = call.trees.get(target);
+    if (before !== undefined && before.identity === await identityOf(target)) return before.extraction;
+    const extraction = await this.#checked(digest, target, source), identity = await identityOf(target);
+    if (identity !== null && call.open) call.trees.set(target, { identity, extraction });
+    return extraction;
+  }
+
+  /** One check or build of a digest at a time. */
+  #checked(digest: string, target: string, source: () => Promise<ExtractionSource>): Promise<Extraction> {
     let running = this.#inflight.get(digest);
     if (running === undefined) {
-      running = this.#extract(digest, target, source).finally(() => this.#inflight.delete(digest));
+      const run = (): Promise<Extraction> => this.#extract(digest, target, source);
+      running = (keptTrees === undefined ? run() : keptTrees(target, run)).finally(() => this.#inflight.delete(digest));
       this.#inflight.set(digest, running);
     }
     return running;

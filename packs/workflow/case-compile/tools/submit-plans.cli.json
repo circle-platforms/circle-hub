@@ -51,6 +51,22 @@
       "multiple": false,
       "placeholder": "<seconds>",
       "type": "int"
+    },
+    {
+      "name": "returns",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<returns dir>",
+      "type": "path"
+    },
+    {
+      "name": "beside",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<returns dir>",
+      "type": "path"
     }
   ],
   "forms": [
@@ -85,6 +101,16 @@
         {
           "name": "after-sec",
           "placeholder": "<seconds>",
+          "optional": true
+        },
+        {
+          "name": "returns",
+          "placeholder": "<returns dir>",
+          "optional": true
+        },
+        {
+          "name": "beside",
+          "placeholder": "<returns dir>",
           "optional": true
         }
       ]

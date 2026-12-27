@@ -78,7 +78,7 @@ A tool, parameter or role description names what to do and the object, and says 
 
 `refusalText` always includes `what` and `next`. When `--run` is not a frozen-run object, the sentence is `--run 读到的不是冻结运行；位置：--run；看到：顶层不是 JSON 对象；下一步：--run 指向本次计划运行下载的运行目录（目录里的 run.json 是冻结运行），不是计划、判断或别的 JSON；重新下载，不手写`.
 
-`list_task_packs` refuses `kind` with the schema sentence, and the allowed values are the whole `pack_kind` axis: 参数无效：/kind 收到的是 "plugin"；允许的取值只有 product、workflow、system、skill.
+`list_task_packs` refuses a wrong `kind` with its place, the value received, and the whole `pack_kind` axis: `/kind is "plugin". Allowed: product, workflow, system, skill`.
 
 Decision 220 is the limit on adding a warning or a next step: without a record that real use reaches the state, and without an action that cannot be taken back, a lost result, or a reader with no way on, do not add one. A protocol marker and a search hit stay in their own fields.
 

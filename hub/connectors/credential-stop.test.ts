@@ -21,3 +21,12 @@ test('both stopped paths provide actual secret names and the current resource re
  let usedReplacement=false;await changedCipher.run(async()=>{usedReplacement=true;});assert.equal(usedReplacement,true);
  await assert.rejects(same.assertOpen(),complete);
 });
+test('a caller nobody waits for any more leaves the line without its turn, and the one before it goes on',async t=>{
+ const kit=await openTestRecords();t.after(()=>kit.close());
+ const gate=new CredentialStop(kit.store,kit.vault,[secretVersionKey({name:'DEMO_LINE',version:1,sealed_sha256:'d'.repeat(64)})],['DEMO_LINE'],newId('res'));
+ const begun=Promise.withResolvers<void>(),answer=Promise.withResolvers<string>(),gone=new AbortController();let sent=false;
+ const first=gate.run(()=>{begun.resolve();return answer.promise;});await begun.promise;
+ const second=gate.run(async()=>{sent=true;},gone.signal);gone.abort();
+ await assert.rejects(second,(error:unknown)=>error instanceof ConnectorError&&error.code==='READ_ABANDONED');assert.equal(sent,false);
+ answer.resolve('answered');assert.equal(await first,'answered');assert.equal(await gate.run(async()=>'the next one'),'the next one');
+});

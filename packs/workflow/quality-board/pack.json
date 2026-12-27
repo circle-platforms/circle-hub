@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "quality-board",
-  "version": "2.0.16",
+  "version": "2.0.17",
   "kind": "workflow",
   "title": "质量看板",
   "description": "构建的用例质量看板：每个（版本线、模块）分组的用例数、无预期结果占比、只有含糊预期结果占比、负面用例占比，以及合计；阈值越界是提示档的管理信号，从不是阻断；不绑定产品线（输入的外部标识写明产品和构建）；只含事实要求，开始运行时由 Hub 直接算出结果",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "cba1d99dfef9ad24f46a59cc52f72746bb0fa5ccf0a0e67ffd92b89cf13cdd5b",
-      "size": 3883
+      "sha256": "4208dbef8d3ee2dbb283faba06c7917d036b1965f5e6ba1cae70c1ab01b733dd",
+      "size": 3900
     },
     {
       "path": "checks.json",
@@ -83,8 +83,8 @@
     },
     {
       "path": "requirements.json",
-      "sha256": "3d596c21df2783cbb33594a75aa727ad5afc080b9caaddc4f28a6fe15933248e",
-      "size": 3177
+      "sha256": "44660dfe356854f0558051d7ee467c2767fa153cd234e550a960081f8ab579e1",
+      "size": 3047
     },
     {
       "path": "samples/negative/counts-inconsistent.json",
@@ -125,6 +125,11 @@
       "path": "tables/codes.json",
       "sha256": "c1715255bb451a96f696f6b66bc096c8449296da4c3e68dd2514015016e36859",
       "size": 4415
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "a2575cbf247e56a1035662f188b5667376110de47e6153e7f59145ecadfc9d18",
+      "size": 32363
     },
     {
       "path": "tables/resource-tags.json",

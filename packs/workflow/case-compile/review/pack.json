@@ -57,6 +57,11 @@
       "size": 1559
     },
     {
+      "path": "tables/english.json",
+      "sha256": "a4ec04d4ada8866289bd7a4e870aa5fd37e2bcfdd51dfc10b0685abb616b858b",
+      "size": 3007
+    },
+    {
       "path": "workflow.json",
       "sha256": "21bd5986b34ba33cf8129d593552e8d255a1eff8788ee51cdfba06b0a74b7272",
       "size": 805

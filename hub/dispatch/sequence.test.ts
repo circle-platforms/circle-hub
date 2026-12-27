@@ -38,6 +38,24 @@ import {Journal,digestOfValue} from './journal.ts';
   assert.ok((await c.service.journal.events(result.job)).some(event=>event.body.detail.next_action));
  });
 
+ test('the checks of all cases may take longer than the time in which the request has to go out',async t=>{
+  const c=await setup({ttl:3600000});t.after(()=>c.close());
+  const recheck=c.service.options.recheckChecks!;let checked=0;
+  c.service.options.recheckChecks=async input=>{checked++;c.clock.ms+=2*c.executor.definition.submit_timeout_ms;return recheck(input);};
+  const result=await c.service.dispatch(c.admin,c.run,c.executor.id);
+  assert.ok(checked>0);assert.equal(result.outcome,'effective');
+  const intent=(await c.service.journal.events(result.job)).find(event=>event.body.detail.phase==='intent')!;
+  assert.equal(Date.parse(String(intent.body.detail.not_after)),c.clock.ms+c.executor.definition.submit_timeout_ms,'the time runs from the last check on');
+ });
+
+ test('a lease that no longer covers the execution when the checks are done sends nothing',async t=>{
+  const c=await setup({ttl:3600000});t.after(()=>c.close());
+  const recheck=c.service.options.recheckChecks!;
+  c.service.options.recheckChecks=async input=>{const answer=await recheck(input);await c.leases.forceRelease({keys:c.executor.definition.resources,by:c.admin.id,reason:'合成围栏变化'});return answer;};
+  const result=await c.service.dispatch(c.admin,c.run,c.executor.id);
+  assert.equal(result.outcome,'not_dispatched');assert.equal(c.calls.includes('send_blob'),false);
+ });
+
  for(const skew of [-7*3600000,7*3600000])test(`target wall-clock skew ${skew} never gates issuer dispatch`,async t=>{
   const c=await setupJournal({clockLagMs:skew});t.after(()=>c.close());
   const result=await c.service.dispatch(c.admin,c.run,c.executor.id);

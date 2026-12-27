@@ -70,16 +70,15 @@
   - `packs/workflow/case-compile/functions/whole-mindmap.test.ts`、`generate.test.ts`、`runtime-contract.test.ts`、`fidelity.test.ts`、`recomposition.test.ts`、`recompose-check.test.ts`、`block-workbook.test.ts`、`binding.test.ts`
   - `packs/skill/mindmap-format/tools/read-mindmap.test.ts`
   - `packs/workflow/case-compile/recompose/tools/submit-records.test.ts`、`packs/workflow/case-compile/tools/open-compile.test.ts`
-- **快速验收路径（7 个；另有 `tests/acceptance/06-user-without-pack.test.ts`、`46-knowledge-spaces.test.ts` 与 `54-member-deletion.test.ts` 归于「团队和权限」验收）**：
+- **快速验收路径（6 个；另有 `tests/acceptance/06-user-without-pack.test.ts`、`46-knowledge-spaces.test.ts` 与 `54-member-deletion.test.ts` 归于「团队和权限」验收）**：
   - `tests/acceptance/38-r5-t4-1-block-cases.test.ts`（块用例生成与校验）
   - `tests/acceptance/56-fed-case-reprojection.test.ts`（投喂用例重投影不变性）
   - `tests/acceptance/39-r5-t9-2-skill-packs.test.ts`（技能包发布、格式与调用前就绪性）
   - `tests/acceptance/32-r5-dispatch-rules.test.ts`（运行调度规则与包资格）
   - `tests/acceptance/40-r5-t9-3-process-restart.test.ts`（进程重启与持久状态恢复）
   - `tests/acceptance/53-capacity.test.ts`（容量上限与拒绝边界）
-  - `tests/acceptance/coverage-paths.test.ts`（验收覆盖路径完整性检查）
-- **选择理由**：既验证 `case-compile` 从全脑图、块工作簿、绑定/生成/保真检查、重组封板、评审端到端到 `publish` 沙箱加载的编译核心路径，又在 `tests/acceptance/` 中以约 13 秒跑完块用例、重投影、技能包、调度规则、重启恢复、容量和覆盖路径验收。
-- **留给全量的长耗时/条件测试**：`tests/acceptance/26-review-report.test.ts` / `28-device-run.test.ts` / `41-r5-t1t3-acceptance.test.ts` 等均保留在完整回归中。
+- **选择理由**：既验证 `case-compile` 从全脑图、块工作簿、绑定/生成/保真检查、重组封板、评审端到端到 `publish` 沙箱加载的编译核心路径，又在 `tests/acceptance/` 中以约 13 秒跑完块用例、重投影、技能包、调度规则、重启恢复和容量验收。
+- **留给全量的长耗时/条件测试**：`tests/acceptance/26-review-report.test.ts` / `28-device-run.test.ts` 等均保留在完整回归中。
 
 ---
 

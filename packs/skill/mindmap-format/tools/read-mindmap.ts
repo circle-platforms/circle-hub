@@ -62,7 +62,9 @@ export async function readMindmapBytes(
   return readMindmapDocumentBytes(bytes, opts);
 }
 
-const envelopeOf = (text: string): Record<string, unknown> | null => { const at = text.lastIndexOf('供模型引用'), start = text.indexOf('{', at < 0 ? 0 : at); if (start < 0) return null; try { const v = JSON.parse(text.slice(start)); return isRecord(v) ? v : null; } catch { return null; } };
+/** The headings of the machine-readable part of an answer: the one the Hub has had, and the one it will have. */
+const ANSWER_HEADINGS = ['供模型引用', 'Machine-readable answer'];
+const envelopeOf = (text: string): Record<string, unknown> | null => { const at = Math.max(...ANSWER_HEADINGS.map((heading) => text.lastIndexOf(heading))), start = text.indexOf('{', at < 0 ? 0 : at); if (start < 0) return null; try { const v = JSON.parse(text.slice(start)); return isRecord(v) ? v : null; } catch { return null; } };
 const hubHttpCategory = (s: number): CallCategory => (s === 401 || s === 403 ? 'permission_denied' : s === 404 || s === 410 ? 'not_found' : s === 409 || s === 423 ? 'occupied' : s === 400 || s === 422 ? 'invalid_parameters' : 'temporarily_unavailable');
 
 // get_nodes can return a rendered text or a restricted view. Only the exact bytes of an authorized full source may be parsed.

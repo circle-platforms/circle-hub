@@ -8,7 +8,6 @@ import type { ProtocolError } from '../../../contracts/src/common.ts';
 import type { KnownBuild } from '../../../contracts/src/product.ts';
 import type { LoadedWorkflow, ProductHandle, RootInfo } from '../../ports.ts';
 import type { Principal } from '../../records/api.ts';
-import { errorLine } from '../../server/text.ts';
 import type { EngineContext } from './deps.ts';
 import { Refusal } from './errors.ts';
 import { resolveTarget } from './target.ts';
@@ -69,11 +68,8 @@ test('an unknown build name lists every lockable build, newest line first, own r
   assert.equal(error.options_coverage?.examined, 6);
   assert.equal(error.options_coverage?.total, 6);
   assert.match(error.options_coverage?.note ?? '', /各版本线：10\.9 3 个（有自己知识根的 1 个）、10\.8\.2 1 个、10\.8\.1 2 个/);
-  const line = errorLine(error);
-  assert.match(line, /限定：投影，采集于 2026-11-01T00:00:00.000Z，查找范围完整：已查 7，共 7（名字或别名不分大小写逐字相等才算/);
-  assert.match(line, /规则：runs\.build_name@1/);
-  assert.match(line, /可选（共 6 个，全部列出；可以锁定知识根的构建，按版本线从新到旧/);
-  assert.ok(line.includes('Beta_MERIDIAN_10_9_0_521'), 'the newest line build with its own root is listed, not hidden behind a cut');
+  assert.deepEqual([error.provenance, error.collected_at, error.warrant], ['projected', '2026-11-01T00:00:00.000Z', 'runs.build_name@1']);
+  assert.deepEqual([error.coverage?.complete, error.coverage?.examined, error.coverage?.total], [true, 7, 7]);
 });
 
 test('a list past the limit names every build with a root of its own first and says how to list one line in full', async () => {
@@ -90,7 +86,6 @@ test('a list past the limit names every build with a root of its own first and s
   assert.match(error.options_coverage?.note ?? '', /先按版本线从新到旧列出全部有自己知识根的，再列其余的/);
   assert.match(error.options_coverage?.note ?? '', /10\.9 30 个（有自己知识根的 3 个）、10\.8\.0 451 个（有自己知识根的 1 个）/);
   assert.match(error.options_coverage?.note ?? '', /start_run 写上 version（版本线），这里就只列这条线的全部构建/);
-  assert.match(errorLine(error), /可选（列出 400 个，共 481 个；/);
 });
 
 test('the build basis says the scope the default chose from and which root the run locks (B01 qualifier)', async () => {
@@ -128,9 +123,7 @@ test('issue 131: a named build on a line with no builds says the build list is m
   assert.deepEqual({ ...error.coverage, note: undefined }, { complete: true, examined: 0, total: 0, note: undefined });
   assert.match(error.missing ?? '', /产品线 meridian在知识库里一个构建也没有/);
   assert.match(error.fix ?? '', /由管理员同步这条产品线（circle-hub knowledge sync --product Meridian）/);
-  const line = errorLine(error);
-  assert.doesNotMatch(line, /下面列出/);
-  assert.match(line, /缺失事实：产品线 meridian在知识库里一个构建也没有/);
+  assert.doesNotMatch(`${error.message}${error.fix}`, /下面列出/);
 });
 
 test('issue 131: without a declared build source the missing fact names it and the step is the pack owner\'s', async () => {
@@ -138,7 +131,7 @@ test('issue 131: without a declared build source the missing fact names it and t
   assert.match(error.fix ?? '', /由产品包负责人在 product\.json 里声明 sync/);
   assert.doesNotMatch(error.fix ?? '', /resolve_reference/);
   assert.match(error.missing ?? '', /产品包 meridian@1\.0\.0 没有声明构建同步（product\.json 的 sync）/);
-  assert.doesNotMatch(errorLine(error), /下面列出/);
+  assert.doesNotMatch(`${error.message}${error.fix}`, /下面列出/);
 });
 
 test('issue 131: builds that exist but none with a root, and the default choice over no builds, say so instead of listing nothing', async () => {

@@ -1,17 +1,20 @@
 import { realpathSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { readTokenFromStdin, requireBearerToken } from '../functions/hub-retry.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
-import { clip, failCall, isRecord, parseCliOptions } from '../functions/text.ts';
+import { clip, englishCallError, failCall, inEnglish, isRecord, parseCliOptions } from '../functions/text.ts';
 import { failureOf, kindLine } from '../functions/failure.ts';
 import { whyFile } from '../functions/device-read-lines.ts';
 import { hubTools, NotReady, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
 
-const USAGE = "device-read.ts --hub <MCP地址> --booking <test-bed 预订号> --device <设备名> --line <只读命令> --inventory <doc:doc:名字> --out <新文件> [--bed <测试环境名>] [--wait <seconds>]";
+// A writer runs this tool itself, and reads English. compile-flow.js runs it for the people who read the workflow (--people yes), and the pipeline reads the files alone.
+const USAGE = "device-read.ts --hub <MCP address> --booking <run id of the test-bed booking> --inventory <doc:doc:name> --device <device> --line <read-only command> --out <new file under device-reads/> [--bed <test environment>] [--wait <seconds>]";
+/** An answer up to this length is printed as well. A writer opened the file of 10 of its 16 reads in a call of its own; of 184 reads of one compile half had at most 88 characters and 173 at most 2,000. */
+export const SHOWN_CHARS = 2_000;
 const READ_TIMEOUT_S = 120, READ_TIMEOUT_MOST_S = 1800;
 
 /** How long a read waits for the answer of the Hub: two minutes, or what --wait says. */
@@ -23,8 +26,8 @@ export function waitMs(value: string | undefined): number {
 }
 
 export interface DeviceRead { read: true; file: string; line: string; device: string; lines: number; chars: number; truncated: boolean }
-/** compile-flow.js runs this tool and puts `why`, the words of the Hub, into what people read; `english` says the same event to a model that runs it. */
-export interface NoDeviceRead { read: false; why: string; english: string }
+/** `why` is what a model is told. For people it is in the words of the Hub, and `english` says the same event as a model is told it. */
+export interface NoDeviceRead { read: false; why: string; english?: string }
 /** The output of a command, empty where it ran and printed nothing. */
 export interface ReadOutput { output: string; truncated: boolean; observed: string | null }
 /** Why there is no output: `why` in the words of the Hub, for the people who run the bed, and `english` for a model. What only the Hub can say stands in it as a quotation. */
@@ -69,19 +72,30 @@ export async function readDevice(call: CallTool, options: { booking: string; dev
 }
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, tools: (origin: string, bearer: string, timeoutMs: number) => CallTool = hubTools): Promise<number> {
+  const people = argv.some((word, at) => word === '--people' && argv[at + 1] === 'yes');
   try {
-    const args = parseCliOptions(argv, { hub: true, booking: true, device: true, line: true, out: true, bed: false, inventory: true, wait: false }, USAGE) as Record<string, string>;
-    if (!RUN_ID.test(args.booking)) failCall('invalid_parameters', '--booking 不是声明格式的运行编号', '写 test-bed 预订那次运行的编号后重试');
-    if (/[\u0000-\u001f\u007f]/.test(args.line) || !args.line.trim()) failCall('invalid_parameters', '--line 要是一行普通文字', '写一条只读命令，不带换行和控制字符');
+    const args = parseCliOptions(argv, { hub: true, booking: true, inventory: true, device: true, line: true, out: true, bed: false, wait: false, people: false }, USAGE) as Record<string, string>;
+    if (!RUN_ID.test(args.booking)) failCall('invalid_parameters', '--booking 不是声明格式的运行编号', '写 test-bed 预订那次运行的编号后重试', inEnglish(`--booking is not a run id: ${args.booking.slice(0, 80)}`, 'Give the id of the run that booked the test environment'));
+    if (/[\u0000-\u001f\u007f]/.test(args.line) || !args.line.trim()) failCall('invalid_parameters', '--line 要是一行普通文字', '写一条只读命令，不带换行和控制字符', inEnglish('--line is empty or holds a control character', 'Write one command that only reads, on one line'));
     const origin = parseHubOrigin(args.hub), timeoutMs = waitMs(args.wait);
     const bearer = await requireBearerToken(readToken);
     const line = args.line.trim(), got = await readDevice(tools(origin, bearer, timeoutMs), { booking: args.booking, device: args.device, line, inventory: args.inventory, ...(args.bed ? { bed: args.bed } : {}) });
     // As for a host (host-read.ts): the reason stands where the output would have been.
-    if ('why' in got) { await writeFile(whyFile(args.out), got.why + '\n', { mode: 0o600 }); process.stdout.write(JSON.stringify({ read: false, why: got.why, english: notReadText(`device ${args.device}`, line, got) } satisfies NoDeviceRead) + '\n'); return SYSEXITS.EX_OK; }
+    await mkdir(dirname(resolve(args.out)), { recursive: true });
+    if ('why' in got) {
+      const english = notReadText(`device ${args.device}`, line, got);
+      await writeFile(whyFile(args.out), got.why + '\n', { mode: 0o600 });
+      process.stdout.write(JSON.stringify((people ? { read: false, why: got.why, english } : { read: false, why: english }) satisfies NoDeviceRead) + '\n');
+      return SYSEXITS.EX_OK;
+    }
     const head = `${headOf(got, `Output of device ${args.device} for "${line}"`, 'device')}# It shows only the form and layout of the output. It is not the basis of an expected result value.\n`;
     await writeFile(args.out, head + bodyOf(got), { flag: 'wx', mode: 0o600 });
-    process.stdout.write(JSON.stringify({ read: true, file: args.out, line, device: args.device, ...sizeOf(got) } satisfies DeviceRead) + '\n');
+    process.stdout.write(JSON.stringify({ read: true, file: args.out, line, device: args.device, ...sizeOf(got) } satisfies DeviceRead) + '\n' + (people || got.output.length > SHOWN_CHARS ? '' : bodyOf(got)));
     return SYSEXITS.EX_OK;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); process.stdout.write(kindLine(failureOf(error))); return clientErrorExitCode(error); }
+  } catch (error) {
+    process.stderr.write((people ? formatClientCallError(error) : englishCallError(error)) + '\n');
+    if (people) process.stdout.write(kindLine(failureOf(error)));
+    return clientErrorExitCode(error);
+  }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

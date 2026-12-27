@@ -19,8 +19,9 @@ import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
 import { storeLegacyHeld } from '../testing/records.ts';
 import { ROOT_1, defaultPacks, fakeWorkflowPack } from './fakes.ts';
 import { TOKEN_IN_REQUEST } from './mcp.ts';
-import { pageCursor } from './text.ts';
-import { createTestServer, type TestMcpClient, type TestServer, type TestUser, type ToolCallResult } from './testing.ts';
+import { isEnglish } from './for-model.ts';
+import { FALLBACK_TEXT, pageCursor } from './text.ts';
+import { answerOfBlocks, createTestServer, type TestMcpClient, type TestServer, type TestUser, type ToolCallResult } from './testing.ts';
 import { installTraceSink, type SpanRow } from '../telemetry/api.ts';
 
 type Published = { name: string; title: string; description: string; inputSchema: unknown; outputSchema: unknown; annotations: Record<string, boolean> };
@@ -79,8 +80,8 @@ function comparable(result: ToolCallResult): unknown {
 function modelReference(result: ToolCallResult): Record<string, unknown> {
   assert.equal(result.content[1].type, 'text');
   const text = result.content[1].text ?? '';
-  assert.ok(text.startsWith('供模型引用\n'));
-  return JSON.parse(text.slice('供模型引用\n'.length)) as Record<string, unknown>;
+  assert.ok(text.startsWith('Machine-readable answer\n'));
+  return JSON.parse(text.slice('Machine-readable answer\n'.length)) as Record<string, unknown>;
 }
 
 function firstError(result: ToolCallResult): { code: string; path?: string; message: string; fix?: string } {
@@ -220,7 +221,7 @@ describe('initialize and tools/list', () => {
 
   test('an unknown tool is a JSON-RPC error, not a tool result', async () => {
     const client = await connect(await person());
-    await assert.rejects(client.client.callTool({ name: 'delete_everything', arguments: {} }), (error: unknown) => error instanceof McpError && /没有这个工具/.test(error.message));
+    await assert.rejects(client.client.callTool({ name: 'delete_everything', arguments: {} }), (error: unknown) => error instanceof McpError && /There is no tool “delete_everything”/.test(error.message));
     await client.close();
   });
 
@@ -307,16 +308,14 @@ describe('list_task_packs', () => {
       assert.ok((observed.usage['db.queries'] ?? 0) > 0);
       assert.ok((observed.usage['answer.bytes'] ?? 0) >= descriptionBytes);
       t.diagnostic(`catalogue packs=${packs.length}, descriptionBytes=${descriptionBytes}, queries=${observed.usage['db.queries']}, answerBytes=${observed.usage['answer.bytes']}`);
-      assert.deepEqual((first.content[0].text ?? '').split('\n').slice(1, packs.length + 1), packs.map((pack) => pack.title), 'the index lists every declared title');
       assert.deepEqual((first.structuredContent.index as { pack: string }[]).map((row) => row.pack.split('@')[0]), packs.map((pack) => pack.id));
       const text = first.content[0].text ?? '';
-      assert.deepEqual(text.split('\n').filter((line) => line.startsWith('合成任务，')), packs.map((pack) => `${pack.title}，${pack.summary!.description}`), 'every pack description in full');
-      assert.equal(text.split('\n').filter((line) => line === '被评审的文档，必填').length, packs.length);
-      assert.ok(!text.includes('继续 list_task_packs'), 'nothing to page through');
+      assert.deepEqual(text.split('\n').filter((line) => line.startsWith('- sample-')), packs.map((pack) => `- ${pack.id}@1.0.0 (workflow): “${pack.title}”. “${pack.summary!.description}”`), 'every pack once, its description in full');
+      assert.equal(text.split('\n').filter((line) => line === '  Input subject (required): “被评审的文档”').length, packs.length);
       const last = packs[packs.length - 1].id;
       const exact = await client.call('list_task_packs', { pack_id: last });
       assert.deepEqual((exact.structuredContent.packs as { id: string }[]).map((pack) => pack.id), [last]);
-      assert.match(exact.content[0].text ?? '', /被评审的文档，必填/);
+      assert.match(exact.content[0].text ?? '', /Input subject \(required\): “被评审的文档”/);
       await client.close();
     } finally {
       await other.close();
@@ -330,17 +329,19 @@ describe('list_task_packs', () => {
     assert.equal(ids.length, 2);
     const exact = await client.call('list_task_packs', { pack_id: 'review' });
     assert.deepEqual((exact.structuredContent.packs as { id: string }[]).map((pack) => pack.id), ['review']);
-    assert.match(exact.content[0].text ?? '', /^当前账户可用的工作流和 skill 共 1 个。\n合成评审\n合成评审，合成评审（合成）/);
+    assert.match(exact.content[0].text ?? '', /^1 workflow found\.\n- review@[0-9.]+ \(workflow\): “合成评审”\. “合成评审（合成）”/);
     const prefix = await client.call('list_task_packs', { pack_id: 'revie' });
     assert.equal(prefix.isError, true);
     assert.equal(firstError(prefix).code, 'SOURCE_ABSENT');
     assert.equal(firstError(prefix).path, '/pack_id');
-    assert.match(prefix.content[0].text ?? '', /不存在：Hub 里没有名为“revie”的工作流或 skill/);
+    assert.match(prefix.content[0].text ?? '', /^Not found: The Hub has no workflow or skill named “revie” \(at \/pack_id\)\./);
     const incompatibleKind = await client.call('list_task_packs', { kind: 'product', pack_id: 'review' });
     assert.equal(incompatibleKind.isError, false);
     assert.deepEqual(incompatibleKind.structuredContent.packs, []);
     const continued = await client.call('list_task_packs', { kind: 'workflow', offset: 1 });
     assert.deepEqual((continued.structuredContent.packs as { id: string }[]).map((pack) => pack.id), ids.slice(1));
+    // Every choice is in the text whatever the offset: a pack before it as one line, without its details.
+    assert.match(continued.content[0].text ?? '', new RegExp(`^- ${ids[0]}@[^\\n]*”$`, 'm'));
     const pastEnd = await client.call('list_task_packs', { offset: 99 });
     assert.deepEqual(pastEnd.structuredContent.packs, []);
     const invalidOffset = await client.call('list_task_packs', { offset: -1 });
@@ -354,12 +355,11 @@ describe('list_task_packs', () => {
     assert.equal(unavailable.isError, true);
     assert.equal(firstError(unavailable).code, 'SOURCE_NOT_PERMITTED');
     assert.equal(firstError(unavailable).path, '/pack_id');
-    assert.match(unavailable.content[0].text ?? '', /无权限：当前账户未获授权使用工作流“local-review”/);
-    assert.doesNotMatch(unavailable.content[0].text ?? '', /共 0 个|任务包|没有分配给你/);
+    assert.match(unavailable.content[0].text ?? '', /^Permission denied: The workflow “local-review” is not assigned to this account/);
     assert.equal(absent.isError, true);
     assert.equal(firstError(absent).code, 'SOURCE_ABSENT');
     assert.equal(firstError(absent).path, '/pack_id');
-    assert.match(absent.content[0].text ?? '', /不存在：Hub 里没有名为“not-a-pack”的工作流或 skill/);
+    assert.match(absent.content[0].text ?? '', /^Not found: The Hub has no workflow or skill named “not-a-pack”/);
     assert.notDeepEqual(comparable(unavailable), comparable(absent));
     await limited.close();
   });
@@ -370,7 +370,7 @@ describe('list_task_packs', () => {
     const all = await client.call('list_task_packs', {});
     assert.equal(all.isError, false);
     assert.deepEqual((all.structuredContent.packs as { id: string }[]).map((p) => p.id).sort(), ['hub-doc', 'hub-observability', 'local-review', 'review', 'write-agent-messages']);
-    assert.match(all.content[0].text ?? '', /^当前账户可用的工作流和 skill 共 5 个。/);
+    assert.match(all.content[0].text ?? '', /^You can use 5 workflows and skills\./);
     // The versions of the bundled skills are their manifests': they move when a skill's text does.
     const hubDocVersion = (JSON.parse(readFileSync(new URL('../../packs/skill/hub-doc/pack.json', import.meta.url), 'utf8')) as { version: string }).version;
     const hubObsVersion = (JSON.parse(readFileSync(new URL('../../packs/skill/hub-observability/pack.json', import.meta.url), 'utf8')) as { version: string }).version;
@@ -413,7 +413,7 @@ describe('upload_file', () => {
     assert.equal(s.size, Buffer.byteLength(MINDMAP));
     assert.equal(s.media_type, 'application/json');
     assert.equal((s.structure as { parser?: string }).parser, 'kityminder@1');
-    assert.equal(first.content[0].text, `资料已上传，共 ${Buffer.byteLength(MINDMAP)} 字节。`);
+    assert.equal(first.content[0].text, `Uploaded, ${Buffer.byteLength(MINDMAP)} bytes: ${s.reference}`);
     const again = await upload(client, MINDMAP, { name: 'map.json' });
     assert.equal(again.structuredContent.reference, s.reference);
     const markdown = await upload(client, '# 标题\n\n正文\n', { name: 'note.md' });
@@ -477,7 +477,7 @@ describe('upload_file', () => {
       const client = await small.client(user.token);
       const result = await client.call('upload_file', { file_path: b64('a'.repeat(2048)) });
       assert.equal(result.isError, true);
-      assert.match(firstError(result).message, /超过上限 1024 字节/);
+      assert.match(firstError(result).message, /2048 bytes, and the limit is 1024/);
     } finally {
       await small.close();
     }
@@ -631,7 +631,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     assert.equal(summary.items.length, 3);
     assert.equal(summary.session, 'sess-start-1', 'the service got the session id from the header');
     assert.equal(summary.root, ROOT_1);
-    assert.match(run.content[0].text ?? '', /^资料已读取，本次检查采用构建 b-2.1-7。/);
+    assert.ok(run.content[0].text?.startsWith(`Run ${summary.run} is open. It reads build b-2.1-7.\n3 items to check:\n`), run.content[0].text);
     assert.equal((modelReference(run).run as { instructions: string }).instructions, '按规程逐条评审每个合成用例。');
     const external = await client.call('start_run', { pack: 'review', inputs: { subject: { external: 'tracker:document:42' } } });
     assert.equal(external.isError, false);
@@ -734,7 +734,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     const resolved = await client.call('resolve_reference', { run: run.run, text: '合成用例一' });
     assert.equal(resolved.isError, false);
     assert.equal(resolved.structuredContent.resolution, 'resolved');
-    assert.match(resolved.content[0].text ?? '', /^原句检查状态已确认。\n合成用例一$/);
+    assert.match(resolved.content[0].text ?? '', /^Resolved\.\n- \S+: “合成用例一”$/);
     const unresolved = await client.call('resolve_reference', { run: run.run, text: '不存在的值' });
     assert.equal(unresolved.isError, false, 'unresolved is an answer, not an error');
     assert.equal(unresolved.structuredContent.resolution, 'unresolved');
@@ -764,7 +764,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     assert.equal(accepted.structuredContent.acceptance, 'accepted');
     SubmitResultOutput.parse(accepted.structuredContent);
     assert.deepEqual(accepted.structuredContent.counts, { accepted: 2, rejected: 0, quarantined: 0, pending: 1, unknown: 2 });
-    assert.equal(accepted.content[0].text?.split('\n')[0], '检查已完成。');
+    assert.equal(accepted.content[0].text?.split('\n')[0], 'Checked. 3 items: 2 accepted, 1 pending. 2 of them without a conclusion.');
     const repeat = await client.call('submit_result', submission);
     assert.deepEqual((repeat.structuredContent.result as { submission: string }).submission, (accepted.structuredContent.result as { submission: string }).submission);
 
@@ -773,7 +773,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     assert.equal(refused.structuredContent.acceptance, 'not_accepted');
     assert.equal(firstError(refused).code, 'QUOTE_MISMATCH');
     assert.ok(refused.structuredContent.result, 'a submission refused against a run it may use carries its result');
-    assert.match(refused.content[0].text ?? '', /^检查有错误。/);
+    assert.match(refused.content[0].text ?? '', /^Not accepted\.\n/);
 
     const malformed = await client.call('submit_result', { ...submission, run: 'run_123' });
     assert.equal(malformed.isError, true);
@@ -812,8 +812,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     server.fakes.runs.script.answerNext('getResult',null);server.fakes.runs.script.answerNext('getResult',null);
     const exhausted=await client.call('submit_result',submission(3));assert.equal(exhausted.structuredContent.acceptance,'accepted');
     assert.equal(exhausted.structuredContent.record, undefined);
-    assert.match(exhausted.content[0].text ?? '', /暂时不可用：检查结果的读取资料尚未取回/);
-    assert.doesNotMatch(exhausted.content[0].text ?? '', /rec:|run_|[0-9a-f]{64}|console\/runs\//);
+    assert.match(exhausted.content[0].text ?? '', /^Temporarily unavailable: .*The result is stored, and its record could not be found/m);
     assert.ok((exhausted.structuredContent.errors as Array<{code:string}>).some(error=>error.code==='SOURCE_RETRYABLE'));
     const found = await client.call('submit_result', submission(3));
     assert.deepEqual(found.structuredContent.result,exhausted.structuredContent.result);
@@ -867,9 +866,9 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     const client = await connect(user);
     const reference = String((await upload(client, MINDMAP)).structuredContent.reference);
     const read = await client.call('get_nodes', { reference });
-    assert.ok(read.content[0].text?.includes(`原文（${MINDMAP.length} 个字符）：\n${MINDMAP}`), 'the text of a model readable source is in the content');
+    assert.ok(read.content[0].text?.includes(`The original text, ${MINDMAP.length} characters:\n${MINDMAP}`), 'the text of a model readable source is in the content');
     const tree = await client.call('get_nodes', { root: ROOT_1, paths: ['/catalog'], depth: 1 });
-    assert.match(tree.content[0].text ?? '', /^alpha$/m);
+    assert.match(tree.content[0].text ?? '', /^\/catalog\/alpha$/m);
     const nodes = tree.structuredContent.nodes as Array<{ name: string; entries: Array<{ data?: unknown }> }>;
     assert.deepEqual(nodes.find((node) => node.name === 'alpha')!.entries[0].data, { params: [{ name: 'name', type: 'string' }] }, 'the entry data of a catalog leaf stays machine-readable');
     server.fakes.runs.items = (subject) => Array.from({ length: 60 }, (_, i) => ({ id: `doc-9:n${i}`, label: `合成用例 ${i}`, summary: `摘要 ${i}`, location: subject, fields: {} }));
@@ -877,7 +876,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
       const started = await startRun(client, reference);
       const text = started.content[0].text ?? '';
       const summary = started.structuredContent.run as { items: Array<{ id: string; label: string; summary: string; location: string }>; slots: { sha256: string; schema: { properties: Record<string, unknown> } } };
-      for (const i of [0, 49, 50, 59]) assert.ok(text.split('\n').includes(`原始用例 合成用例 ${i}，摘要 ${i}；状态未知；原因缺资料；下一步由模型按说明检查原始用例；决定者程序`), `original case ${i} keeps its summary`);
+      for (const i of [0, 49, 50, 59]) assert.ok(text.split('\n').includes(`- Item doc-9:n${i} “合成用例 ${i}”. “摘要 ${i}”`), `original case ${i} keeps its summary`);
       assert.ok(summary.items.every((item) => item.location === reference), 'every machine-readable item keeps its location');
       assert.deepEqual(summary.items.map((item) => [item.id, item.label, item.summary]), Array.from({ length: 60 }, (_, i) => [`doc-9:n${i}`, `合成用例 ${i}`, `摘要 ${i}`]));
       assert.match(summary.slots.sha256, /^[0-9a-f]{64}$/);
@@ -887,18 +886,16 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
       assert.equal(model.record, started.structuredContent.record);
       assert.deepEqual(model.original_cases, Array.from({ length: 60 }, (_, i) => ({ id: `doc-9:n${i}`, autoid: null, title: null })));
       assert.deepEqual(summary.slots.schema.properties.findings, { type: 'array', description: '评审发现（合成）', items: { type: 'object', properties: { text: { type: 'string', description: '发现的说明' }, code: { type: 'string' } }, required: ['text'] } });
-      assert.doesNotMatch(text, /doc-9:n|src:|rec:|slots|findings|sha256|\"\$schema\"/);
+      assert.doesNotMatch(text, /src:|rec:|slots|findings|sha256|\"\$schema\"/);
     } finally {
       server.fakes.runs.items = null;
     }
     const short = await startRun(client, reference);
-    assert.match(short.content[0].text ?? '', /\n原始用例 合成用例一，等待检查；状态未知；/);
+    assert.match(short.content[0].text ?? '', /\n- Item doc-1:n1 “合成用例一”\.$/m);
     const runId = (short.structuredContent.run as { run: string }).run;
     const submitted = await client.call('submit_result', { run: runId, model: 'scripted-model@test', items: [{ item: 'doc-1:n1', handling: 'handled', slots: { findings: [{ text: '期望结果缺失' }] } }] });
     const lines = (submitted.content[0].text ?? '').split('\n');
-    const finding = lines.findIndex((line) => line.startsWith('原始用例 合成用例一：期望结果缺失'));
-    assert.ok(finding > 0, 'the original case conclusion is in the content');
-    assert.equal(lines[finding], '原始用例 合成用例一：期望结果缺失；状态未确认；判断正确；决定者模型');
+    assert.ok(lines.includes('Item doc-1:n1 “合成用例一”: accepted. “期望结果缺失” A model judged this. Nobody has confirmed it.'), lines.join('\n'));
     const result = submitted.structuredContent.result as { partitions: { accepted: Array<{ requirements: Array<{ requirement: string; claims: Array<{ statement: { text: string }; warrant: { producer: string; id: string } }> }> }> } };
     assert.deepEqual(result.partitions.accepted[0].requirements.find((requirement) => requirement.requirement === 'findings')!.claims[0].warrant, { producer: 'model', id: 'scripted-model@test' });
     const stored = server.fakes.runs.runs.get(runId)!.latest!.record;
@@ -907,27 +904,8 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
   });
 });
 
-/** The JSON object that starts at `at` in `text`. */
-function jsonAt(text: string, at: number): Record<string, unknown> {
-  for (let end = text.indexOf('}', at); end >= 0; end = text.indexOf('}', end + 1)) {
-    try {
-      return JSON.parse(text.slice(at, end + 1)) as Record<string, unknown>;
-    } catch {
-      // not the end of the object yet
-    }
-  }
-  throw new Error(`no JSON object at ${at}: ${text.slice(at, at + 80)}`);
-}
-
-function callAfter(text: string, marker: string): Record<string, unknown> | null {
-  const lines = text.split('\n');
-  const note = lines.find((line) => line.startsWith('部分：')) ?? '';
-  if (!note.startsWith('部分：')) return null;
-  const at = note.indexOf(`${marker}get_nodes `);
-  return at < 0 ? null : jsonAt(note, at + `${marker}get_nodes `.length);
-}
-
-const itemLabels = (text: string): string[] => text.split('\n').flatMap((line) => line.startsWith('原始用例 ') ? [line.slice('原始用例 '.length, line.search(/[：，]/))] : []);
+/** The titles of the items a text names, one line for each, in order. */
+const itemLabels = (text: string): string[] => text.split('\n').flatMap((line) => /^(?:- )?Item \S+ “([^”]*)”/.exec(line)?.[1] ?? []);
 
 describe('paging through the server', () => {
   test('a source read by reference comes whole in one answer; a foreign cursor is refused at /cursor', async () => {
@@ -944,7 +922,7 @@ describe('paging through the server', () => {
     const foreign = await client.call('get_nodes', { reference: other, cursor });
     assert.equal(foreign.isError, true);
     assert.deepEqual([firstError(foreign).code, firstError(foreign).path], ['SUBMISSION_SCHEMA_VIOLATION', '/cursor']);
-    assert.match(firstError(foreign).message, /cursor 不是这个引用的翻页位置/);
+    assert.match(firstError(foreign).message, /no page position of this reference/);
     assert.equal(foreign.structuredContent.content, undefined);
     const garbage = await client.call('get_nodes', { reference, cursor: 'next-please' });
     assert.equal(firstError(garbage).path, '/cursor');
@@ -970,7 +948,6 @@ describe('paging through the server', () => {
       const run = (started.structuredContent.run as { run: string }).run;
       const text = started.content[0].text ?? '';
       assert.ok(run.length > 0);
-      assert.ok(callAfter(text, '条目：') === null, 'no cursor to read on with');
       const labels = itemLabels(text);
       assert.deepEqual(labels, Array.from({ length: 3000 }, (_, i) => `合成用例 ${i}${i % 97 === 0 ? ' 很长的标题'.repeat(40) : ''}`), 'every original case once, in order');
     } finally {
@@ -992,7 +969,7 @@ describe('paging through the server', () => {
     for (const partition of ['rejected', 'quarantined', 'pending']) {
       const read = await client.call('get_nodes', { reference: `rec:${stored}#/partitions/${partition}` });
       assert.equal(read.isError, false, `${partition}: ${read.content[0].text}`);
-      assert.equal(read.content[0].text, '没有原始用例。');
+      assert.equal(read.content[0].text, 'It has no items.');
     }
     const delivered = await client.call('get_nodes', { reference: `rec:${stored}#/partitions/accepted`, cursor: '' });
     assert.equal(delivered.isError, false, 'an empty cursor is no cursor, as for a subtree');
@@ -1018,7 +995,6 @@ describe('paging through the server', () => {
       const stored = server.fakes.runs.runs.get(run)!.latest!.record;
       const text = accepted.content[0].text ?? '';
       assert.equal(accepted.structuredContent.record, `rec:${stored}`);
-      assert.ok(callAfter(text, '条目明细：') === null, 'no cursor to read on with');
       const seen = new Set(itemLabels(text));
       assert.equal(seen.size, 1200, 'every item of the result is in the answer');
       const refused = await client.call('submit_result', { run, model: 'scripted-model@test', items: [], notes: 'quote-mismatch' });
@@ -1035,7 +1011,7 @@ describe('paging through the server', () => {
 
 describe('start_run with the engine\'s detail', () => {
   test('a production run answers each original case with its judgment and keeps the full result machine-readable', async () => {
-    const packs = [...defaultPacks(), fakeWorkflowPack('locate', '合成定位', ['application/json'], { factsOnly: true, itemLabel: '原始用例' })];
+    const packs = [...defaultPacks(), fakeWorkflowPack('locate', '合成定位', ['application/json'], { factsOnly: true })];
     const other = await createTestServer({ postgres, packs });
     try {
       const user = await other.createUser('定位者');
@@ -1048,22 +1024,20 @@ describe('start_run with the engine\'s detail', () => {
       const production = other.fakes.runs.runs.get(run)!.production!;
       assert.deepEqual(started.structuredContent.result, { reference: production.reference, counts: production.counts });
       const lines = (started.content[0].text ?? '').split('\n');
-      assert.equal(lines[1], '原始用例 合成用例一：已按要求检查；状态已确认；判断正确；决定者程序');
+      assert.equal(lines[1], `The Hub has checked it: ${production.reference}. 3 items: 3 accepted.`);
+      assert.equal(lines[2], 'Item doc-1:n1 “合成用例一”: accepted.');
       assert.deepEqual(production.counts, { accepted: 3, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
       assert.deepEqual(production.result.partitions.accepted.map((item) => item.requirements.map((requirement) => [requirement.requirement, requirement.status, requirement.layers.map((layer) => [layer.layer, layer.verdict, layer.tier])])), [
         [['structure', 'satisfied', [['static', 'pass', undefined]]]],
         [['structure', 'unsatisfied', [['static', 'fail', 'blocking']]]],
         [['structure', 'satisfied', [['static', 'pass', undefined]]]],
       ]);
-      const problem = lines.findIndex((line) => line.startsWith('原始用例 合成用例二：'));
-      assert.equal(problem, 2, 'the error stays with its original case in order');
-      assert.match(lines[problem], /状态已确认；判断错误；原因测试用例的问题；下一步/);
+      assert.match(lines[3], /^Item doc-1:n2 “合成用例二”: accepted\. Requirement structure: failed\./, 'the failure stays with its case, in order');
       assert.deepEqual(itemLabels(lines.join('\n')), ['合成用例一', '合成用例二', '合成用例三']);
-      assert.doesNotMatch(lines.join('\n'), /分区：|静态：|动态：|本层不适用|rec:|run_/);
       const read = await client.call('get_nodes', { reference: production.reference });
       assert.equal(read.isError, false, 'the whole result is readable by its reference');
       assert.deepEqual(itemLabels(read.content[0].text ?? ''), ['合成用例一', '合成用例二', '合成用例三']);
-      assert.match(read.content[0].text ?? '', /原始用例 合成用例二：[^\n]*状态已确认；判断错误；原因测试用例的问题/);
+      assert.match(read.content[0].text ?? '', /“合成用例二”: accepted\. Requirement structure: failed\./);
       await client.close();
     } finally {
       await other.close();
@@ -1090,10 +1064,9 @@ describe('start_run with the engine\'s detail', () => {
       const run = (started.structuredContent.run as { run: string }).run;
       const result = started.structuredContent.result as { reference: string };
       const lines = (started.content[0].text ?? '').split('\n');
-      assert.equal(lines[0], '答复正文未能显示；状态未知；原因临时故障；下一步由用户查看机器可读答复，或请管理员检查。');
+      assert.equal(lines[0], FALLBACK_TEXT);
       assert.match(run, /^run_/);
       assert.match(result.reference, /^rec:[0-9a-f]{64}$/);
-      assert.doesNotMatch(lines.join('\n'), /追踪|run_|rec:/);
       const [line] = (await other.records.callLog.query(other.admin.principal, { userId: user.user.id, tool: 'start_run', limit: 1 })).items;
       assert.match((line.admin_reasons ?? []).join('\n'), /the text of the start_run answer could not be laid out: TypeError: /);
       assert.equal(line.call_result, 'ok', 'the call is logged as answered');
@@ -1103,7 +1076,7 @@ describe('start_run with the engine\'s detail', () => {
     }
   });
 
-  test('source metadata stays in model context while unavailable sources retain a reader notice', async () => {
+  test('a source the run could not bind is named; what the pack function reported of it stays in the machine-readable part', async () => {
     const user = await person(['review']);
     const client = await connect(user);
     const reference = String((await upload(client, MINDMAP)).structuredContent.reference);
@@ -1112,9 +1085,8 @@ describe('start_run with the engine\'s detail', () => {
       const started = await startRun(client, reference);
       const text = started.content[0].text ?? '';
       assert.deepEqual(modelReference(started).source_context, server.fakes.runs.gaps);
-      assert.ok(text.split('\n').includes('状态未知；原因缺资料；下一步由用户提供可读取的资料。'));
-      assert.ok(!text.includes('期望来源函数没有给出结果（合成）'));
-      assert.doesNotMatch(text, /tracker:document:404|review.expected_failed/);
+      assert.ok(text.split('\n').includes('Not readable, so the run has it not: tracker:document:404 (expected).'), text);
+      assert.doesNotMatch(text, /review.expected_failed/);
     } finally {
       server.fakes.runs.gaps = { unavailable: [], gaps: [] };
     }
@@ -1223,7 +1195,7 @@ describe('batches and notes', () => {
         ['list_task_packs', 'transport_failure'],
       ],
     );
-    for (const line of lines) assert.match((line.admin_reasons ?? []).join('\n'), /JSON-RPC batch refused/);
+    lines.forEach((line, index) => assert.ok((line.admin_reasons ?? []).join('\n').includes(`JSON-RPC batch refused (request ${index + 1} of 2, 3 messages)`), JSON.stringify(line.admin_reasons)));
     const empty = await post(user.token, '[]');
     assert.equal(empty.status, 400);
     const single = await post(user.token, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'upload_file', arguments: { file_path: b64(content) } } }));
@@ -1339,9 +1311,9 @@ describe('neutral answers', () => {
       const at = `${tool} ${JSON.stringify(forbidden).slice(0, 60)}`;
       assert.equal(a.isError, true, `${tool} forbidden is an error`);
       assert.equal(firstError(a).code, 'SOURCE_NOT_PERMITTED', at);
-      assert.match(firstError(a).message, /存在，你没有读取权限$/, at);
+      assert.match(firstError(a).message, /exists, and you have no right to read it/, at);
       assert.equal(firstError(b).code, 'SOURCE_ABSENT', `${tool} ${JSON.stringify(absent).slice(0, 60)}`);
-      assert.match(firstError(b).message, /^Hub 里没有/, at);
+      assert.match(firstError(b).message, /does not exist|There is no |does not have the original|has no /, at);
       assert.deepEqual(shape(a), shape(b), `${tool}: the same empty shape`);
     }
     // A user's call-log record exists and is not readable by reference.
@@ -1406,9 +1378,9 @@ describe('the isError matrix and output schemas', () => {
       assert.equal(result.content.length, 2);
       assert.equal(result.content[0].type, 'text');
       assert.throws(() => JSON.parse(result.content[0].text ?? ''), SyntaxError, 'the first block is reader-facing text');
-      assert.doesNotMatch(result.content[0].text ?? '', /^追踪 /m);
-      const { original_cases: _originals, source_context: _sources, ...model } = modelReference(result);
-      assert.deepEqual(model, result.structuredContent, 'the model can read the complete validated answer in the second text block');
+      assert.ok(isEnglish(result.content[0].text ?? ''), `${tool}: ${result.content[0].text}`);
+      const { original_cases: _originals, ...model } = answerOfBlocks(result);
+      assert.deepEqual(model, result.structuredContent, 'the model can read the complete validated answer in the two text blocks');
       assert.match(String(model.trace), /^[0-9a-f]{32}$/);
     }
     await client.close();
@@ -1421,7 +1393,7 @@ describe('the isError matrix and output schemas', () => {
     await assert.rejects(client.client.callTool({ name: 'start_run', arguments: { pack: 'review', inputs: {} } }), (error: unknown) => {
       assert.ok(error instanceof McpError);
       assert.equal(error.code, -32603);
-      assert.match(error.message, /Hub 内部错误/);
+      assert.match(error.message, /The Hub failed/);
       return true;
     });
     server.fakes.runs.script.answerNext('submitResult', { call_result: 'ok', errors: [], acceptance: 'accepted' });
@@ -1444,10 +1416,12 @@ describe('the isError matrix and output schemas', () => {
     server.fakes.runs.script.failNext('startRun', Object.assign(new Error('同一个键内容不同'), { code: 'IDEMPOTENCY_MISMATCH' }));
     const mismatch = await client.call('start_run', { pack: 'review', inputs: {} });
     assert.equal(firstError(mismatch).code, 'IDEMPOTENCY_MISMATCH');
-    assert.equal(firstError(mismatch).fix, PROTOCOL_CODES.IDEMPOTENCY_MISMATCH.fix);
+    // The error was thrown without English: its code says what it means, and its own words are quoted.
+    assert.equal(firstError(mismatch).message, `${PROTOCOL_CODES.IDEMPOTENCY_MISMATCH.english.when}: “同一个键内容不同”`);
+    assert.equal(firstError(mismatch).fix, PROTOCOL_CODES.IDEMPOTENCY_MISMATCH.english.fix);
     server.fakes.runs.script.failNext('startRun', Object.assign(new Error('pack secret-pack belongs to another team'), { code: 'SOURCE_UNAVAILABLE' }));
     const neutral = await client.call('start_run', { pack: 'review', inputs: {} });
-    assert.equal(firstError(neutral).message, '对你不可用');
+    assert.equal(firstError(neutral).message, PROTOCOL_CODES.SOURCE_UNAVAILABLE.english.when);
     assert.doesNotMatch(JSON.stringify(neutral), /another team/);
     server.fakes.runs.script.failNext('startRun', new Error('connection to 192.0.2.1 refused'));
     await assert.rejects(client.client.callTool({ name: 'start_run', arguments: { pack: 'review', inputs: {} } }), (error: unknown) => {
@@ -1631,52 +1605,35 @@ describe("the caller's own token in a request (issue #105)", () => {
   });
 });
 
-describe('the words of an answer: the item word its workflow declares, and what a member is not told', () => {
-  test('a production run and the stored result it names call the items what the workflow declares, 条目 when it declares none', async () => {
-    const packs = [...defaultPacks(), fakeWorkflowPack('plain', '合成无叫法', ['application/json'], { factsOnly: true }), fakeWorkflowPack('beds', '合成环境', ['application/json'], { factsOnly: true, itemLabel: '测试环境' })];
-    const other = await createTestServer({ postgres, packs });
-    try {
-      const user = await other.createUser('预订者');
-      for (const pack of ['plain', 'beds']) await other.assign(user.principal, pack);
-      const client = await other.client(user.token);
-      const reference = String((await client.call('upload_file', { file_path: b64(MINDMAP) })).structuredContent.reference);
-      const loads: string[] = [];
-      const byDigest = other.fakes.workflows.byDigest.bind(other.fakes.workflows);
-      other.fakes.workflows.byDigest = async (digest: string) => { loads.push(digest); return byDigest(digest); };
-      for (const [pack, word] of [['plain', '条目'], ['beds', '测试环境']] as const) {
-        const started = await client.call('start_run', { pack, inputs: { subject: { reference } } });
-        assert.equal(started.isError, false, started.content[0].text);
-        const text = started.content[0].text ?? '';
-        assert.equal(text.split('\n')[1], `${word} 合成用例一：已按要求检查；状态已确认；判断正确；决定者程序`, pack);
-        assert.doesNotMatch(text, /^原始用例 /m, pack);
-        const result = started.structuredContent.result as { reference: string };
-        const read = await client.call('get_nodes', { reference: result.reference });
-        assert.match(read.content[0].text ?? '', new RegExp(`^${word} 合成用例二：[^\\n]*状态已确认；判断错误`, 'm'), `${pack}: the stored result, read by its reference alone`);
-        assert.equal(JSON.stringify(started.structuredContent).includes('item_label'), false, 'the word is a way of speaking, not part of the answer');
-      }
-      assert.equal(loads.length, 2, 'a published version never changes: its word is read once, however many answers name a run of it');
-      await client.close();
-    } finally {
-      await other.close();
-    }
+describe('the language of an answer', () => {
+  test('a model gets English; a call that prefers a minimal return keeps what was thrown and has the English beside it', async () => {
+    const user = await person(['review']);
+    const client = await connect(user);
+    const thrown = { message: '合成拒绝', fix: '合成步骤' }, english = { message: 'A synthetic refusal', fix: 'A synthetic step' };
+    const refuse = () => server.fakes.runs.script.failNext('startRun', Object.assign(new Error(thrown.message), { code: 'SOURCE_ABSENT', fix: thrown.fix, english }));
+    refuse();
+    const told = await client.call('start_run', { pack: 'review', inputs: {} });
+    assert.deepEqual(firstError(told), { code: 'SOURCE_ABSENT', ...english });
+    assert.equal(told.content[0].text, 'Not found: A synthetic refusal. Next: A synthetic step.');
+    refuse();
+    const answer = await fetch(`${server.url}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${user.token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', prefer: 'return=minimal' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'start_run', arguments: { pack: 'review', inputs: {} } } }) });
+    const program = ((await answer.json()) as { result: ToolCallResult }).result;
+    assert.deepEqual(firstError(program), { code: 'SOURCE_ABSENT', ...thrown, english });
+    assert.deepEqual((modelReference(program).errors as unknown[])[0], firstError(program), 'the block beside it is the same answer');
+    assert.equal(program.content[0].text, told.content[0].text, 'its text is that of the model');
+    await client.close();
   });
 
-  test('a refusal that names a run in the structured answer names its kind in the text, for a member; an administrator reads it whole', async () => {
+  test('a refusal names the run it is about, to a member as to an administrator', async () => {
     const absentRun = 'run_7zzzzzzzzzzzzzzzzzzzzzzzzz';
-    const member = await person(['review']);
-    const admin = await person([], 'admin');
-    const memberClient = await connect(member);
-    const adminClient = await connect(admin);
-    for (const call of [() => memberClient.call('get_nodes', { run: absentRun }), () => memberClient.call('submit_result', { run: absentRun, model: 'm', items: [] })]) {
-      const answer = await call();
-      assert.equal(firstError(answer).code, 'SOURCE_ABSENT');
-      assert.ok(firstError(answer).message.includes(absentRun), 'the structured answer keeps the number');
-      assert.ok(modelReference(answer).errors !== undefined && JSON.stringify(modelReference(answer)).includes(absentRun), 'and so does the block the model reads');
-      assert.doesNotMatch(answer.content[0].text ?? '', /run_|[0-9a-f]{64}/);
-      assert.match(answer.content[0].text ?? '', /^不存在：Hub 里没有这次运行。/m);
+    for (const user of [await person(['review']), await person([], 'admin')]) {
+      const client = await connect(user);
+      for (const answer of [await client.call('get_nodes', { run: absentRun }), await client.call('submit_result', { run: absentRun, model: 'm', items: [] })]) {
+        assert.equal(firstError(answer).code, 'SOURCE_ABSENT');
+        assert.ok(firstError(answer).message.includes(absentRun) && answer.content[0].text?.includes(absentRun), answer.content[0].text);
+      }
+      await client.close();
     }
-    const adminAnswer = await adminClient.call('get_nodes', { run: absentRun });
-    assert.ok((adminAnswer.content[0].text ?? '').includes(absentRun), 'an administrator is told the number');
-    await Promise.all([memberClient.close(), adminClient.close()]);
   });
 });

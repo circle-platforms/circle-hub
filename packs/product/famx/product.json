@@ -189,6 +189,7 @@
             "separator": "_"
           }
         },
+        "also_describes": [],
         "signature_structure": {
           "schema": "famx-adoc-signature-structure@1",
           "block": "paragraph",
@@ -255,6 +256,7 @@
             "separator": "_"
           }
         },
+        "also_describes": [],
         "signature_structure": {
           "schema": "famx-adoc-signature-structure@1",
           "block": "paragraph",

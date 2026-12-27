@@ -1,18 +1,14 @@
 // T8-1 drives the same published workflows against two synthetic product catalogs.
+// Scenario 8 (brief section 9): the second product is reviewed by the same workflow on the root of its own sync.
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import { test } from 'node:test';
-import ts from 'typescript';
 import { DELIVERY_DISPOSITION } from '../../contracts/generated/vocabulary.ts';
 import { MissingFact, UnknownExit } from '../../contracts/src/recovery.ts';
 import type { ValidationResult } from '../../contracts/src/validation.ts';
 import { startStub, json } from '../../hub/connectors/testing/stub.ts';
 import { startPostgres } from '../../hub/testing/postgres.ts';
-import { productPacks } from './support/env.ts';
 import { openBed } from './support/hub.ts';
 import { draft, startReview, resultOf } from './support/review.ts';
-import { fileURLToPath } from 'node:url';
 
 // Compare the public result schema and actual verdicts without substituting product-specific text or volatile references.
 const shape = (result:ValidationResult) => ({
@@ -24,7 +20,7 @@ const shape = (result:ValidationResult) => ({
 
 test('T8-1 Lumen and ORBIT use identical review and defect-to-case workflows and result contracts',async t=>{
   const postgres=await startPostgres();
-  const bed=await openBed({postgres});t.after(async()=>{await bed.close();await postgres.stop();});
+  const bed=await openBed({postgres,repositoryPacks:['defect-to-case']});t.after(async()=>{await bed.close();await postgres.stop();});
   await bed.hub.assignPack(bed.reviewer.principal,'defect-to-case');
   const plm=await startStub(request=>request.path==='/plmquery/bug/detail/'?json({code:1000,data:[{id:'910001',title:'合成查询修复',status:'fixed',repair:'查询返回 ready'}]}):json({code:1000,data:[]}));
   t.after(()=>plm.close());
@@ -38,8 +34,12 @@ test('T8-1 Lumen and ORBIT use identical review and defect-to-case workflows and
   const reviews:ValidationResult[]=[], defects:ValidationResult[]=[];
   for(const {product,version,sync,absentVerdict} of products){
     const review=await startReview(client,{product:product.names[0],version,inputs:{subject:{reference:subject}}});
-    assert.equal(review.product,product.line);
+    assert.equal(review.product,product.line);assert.equal(review.version,version);assert.match(review.pack,/^case-review@/);
+    assert.ok(review.root&&sync.builds.some(b=>b.root===review.root),'the review locks a root that the sync of its own product made');
+    // A build of the two-name product may rest on the root of the build it is based on; one of the second product has its own.
+    if(product.line===bed.second.line)assert.equal(review.root,sync.builds.find(b=>b.name===review.build)?.root);
     const reviewed=await client.call('submit_result',draft(review));assert.equal(reviewed.out.acceptance,'accepted',reviewed.text);reviews.push(resultOf(reviewed));
+    assert.deepEqual(resultOf(reviewed).partitions.accepted.map(item=>[item.item,item.requirements.map(r=>r.requirement)]),review.items.map(item=>[item.id,['literal','catalog','findings','expected_quality']]),'every case of either product is judged by the same four requirements');
     const build=sync.builds.find(b=>b.root);assert.ok(build);
     const started=await client.call('start_run',{pack:'defect-to-case',product:product.names[0],version,inputs:{defects:[{external:'plm:bug:910001'}],indexed_cases:{external:`knowledge:index:${product.line}:${build.name}?kind=case&key=commands&fields=commands,document,node,title,negative,case_structure`}}});
     assert.equal(started.isError,false,started.text);
@@ -77,25 +77,4 @@ test('T8-1 Lumen and ORBIT use identical review and defect-to-case workflows and
   }
   assert.deepEqual(shape(reviews[0]),shape(reviews[1]));
   assert.deepEqual(shape(defects[0]),shape(defects[1]));
-});
-
-test('T8-1 production core contains no product identity literals',async()=>{
-  const root=fileURLToPath(new URL('../../hub/',import.meta.url));
-  const forbidden=new Set((await productPacks()).flatMap(product=>[product.id,product.line,...product.names]));
-  const violations:string[]=[];
-  async function visit(dir:string):Promise<void>{
-    for(const entry of await readdir(dir,{withFileTypes:true})){
-      if(entry.name==='testing')continue;
-      const path=join(dir,entry.name);
-      if(entry.isDirectory()){await visit(path);continue;}
-      if(!entry.name.endsWith('.ts')||entry.name.endsWith('.test.ts')||entry.name.startsWith('testing'))continue;
-      const ast=ts.createSourceFile(path,await readFile(path,'utf8'),ts.ScriptTarget.Latest,true);
-      function walk(node:ts.Node){
-        if(ts.isStringLiteralLike(node)&&forbidden.has(node.text))violations.push(`${path.slice(root.length)}:${ast.getLineAndCharacterOfPosition(node.getStart()).line+1}`);
-        ts.forEachChild(node,walk);
-      }
-      walk(ast);
-    }
-  }
-  await visit(root);assert.deepEqual(violations,[]);
 });

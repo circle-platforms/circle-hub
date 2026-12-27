@@ -58,9 +58,9 @@ export async function recoverRead(deps:ServerDeps,user:Principal,args:Record<str
         return (await deps.knowledge.feeding!.recordState(ref.record,user))?.validity==='valid';
       })))return null;
     }
-    const note=`原调用 ${trace} 在 ${at} 的回答（历史快照）；当前权限已重核，内容可能不是最新状态`;
-    if(answer.content)answer.content={...answer.content,note:[answer.content.note,note].filter(Boolean).join('；')};
-    else if(answer.coverage)answer.coverage={...answer.coverage,note:[answer.coverage.note,note].filter(Boolean).join('；')};
+    const note=`This is the answer that the call ${trace} got at ${at}. The rights were checked again now. What it says may have changed since`;
+    if(answer.content)answer.content={...answer.content,note:[answer.content.note,note].filter(Boolean).join('. ')};
+    else if(answer.coverage)answer.coverage={...answer.coverage,note:[answer.coverage.note,note].filter(Boolean).join('. ')};
     else return null;
     return answer;
   }catch{return null;}

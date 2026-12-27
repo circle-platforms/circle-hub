@@ -1,5 +1,4 @@
 import {createServer} from 'node:http';
-import {createTestHub} from '../../hub/server/testing-real.ts';
 // Scenario 29: real Hub, temporary PostgreSQL, published deterministic fixture, loopback-only endpoints.
 import assert from 'node:assert/strict';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -46,7 +45,7 @@ const payloadSample = 'DEMO_SAMPLE_BYTES', manifestSample = JSON.stringify({ id:
 const sampleData = { mode: 'plan', sha256: sha256Hex(payloadSample), bed: { id: 'demo-bed', manifest_sha256: sha256Hex(manifestSample) }, build: 'DEMO_BUILD' };
 before(async () => {
     pg = await startPostgres();
-    bed = await openBed({ postgres: pg });
+    bed = await openBed({ postgres: pg, syncOneName: false });
     client = await bed.connect(bed.reviewer, 'demo-variables');
     directory = await mkdtemp(join(tmpdir(), 'circle-hub-variables-'));
     const pack = await writePack(directory, { id: PACK, version: '1.0.0', kind: 'workflow', title: '合成变量核验', description: '确定性合成绑定核验，不生成产物', files: {
@@ -88,8 +87,8 @@ test('two real resources share enrolled names and a rotation reaches both withou
     // Revised D05 R[3] (agy-1127-goal.md Step 06): shared business-system credential failures identify the system and ask Hub admin to set/update credentials without naming secrets.
     assert.equal(refused.out.errors[0]?.code, 'SOURCE_UNAVAILABLE');
     assert.match(JSON.stringify(refused.out), /合成敏捷平台/);
-    assert.match(JSON.stringify(refused.out), /登录失败/);
-    assert.match(JSON.stringify(refused.out), /Hub 管理员/);
+    assert.match(JSON.stringify(refused.out), /sign-in/);
+    assert.match(JSON.stringify(refused.out), /administrator of the Hub/);
     assert.ok(!JSON.stringify(refused.out).includes('DEMO_PORTAL_PASSWORD'));
     const calls = await bed.hub.records.callLog.query(bed.hub.admin.principal, { tool: 'start_run', limit: 1 });
     assert.match((calls.items[0].admin_reasons ?? []).join('\n'), /secret set --name DEMO_PORTAL_PASSWORD/);
@@ -243,17 +242,14 @@ test('ordinary users cannot read variable records or use administrator commands,
         await walk(k.config.logDir);
 });
 
-});
-
-
+// It comes last: it leaves a value behind that does not fit what the product declares.
 test('product variable acceptance covers publication, sync, composition and administrator commands',async t=>{
- const postgres=await startPostgres();
+ const hub=bed.hub;
  const scratch=await mkdtemp(join(tmpdir(),'circle-hub-product-vars-'));
  const server=createServer((_request,response)=>{response.setHeader('content-type','application/json');response.end(JSON.stringify({text:'Synthetic source'}));});
  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
  const address=server.address();assert.ok(address&&typeof address!=='string');
- const hub=await createTestHub({postgres,repositoryPacks:false,stubs:false,requireOsIsolation:false});
- t.after(async()=>{await hub.close();await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));await postgres.stop();await rm(scratch,{recursive:true,force:true});});
+ t.after(async()=>{await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));await rm(scratch,{recursive:true,force:true});});
  const lines:string[]=[];
  const session:VariableCommandSession={ctx:{io:{cwd:scratch}},options:{},admin:async()=>hub.admin.principal,records:async()=>hub.records,hub:async()=>hub.hub,out:line=>lines.push(line),err:line=>lines.push(line)};
  const system=await writePack(scratch,{id:'demo-vars-source',version:'1.0.0',kind:'system',title:'合成来源',description:'回环合成只读来源',files:{
@@ -289,4 +285,5 @@ test('product variable acceptance covers publication, sync, composition and admi
  await hub.records.variables.setVariable(hub.admin.principal,'DEMO_UNUSED_VALUE',1,'合成无使用者');
  await hub.records.variables.setVariable(hub.admin.principal,'DEMO_PRODUCT_ITEMS',1,'合成旧值不合模式');
  lines.length=0;await variableCommand(session,['list']);assert.match(lines.join('\n'),/DEMO_UNUSED_VALUE.*设置了，没有使用方/);assert.match(lines.join('\n'),/DEMO_PRODUCT_ITEMS.*不合.*demo-vars-product/);
+});
 });

@@ -82,6 +82,11 @@
       "size": 280
     },
     {
+      "path": "tables/english.json",
+      "sha256": "45706c4c219b2ed67e7c117faaec6ae5f07ad6926bc27db697cfcbf78973130f",
+      "size": 8314
+    },
+    {
       "path": "tables/recompose-product.schema.json",
       "sha256": "25c98221872ad0f30be6bf8e4d27957e8cb83578ebc18b090cbf3c24f7e0fb64",
       "size": 5815

@@ -2,7 +2,7 @@ import { stepsOfData, textsUnder, type CallFacts, type StepSeen } from './step-t
 import { beginningMissing, HIDDEN_PATH, lineSaid, ofOneStep, scriptLogins, sessionCut, stepSeconds, withoutPacked } from './failure-packet.ts';
 import { recordSha256 } from './recomposition.ts';
 import { recompositionRecordOf } from './late.ts';
-import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } from './delivery.ts';
+import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, notExecutedForModel, type RowAudit } from './delivery.ts';
 import { isAcceptance, isAttribution, type Acceptance, type Attribution } from './generated/vocabulary.ts';
 import { quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
@@ -10,7 +10,7 @@ import { foundIn, leavesOpen, stepAnswer, type Found, type StepAnswer } from './
 import { expandText, expandValue } from './length-literals.ts';
 import { ANSI_ESCAPE, collapseAnsiCrLine, decodeHorizontalScrollRedraw, lastCrSegment, promptAlone } from './terminal-line.ts';
 import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
-import { placedRuns, repeatRuns, type RepeatRun } from './repeat-log.ts';
+import { placedRuns, repeatRuns, sentIn, type RepeatRun } from './repeat-log.ts';
 import { hostFileTexts, HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 import { planScripts, scriptCall, scriptLine, scriptTexts, type PlanScript } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { CallFailure, isRecord, wrapProseLine } from './text.ts';
@@ -24,6 +24,7 @@ export const MISSING_STEP_TRUNCATION_MSG = 'device output for this step stands b
 export const MISSING_STEP_NOT_FOUND_MSG = 'step not found in retained device output';
 export const PRINTED_NOTHING_MSG = 'the device ran this command and printed nothing';
 export const AMBIGUOUS_STEP_MSG = 'step output could not be uniquely located';
+export const NO_SESSION_MSG = 'No device session text was saved in this returns directory; terminal output for this step cannot be inspected line-by-line.';
 /** The most that is kept of the reply to one step, and of the echo of its command: a command of thousands of characters would take the place of what it was answered. */
 const EXCERPT_CHARS = 2_400, ECHO_CHARS = 400;
 export const MISSING_EVIDENCE_CAVEAT = "Don't treat steps without located evidence as passing or irrelevant.";
@@ -82,11 +83,12 @@ export interface PriorAttributionItem {
 /**
  * label and call name the step to a reader: its place in the plan, and the method it goes through with the host of a script. began: its second in the log. silent: the command ran and nothing came back:
  * nothing stands between it and the next prompt, or its executor wrote no file of it (PRINTED_NOTHING_MSG). rows: where the reply stands in sessionRows of its session, from the first row to the one
- * behind the last. again: how often a command was read that the executor reads again, and where in the session all of it stands; what is said of its reply is then of the last read.
+ * behind the last. again: how often a command was read that the executor reads again, and where in the session all of it stands; what is said of its reply is then of the last read. ending: the session came back
+ * without its beginning, and the text that it begins with is the end of the reply to this step. Where the program does not know whose that text is, no step has this.
  */
 export interface StepDeviceExcerpt {
   stepIndex?: number; label?: string; began?: number; call?: string; stepSummary: string; commandText: string; source: 'syntax_rejected' | 'execution_refused' | 'pass_review' | 'log_step' | 'plan_step';
-  found: boolean; ambiguous?: boolean; sessionName?: string; sessionChars?: number; missingNotice?: string; excerpt?: string; silent?: true; rows?: [number, number]; again?: Pick<RepeatRun, 'sends' | 'of' | 'reads' | 'seconds' | 'end'> & { rows?: Array<[number, number]> };
+  found: boolean; ambiguous?: boolean; sessionName?: string; sessionChars?: number; missingNotice?: string; excerpt?: string; silent?: true; ending?: true; rows?: [number, number]; again?: Pick<RepeatRun, 'sends' | 'of' | 'reads' | 'seconds' | 'end'> & { rows?: Array<[number, number]> };
 }
 export interface DeviceReturnEvidence {
   round: number; verificationRun: string; job: string; verdict: string; runnerVerdict?: string; passReview: RowAudit | null;
@@ -98,6 +100,8 @@ export interface DeviceReturnEvidence {
   criteria?: string[];
   /** For the checks of the plan that count or want a number, by their index in it: what they look for as it stands in the answer to their step, where the session has that. */
   counted?: Array<Found & { expect: number }>;
+  /** The steps of the plan that configure a device and whose replies are not in what came back, by their places in it. Whether the device had that configuration is not known then. */
+  unanswered?: number[];
 }
 export interface HubAnswerNotices { acceptanceParsed: boolean; acceptance: Acceptance | null; refusals: GateRefusalItem[]; acceptedNotices: GateRefusalItem[] }
 export interface PriorRoundRecord {
@@ -110,6 +114,8 @@ export interface StreakAnalysis {
 }
 
 const WAIT_ONLY_METHOD = /^(?:sleep|wait|pause|delay)$/i;
+/** The roles of an argument that is typed at a prompt as it stands (functions/profile.ts). */
+const TYPED: ReadonlySet<string> = new Set(['device_cli', 'device_readonly_shell', 'host_shell']);
 const CTRL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
 export function sanitizeTerminalExcerptLine(rawLine: string): string {
@@ -589,14 +595,15 @@ const normWs = (text: string): string => text.replace(/\s+/g, ' ').trim();
 const unquoteSimpleTokens = (text: string): string => normWs(text).replace(/"([^"\s]+)"/g, '$1');
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-function inspectSessionLine(rawLine: string) {
+/** opens: the line opens the session, and its command stands there without the prompt, which was read at the login. */
+function inspectSessionLine(rawLine: string, opens = false) {
   const rawNoAnsi = rawLine.replace(ANSI_ESCAPE, ''), decodedScroll = decodeHorizontalScrollRedraw(rawLine);
   if (decodedScroll !== null) {
     const cleaned = decodedScroll.replace(CTRL_CHARS, '').trim(), prompted = LEADING_PROMPT.exec(cleaned);
     return { rawNoAnsi, cleaned, body: prompted ? cleaned.slice(prompted[1].length).trim() : cleaned, prompt: prompted ? prompted[1] : '', promptMatched: prompted !== null, isRedraw: true, redrawHead: '', redrawTail: '', collapsedAll: normWs(cleaned) };
   }
   const crParts = rawNoAnsi.split('\r'), lastCr = lastCrSegment(rawNoAnsi), cleaned = lastCr.replace(CTRL_CHARS, '').trim(), prompted = LEADING_PROMPT.exec(cleaned);
-  const typed = prompted ? cleaned.slice(prompted[1].length).trim() : cleaned, body = prompted ? scriptLine(typed) ?? typed : typed, afterPromptRaw = prompted ? lastCr.slice(prompted[1].length) : lastCr;
+  const typed = prompted ? cleaned.slice(prompted[1].length).trim() : cleaned, body = prompted || opens ? scriptLine(typed) ?? typed : typed, afterPromptRaw = prompted ? lastCr.slice(prompted[1].length) : lastCr;
   const spacedDollar = afterPromptRaw.search(/\s{2,}\$/), tightDollar = afterPromptRaw.indexOf('$');
   const dollarPos = spacedDollar >= 0 ? spacedDollar : tightDollar >= 8 ? tightDollar : -1, hasInlineCtrl = CTRL_CHARS.test(lastCr.replace(/\r/g, ''));
   const isRedraw = dollarPos >= 0 || (crParts.length > 2 && lastCr.trim().length > 0) || hasInlineCtrl;
@@ -665,6 +672,8 @@ const endsAs = (command: string, tail: string): boolean => {
   return false;
 };
 
+/** The first line of a text of which parts further down were left out. The text itself begins behind it, and has its beginning unless a line says otherwise. */
+const PARTS_LEFT_OUT = /^\(\d+ characters are left out below, each place says how many\)/;
 function findCommandCandidatesInSession(rawLines: readonly string[], command: string, competingCommands: readonly string[] = []): SessionLineCandidate[] {
   const cmdNorm = normWs(command);
   if (!cmdNorm) return [];
@@ -674,7 +683,7 @@ function findCommandCandidatesInSession(rawLines: readonly string[], command: st
   // A session that shows prompts shows one before every command it ran but the first, whose prompt was read at the login. Any other line that is only the
   // command is the echo of input sent ahead, and what follows it is the output of the command before: 592 steps of three compiles were handed the wrong
   // output that way.
-  const prompts = rawLines.some(showsPrompt), start = prompts ? rawLines.findIndex((line) => line.trim()) : -1, opening = start >= 0 && !showsPrompt(rawLines[start]!) ? start : -1;
+  const prompts = rawLines.some(showsPrompt), start = prompts ? rawLines.findIndex((line) => line.trim() && !PARTS_LEFT_OUT.test(line)) : -1, opening = start >= 0 && !showsPrompt(rawLines[start]!) ? start : -1;
   for (let i = 0; i < rawLines.length; i++) {
     const tail = scrolledTail(rawLines[i]!, i === opening);
     if (tail !== null) {
@@ -682,7 +691,7 @@ function findCommandCandidatesInSession(rawLines: readonly string[], command: st
       candidates.push({ lineIndex: i, kind: peers.filter((peer) => endsAs(peer, tail)).length > 1 ? 'ambiguous' : 'exact' });
       continue;
     }
-    const info = inspectSessionLine(rawLines[i]);
+    const info = inspectSessionLine(rawLines[i]!, i === opening);
     if (!info.cleaned || !info.body) continue;
     if (prompts && !info.promptMatched && !info.isRedraw && i !== opening) continue;
     if ((info.promptMatched || i === opening) && info.body.includes(HIDDEN_PATH) && normWs(info.body) === hidden) {
@@ -738,6 +747,12 @@ export function findCommandInSession(sessionText: string, command: string, optio
   return chosen.kind === 'ambiguous' || chosen.kind === 'hidden' ? { found: false, ambiguous: true, lineIndex: chosen.lineIndex } : { found: true, lineIndex: chosen.lineIndex, excerpt: extractExcerptAt(rawLines, chosen.lineIndex).excerpt };
 }
 
+/** So long is a command whose echo surely stands on one line, behind a prompt of thirty characters in a terminal of eighty. */
+const ONE_LINE = 48;
+/** What a step types at a question of the device. */
+const ANSWER = /^(?:yes|no|y|n)$/i;
+/** A command as it is compared with another: the executor writes quotation marks that a plan does not need. */
+const asSent = (command: string): string => unquoteSimpleTokens(normWs(command));
 /** The line that stands in a returned text for the part before it that was left out. */
 const LEFT_OUT = /^\(\d+ characters before this line are left out\)/;
 const promptOf = (line = ''): string => LEADING_PROMPT.exec(line.replace(ANSI_ESCAPE, '').split('\r').find(Boolean) ?? '')?.[1] ?? '';
@@ -759,14 +774,15 @@ function printedBy(rawLines: readonly string[], [from, to]: readonly [number, nu
 }
 /**
  * What the checks that count, or that want a number, have before them in the answers of one session, whose steps stand here in their order. A session without its beginning has first the end of the answer
- * to the step before the first one that is there: that is certain where this step does not show in what came back. A host echoes a command sent ahead without a prompt, and draws over a long one.
+ * to the step before the first one that is there: that is certain where this step does not show in what came back, and all of the first one is there (`whole`): the text can be an earlier read of that. A host echoes a command sent ahead without a prompt, and draws over a
+ * long one.
  */
-function countedIn(rawLines: readonly string[], steps: ReadonlyArray<{ step: StepDeviceExcerpt; script: boolean; checks: readonly PlanExpectSummary[] }>): NonNullable<DeviceReturnEvidence['counted']> {
+function countedIn(rawLines: readonly string[], steps: ReadonlyArray<{ step: StepDeviceExcerpt; script: boolean; whole: boolean; checks: readonly PlanExpectSummary[] }>): NonNullable<DeviceReturnEvidence['counted']> {
   const next = steps.findIndex(({ step }) => step.found), last = next - 1, prompt = rawLines.findIndex(showsPrompt);
   const before = last < 0 ? [] : rawLines.slice(0, steps[next]!.step.rows![0] - 1).map((line) => ({ drawn: scrolledTail(line) !== null, text: normWs(line.replace(ANSI_ESCAPE, '').replace(CTRL_CHARS, ' ')) }));
   const head = last < 0 ? '' : normWs(steps[last]!.step.commandText).split('/')[0]!.slice(0, 12).trim();
   // Of the first case of a workbook the login to a host stands before its own part, and the gap may be between the two.
-  const certain = last >= 0 && prompt >= 0 && prompt <= before.length && steps[last]!.step.missingNotice === MISSING_STEP_TRUNCATION_MSG && head.length > 2 && !before.some(({ drawn, text }, at) => drawn || text.includes(head) || promptAlone(text) || at > 0 && LEFT_OUT.test(text));
+  const certain = last >= 0 && steps[next]!.whole && prompt >= 0 && prompt <= before.length && steps[last]!.step.missingNotice === MISSING_STEP_TRUNCATION_MSG && head.length > 2 && !before.some(({ drawn, text }, at) => drawn || text.includes(head) || promptAlone(text) || at > 0 && LEFT_OUT.test(text));
   const names = new Set(steps.flatMap(({ step }) => (step.found ? [promptName(promptOf(rawLines[step.rows![0] - 1]))] : [])).filter(Boolean));
   return steps.flatMap(({ step, script, checks }, n) => {
     if (!checks.length) return [];
@@ -1032,14 +1048,14 @@ export function extractCaseDeviceEvidence(params: {
     }
   }
 
-  interface LocateTarget { slotIdx: number; stepIndex?: number; label?: string; began?: number; objectName: string; methodName: string; host?: string; file?: string; stepSummary: string; commandText: string; source: StepDeviceExcerpt['source']; preferredSession?: string; important: boolean; again?: RepeatRun }
+  interface LocateTarget { slotIdx: number; stepIndex?: number; label?: string; began?: number; objectName: string; methodName: string; host?: string; file?: string; stepSummary: string; commandText: string; source: StepDeviceExcerpt['source']; preferredSession?: string; important: boolean; again?: RepeatRun; /** Of a step of the plan: its place there from 0, its checks, and whether the program added it to undo something. */ at?: number; checks?: readonly PlanExpectSummary[]; undo?: boolean }
   const locateTargets: LocateTarget[] = [], usedRefusalIndices = new Set<string>();
-  const matchRefusalSource = (cmdText: string): { source: 'syntax_rejected' | 'execution_refused'; session?: string } | null => {
+  const matchRefusalSource = (cmdText: string, own: readonly string[]): { source: 'syntax_rejected' | 'execution_refused'; session?: string } | null => {
     const n = normWs(cmdText), u = unquoteSimpleTokens(n);
     const tryList = <T extends { command: string; session?: string; echo_cut?: true }>(list: readonly T[], prefix: string, source: 'syntax_rejected' | 'execution_refused', allowPrefix: (item: T) => boolean) => {
       for (let i = 0; i < list.length; i++) {
         const key = `${prefix}:${i}`, item = list[i]!, c = normWs(item.command);
-        if (!usedRefusalIndices.has(key) && (c === n || unquoteSimpleTokens(c) === u || hiddenForm(c)?.test(n) || (allowPrefix(item) && c.length >= 16 && n.startsWith(c)))) {
+        if (!usedRefusalIndices.has(key) && (!own.length || item.session === undefined || own.includes(item.session)) && (c === n || unquoteSimpleTokens(c) === u || hiddenForm(c)?.test(n) || (allowPrefix(item) && c.length >= 16 && n.startsWith(c)))) {
           usedRefusalIndices.add(key);
           return { source, session: item.session };
         }
@@ -1049,11 +1065,18 @@ export function extractCaseDeviceEvidence(params: {
     return tryList(syntaxRejected, 'sr', 'syntax_rejected', () => true) ?? tryList(executionRefused, 'er', 'execution_refused', (er) => er.echo_cut === true);
   };
 
-  const plan = params.priorPlan, seen = plan ? SEEN.get(plan.steps) : undefined, seconds = plan ? stepSeconds(logText, descriptionsOf(plan), seen && params.facts && textsUnder(seen, params.facts)) : new Map<number, number>(), repeated = plan ? placedRuns((plan.isBlocks ? plan.blocks : plan.steps).map((row, at) => ({ command: row.commandText, checks: plan.expects.filter((one) => ('id' in row ? one.output === row.id : one.after === at + 1)).length, cell: 'kind' in row && row.kind === 'SELECT_CELL' })), repeatRuns(logText), beginningMissing(logText)) : new Map<number, RepeatRun>();
-  for (const [at, row] of (plan ? (plan.isBlocks ? plan.blocks : plan.steps) : []).entries()) {
+  const plan = params.priorPlan, planRows = plan ? (plan.isBlocks ? plan.blocks : plan.steps) : [], checksOf = planRows.map((row, at) => plan!.expects.filter((one) => ('id' in row ? one.output === row.id : one.after === at + 1)));
+  const seen = plan ? SEEN.get(plan.steps) : undefined, seconds = plan ? stepSeconds(logText, descriptionsOf(plan), seen && params.facts && textsUnder(seen, params.facts)) : new Map<number, number>();
+  const steps = planRows.map((row, at) => ({ object: row.object ?? '', command: row.commandText, checks: checksOf[at]!.length, cell: 'kind' in row && row.kind === 'SELECT_CELL' })), repeated = placedRuns(steps, repeatRuns(logText), beginningMissing(logText)), sent = sentIn(logText, steps);
+  /**
+   * The sessions that bear the name of the device which an object of the plan is. The two devices of a pair are sent many of the same commands, and by these alone the steps of both were looked for in the session of one of them (2026-12-26). None where the log does not say which device that is,
+   * or has the steps of the object on two, and where no session is named so.
+   */
+  const sessionsOf = (object = ''): string[] => { const [device, ...others] = new Set([...sent].flatMap(([at, one]) => (steps[at]!.object === object ? [one.device] : []))); return device === undefined || others.length ? [] : sessionNames.filter((name) => new RegExp(`(?<![A-Za-z0-9.])${escapeRegExp(device)}(?![A-Za-z0-9]|\\.\\d)`, 'i').test(name)); };
+  for (const [at, row] of planRows.entries()) {
     // Nothing is looked for where the plan leaves no reply to read: a wait, the line that widens the terminal, a part of a file.
     if (!row.commandText || row.commandText === HOST_WIDTH_LINE || row.sends?.part) continue;
-    const refMatch = matchRefusalSource(row.commandText), cleanup = 'index' in row ? row.cleanup : row.isCleanup;
+    const refMatch = matchRefusalSource(row.commandText, sessionsOf(row.object)), cleanup = 'index' in row ? row.cleanup : row.isCleanup;
     locateTargets.push({
       slotIdx: locateTargets.length,
       ...('index' in row ? { stepIndex: row.index, label: `Step ${row.index}` } : { label: `Block ${at + 1} ${row.id}` }),
@@ -1068,6 +1091,7 @@ export function extractCaseDeviceEvidence(params: {
       preferredSession: refMatch?.session,
       important: Boolean(refMatch) || !cleanup,
       ...(repeated.has(at) ? { again: repeated.get(at)! } : {}),
+      at, checks: checksOf[at]!, undo: cleanup === true,
     });
   }
   for (let i = 0; i < syntaxRejected.length; i++) {
@@ -1105,10 +1129,20 @@ export function extractCaseDeviceEvidence(params: {
     resolvedExcerpts[t.slotIdx] = { ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}), ...(t.label ? { label: t.label } : {}), ...(t.began === undefined ? {} : { began: t.began }), ...(call ? { call } : {}), stepSummary: t.stepSummary, commandText: t.commandText, source: t.source, ...(t.again ? { again: readsOf(t.again) } : {}), ...result };
   };
 
+  const rolesOf = (t: LocateTarget): readonly string[] => params.facts?.roles(t.objectName, t.methodName) ?? [];
+  /** Whether what a step sends is typed as the plan has it, and is not made from it by the executor, as for a call that brings a certificate. */
+  const typed = (t: LocateTarget): boolean => t.host !== undefined || !rolesOf(t).length || rolesOf(t).some((role) => TYPED.has(role));
+  /**
+   * Whether all of a step that is found is there, and no read before it can be. The log says how often a command was read again (repeat-read.ts), where it has that step whole. Else only a command of a device can have been, for which a check waits.
+   */
+  const whole = (t: LocateTarget): boolean => t.again !== undefined || sent.get(t.at!)?.whole === true || params.deviceLine?.(t.objectName, t.methodName) === false || !t.checks?.some((check) => check.op !== 'not_found');
+  /** The steps whose replies can stand in what did not come back. */
+  const away = new Set<LocateTarget>();
   // The row of the workbook that a file is named after, where the executor returns each step in files of its own.
   const rowOf = (name: string | undefined): number | undefined => { const hit = /^(?:(?:cli|diag)-)?(\d+)\.txt$/.exec(name ?? ''); return hit ? Number(hit[1]) : undefined; }, planned = locateTargets.filter((t) => t.label);
   if (!hasSavedSessions) {
-    for (const t of locateTargets) if (!t.file && (t.source !== 'plan_step' || t.important)) settle(t, { found: false, missingNotice: 'No device session text was saved in this returns directory; terminal output for this step cannot be inspected line-by-line.' });
+    for (const t of locateTargets) if (t.source !== 'plan_step' || t.important) settle(t, { found: false, missingNotice: NO_SESSION_MSG });
+    for (const t of planned) away.add(t);
   } else {
     // A host's session bears its name. A step of the host is looked for there and in no other session, and what other steps sent is not looked for in it.
     // The log names the hosts that ran a command: where none of the sessions has the name of one, its session did not come back.
@@ -1118,7 +1152,7 @@ export function extractCaseDeviceEvidence(params: {
       const names = (t.host ? [t.host] : [t.methodName, t.objectName]).map(plainName).filter(Boolean);
       return sessionNames.filter((name) => names.includes(plainName(name.replace(/\.[^.]+$/, ''))));
     }), owned = new Set(ownSessions.flat());
-    const sessionsFor = locateTargets.map((t) => (hostOf(t) || ownSessions[t.slotIdx]!.length > 0 ? ownSessions[t.slotIdx]! : sessionNames.filter((name) => t.preferredSession === name || !(t.objectName || t.methodName) || !owned.has(name))));
+    const sessionsFor = locateTargets.map((t) => { const theirs = sessionsOf(t.objectName); return hostOf(t) || ownSessions[t.slotIdx]!.length > 0 ? ownSessions[t.slotIdx]! : theirs.length ? theirs : sessionNames.filter((name) => t.preferredSession === name || !(t.objectName || t.methodName) || !owned.has(name)); });
     const competing = new Map(sessionNames.map((name) => [name, locateTargets.filter((t) => sessionsFor[t.slotIdx]!.includes(name)).map((t) => t.commandText)]));
     const candidatesPerTargetSession = locateTargets.map((t) => new Map(sessionsFor[t.slotIdx]!.map((s) => [s, findCommandCandidatesInSession(sessionRawLines.get(s)!, t.commandText, competing.get(s)!)])));
     const learnedObjectSession = new Map<string, string>(), byObjKey = new Map<string, Map<string, number>>();
@@ -1146,6 +1180,49 @@ export function extractCaseDeviceEvidence(params: {
       if (hits.length === steps.length) for (const [at, t] of steps.entries()) dealt.set(t.slotIdx, hits[at]!);
     }
 
+    /**
+     * Which lines of a session without its beginning are those of a step, by the commands that the log says its device was sent: what came back is the end of them. A command that stands there once can be a later send of it, by a later step or by the executor behind the plan, and a step whose own send
+     * is in the part that is left out was given the reply to that one: a refusal in the clean-up of the executor was told as the reply to a step of the plan (2026-12-26). No lines for a step whose reply is not in the part. Only the commands are here whose sends the log and the plan count alike, and
+     * whose echo the terminal has room for on one line: of a longer one it is not known whether it is there. Null where the executor sent the command too and it is not known where that begins.
+     */
+    const byLog = (sName: string, targets: readonly LocateTarget[], rawLines: readonly string[]): Map<LocateTarget, number[] | null> => {
+      const out = new Map<LocateTarget, number[] | null>(), devices = new Set([...sent.values()].map((one) => one.device)), named = [...devices].filter((device) => new RegExp(`(?<![A-Za-z0-9.])${escapeRegExp(device)}(?![A-Za-z0-9]|\\.\\d)`, 'i').test(sName));
+      if (named.length !== 1) return out;
+      const entries = logText.replace(/\r/g, '').split('\n').flatMap((line): Array<{ device?: string; command?: string }> => { const step = /#{3,}\s*step\s*\d+\s*:/i.test(line), [, device, command] = /(\S+) - sends command in \w+\s*:\s*(.*)$/.exec(line) ?? []; return step ? [{}] : device === undefined ? [] : [{ device, command: asSent(command!) }]; });
+      const lastStep = entries.findLastIndex((one) => one.command === undefined), own = entries[lastStep + 1];
+      let behind = lastStep + 1;
+      while (own && behind < entries.length && entries[behind]!.command === own.command) behind++;
+      // An answer such as YES is not typed at a prompt.
+      const to = (some: typeof entries): string[] => some.flatMap((one) => (one.device === named[0] && !ANSWER.test(one.command!) ? [one.command!] : [])), plans = to(entries.slice(0, behind)), after = to(entries.slice(behind)), [last, first] = [plans.at(-1), after[0]];
+      const lines = rawLines.flatMap((line, at) => { const command = showsPrompt(line) ? asSent(inspectSessionLine(line).body) : ''; return command ? [{ at, command }] : []; });
+      const unknown = (): typeof out => { for (const t of targets) if (t.label && !t.host && !t.file && after.includes(asSent(t.commandText)) && candidatesPerTargetSession[t.slotIdx]!.get(sName)?.length) out.set(t, null); return out; };
+      // How often the plan had sent a command is not known where the log came back without its beginning too.
+      if (beginningMissing(logText)) return unknown();
+      let ends = rawLines.length;
+      if (first !== undefined) {
+        // What the executor sends of itself begins where its first command stands close behind the last one of the plan. The log does not have all that it sends: in 34 of 35 real sessions up to two commands more stood between.
+        const planAlone = (one: { command: string }): boolean => plans.includes(one.command) && !after.includes(one.command), pair = lines.findLastIndex((one, n) => one.command === last && lines.slice(n + 1, n + 5).some((next) => next.command === first));
+        const at = lines.slice(pair + 1).some(planAlone) ? -1 : pair;
+        if (at >= 0) ends = lines.slice(at + 1).find((next) => next.command === first)!.at;
+        else if (last === undefined || last.length > ONE_LINE || first.length > ONE_LINE || lines.some(planAlone)) return unknown();
+        // That place is not in the part, and neither is a command that the plan alone sends: all that came back is the executor's.
+        else ends = 0;
+      }
+      for (const [command, steps] of Map.groupBy(targets.filter((t) => t.label && !t.host && !t.file), (t) => asSent(t.commandText))) {
+        const reads = (t: LocateTarget): number => t.again?.sends ?? 1, hits = candidatesPerTargetSession[steps[0]!.slotIdx]!.get(sName) ?? [], mine = hits.filter((one) => one.lineIndex < ends);
+        if (ANSWER.test(command) || command.length > ONE_LINE || steps.some((t) => !sent.has(t.at!)) || hits.some((one) => one.kind !== 'exact')) continue;
+        const more = plans.filter((one) => one === command).length - steps.reduce((sum, t) => sum + reads(t), 0);
+        // Sent more often than these steps say: which of the sends is theirs is not known.
+        if (more > 0 && hits.length) for (const t of steps) out.set(t, null);
+        if (more !== 0) continue;
+        let end = mine.length;
+        // Of a command that was read again the last reads can be there alone.
+        for (const t of steps.toReversed()) { const from = Math.max(0, end - reads(t)); out.set(t, mine.slice(from, end).map((one) => one.lineIndex)); end = from; }
+      }
+      // The replies stand in the order of the steps. Where they would not, the log and the session do not fit.
+      const found = targets.flatMap((t) => out.get(t) ?? []);
+      return found.every((line, n) => n === 0 || line > found[n - 1]!) ? out : new Map();
+    };
     const targetsBySession = new Map<string, LocateTarget[]>();
     for (const t of locateTargets) {
       const cMap = candidatesPerTargetSession[t.slotIdx], names = sessionsFor[t.slotIdx]!;
@@ -1181,15 +1258,18 @@ export function extractCaseDeviceEvidence(params: {
       const hides = session.text.includes(HIDDEN_PATH), form = (t: LocateTarget): string => (hides ? hidePaths(normWs(t.commandText)) : normWs(t.commandText));
       const cmdPlanCounts = new Map<string, number>();
       for (const t of sTargets) { const cn = form(t); cmdPlanCounts.set(cn, (cmdPlanCounts.get(cn) ?? 0) + sends(t)); }
+      const known = isTruncatedLen ? byLog(sName, sTargets, rawLines) : new Map<LocateTarget, number[] | null>();
       const anchors: Array<{ pos: number; lineIndex: number }> = [];
       for (let pos = 0; pos < sTargets.length; pos++) {
-        const t = sTargets[pos];
+        const t = sTargets[pos], lines = known.get(t);
+        if (lines !== undefined) { if (lines?.length && (!anchors.length || lines[0]! > anchors.at(-1)!.lineIndex)) anchors.push({ pos, lineIndex: lines.at(-1)! }); continue; }
         if ((cmdPlanCounts.get(form(t)) ?? 0) !== 1) continue;
         const cands = candidatesPerTargetSession[t.slotIdx].get(sName) ?? [];
         if (cands.length === 1 && cands[0].kind !== 'ambiguous' && cands[0].kind !== 'hidden' && (anchors.length === 0 || cands[0].lineIndex > anchors[anchors.length - 1].lineIndex)) anchors.push({ pos, lineIndex: cands[0].lineIndex });
       }
       const anchorSet = new Map<number, number>(anchors.map((a) => [a.pos, a.lineIndex]));
-      for (const a of anchors) found(sTargets[a.pos], a.lineIndex);
+      for (const a of anchors) found(sTargets[a.pos], ...known.get(sTargets[a.pos]!) ?? [a.lineIndex]);
+      for (const [t, lines] of known) if (lines === null) settle(t, { found: false, ...place, ambiguous: true, missingNotice: AMBIGUOUS_STEP_MSG }); else if (!lines.length) settle(t, { found: false, ...place, missingNotice: MISSING_STEP_TRUNCATION_MSG });
       const windows: Array<{ startPos: number; endPos: number; lowLine: number; highLine: number }> = [];
       let prevPos = -1, prevLine = -1;
       for (const a of anchors) { if (a.pos > prevPos + 1) windows.push({ startPos: prevPos + 1, endPos: a.pos - 1, lowLine: prevLine, highLine: a.lineIndex }); prevPos = a.pos; prevLine = a.lineIndex; }
@@ -1198,7 +1278,7 @@ export function extractCaseDeviceEvidence(params: {
       for (const win of windows) {
         const groups = new Map<string, LocateTarget[]>();
         for (let pos = win.startPos; pos <= win.endPos; pos++) {
-          if (anchorSet.has(pos)) continue;
+          if (anchorSet.has(pos) || known.has(sTargets[pos]!)) continue;
           const t = sTargets[pos], cn = form(t), g = groups.get(cn) ?? []; g.push(t); groups.set(cn, g);
         }
         for (const grp of groups.values()) {
@@ -1208,7 +1288,31 @@ export function extractCaseDeviceEvidence(params: {
           for (const t of grp) settle(t, { found: false, ...place, ...missing });
         }
       }
+      // An answer such as YES is typed at the question of the command before it, and not at a prompt: it stands within the reply to that.
+      const inOrder = sTargets.filter((t) => t.label);
+      for (const [n, t] of inOrder.entries()) {
+        const before = n > 0 ? resolvedExcerpts[inOrder[n - 1]!.slotIdx] : null, answer = t.commandText.trim();
+        if (resolvedExcerpts[t.slotIdx]?.found !== false || !before?.found || !before.rows || !/^\S{1,12}$/.test(answer) || !sent.has(t.at!) || t.at !== inOrder[n - 1]!.at! + 1) continue;
+        const [from, to] = before.rows, asked = new RegExp(`[?:]\\s*${escapeRegExp(answer)}$`), at = rawLines.slice(from, to).findIndex((line, row, all) => { const text = sanitizeTerminalExcerptLine(line).trim(); return text === answer ? /[?:]\s*$|\b(?:yes|no)\b/i.test(all.slice(0, row).map(sanitizeTerminalExcerptLine).filter((one) => one.trim()).at(-1) ?? '') : asked.test(text); });
+        if (at >= 0) found(t, from + at);
+      }
+      if (!isTruncatedLen) continue;
+      // What the plan had sent before a step that is seen in the part that came back was sent. As far as the last command of it that is nowhere there, all stands before that part. What a call types that is no command line is not known here, so that nothing of it is seen says nothing,
+      // and neither does it of a step behind the last one that is seen: it may not have been sent.
+      const own = sTargets.filter((t) => t.label), seen = (t: LocateTarget): boolean => known.has(t) ? known.get(t)?.length !== 0 : (candidatesPerTargetSession[t.slotIdx]!.get(sName)?.length ?? 0) > 0, there = own.findIndex((t) => resolvedExcerpts[t.slotIdx]!.found);
+      const end = there >= 0 ? there : own.findLastIndex(seen), before = own.slice(0, end < 0 ? undefined : end), lost = before.findLastIndex((t) => typed(t) && !seen(t) && (known.has(t) || asSent(t.commandText).length <= ONE_LINE && !ANSWER.test(t.commandText.trim()))), notSeen = (t: LocateTarget, missingNotice: string): void => settle(t, { found: false, ...place, missingNotice });
+      for (const [at, t] of own.slice(0, there < 0 ? undefined : there).entries()) if (at <= lost) notSeen(t, MISSING_STEP_TRUNCATION_MSG); else if (!seen(t)) notSeen(t, MISSING_STEP_NOT_FOUND_MSG);
+      for (const t of before) away.add(t);
+      // The part begins with the end of a reply, and whose that is is known where the next command of the plan stands at its first prompt, went through the same call and was sent this once: between other calls the executor sends commands of its own, and before a command that it reads again
+      // can stand an earlier read of it.
+      const rest = own[lost], next = own[lost + 1];
+      const first = next && resolvedExcerpts[next.slotIdx]!;
+      if (rest && next && lost + 1 === there && (first!.again?.rows?.[0] ?? first!.rows!)[0] - 1 === rawLines.findIndex((line) => showsPrompt(line) || scrolledTail(line) !== null) && whole(next) && !rest.host && !next.host && callName({ object: rest.objectName, method: rest.methodName }) === callName({ object: next.objectName, method: next.methodName })
+        && rest.undo === next.undo && planRows.slice(rest.at! + 1, next.at).every((row) => !row.commandText)) resolvedExcerpts[rest.slotIdx]!.ending = true;
     }
+    // Where the log does not say which device a step went to, it can have gone to another session than the one it was looked for in.
+    const cut = new Set(sessionNames.filter((name) => sessionCut(params.sessionTexts.get(name)!.text, undefined, name)));
+    for (const t of planned) { const names = sessionsFor[t.slotIdx]!, step = resolvedExcerpts[t.slotIdx]; if (!step?.found && (!names.length || names.some((name) => name !== step?.sessionName && cut.has(name)))) away.add(t); }
   }
   // An executor that returns each step in a file of its own (cli-<row>.txt) writes none for a device command that printed nothing. What went wrong with a step, or kept it from being sent, it writes into
   // diag-<row>.txt, and what it measured of a step into <row>.txt: such a step can be without its output although it printed some. So a device command ran and printed nothing where a later step of the plan has
@@ -1220,15 +1324,18 @@ export function extractCaseDeviceEvidence(params: {
     const { sessionName: _name, sessionChars: _chars, ...rest } = step;
     resolvedExcerpts[t.slotIdx] = { ...rest, silent: true, missingNotice: PRINTED_NOTHING_MSG };
   }
+  // Of a step that configures a device nothing but its reply says whether the device took it. One with a check is known by that, and one that undoes something comes after all that is checked.
+  const configures = (t: LocateTarget): boolean => { const roles = rolesOf(t); return !t.undo && !t.host && !t.checks!.length && roles.length > 0 && (roles.includes('device_cli') ? !t.commandText.split('\n').every((line) => params.facts!.reads(line)) : !roles.some((role) => TYPED.has(role) || /^(?:wait$|cell_|script_)/.test(role))); };
+  const unanswered = planned.flatMap((t) => { const step = resolvedExcerpts[t.slotIdx]; return away.has(t) && !step?.found && !step?.silent && configures(t) ? [t.at! + 1] : []; });
   // How often a text stands in an answer is counted here, where the whole of it is at hand: an excerpt is shortened in its middle.
   const counting = plan?.expects.filter(leavesOpen) ?? [], counted = !counting.length ? [] : [...sessionRawLines].flatMap(([name, rawLines]) => countedIn(rawLines, locateTargets.flatMap((t) => {
     const step = t.label ? resolvedExcerpts[t.slotIdx] : undefined;
-    return step?.sessionName === name ? [{ step, script: t.host !== undefined, checks: counting.filter((check) => (t.stepIndex === undefined ? check.output === t.label!.split(' ')[2] : check.after === t.stepIndex)) }] : [];
+    return step?.sessionName === name ? [{ step, script: t.host !== undefined, whole: whole(t), checks: counting.filter((check) => (t.stepIndex === undefined ? check.output === t.label!.split(' ')[2] : check.after === t.stepIndex)) }] : [];
   })));
-  // A file that came over whole answers FILE_OK, which says nothing of the case. What else its host said of it is given, without the packed text.
+  // A file that came over whole answers FILE_OK, which says nothing of the case, also where a session begins with it. What else its host said of it is given, without the packed text.
   for (const t of locateTargets) {
-    const sent = t.file ? resolvedExcerpts[t.slotIdx] : null;
-    if (sent) resolvedExcerpts[t.slotIdx] = sent.found && /^\s*FILE_OK\b/.test(sent.excerpt ?? '') ? null : { ...sent, commandText: `write ${t.file}` };
+    const sent = t.file ? resolvedExcerpts[t.slotIdx] : null, said = sent?.ending ? sessionRawLines.get(sent.sessionName!)!.find((line) => line.trim() !== '' && !LEFT_OUT.test(line)) : sent?.found ? sent.excerpt : '';
+    if (sent) resolvedExcerpts[t.slotIdx] = /^\s*FILE_OK\b/.test(said ?? '') ? null : { ...sent, commandText: `write ${t.file}` };
   }
 
   const stepExcerpts = resolvedExcerpts.filter((x): x is StepDeviceExcerpt => x !== null);
@@ -1287,8 +1394,8 @@ export function extractCaseDeviceEvidence(params: {
   }
   const verdict = typeof matchedRow.verdict === 'string' ? matchedRow.verdict : 'none';
   const runnerVerdict = typeof matchedRow.runner_verdict === 'string' ? matchedRow.runner_verdict : undefined;
-  const notExecuted = isRecord(matchedRow.not_executed) && typeof matchedRow.not_executed.reason === 'string' && matchedRow.not_executed.reason.trim()
-    ? { reason: matchedRow.not_executed.reason, next_action: typeof matchedRow.not_executed.next_action === 'string' ? matchedRow.not_executed.next_action : '' } : undefined;
+  const endedAt = isRecord(matchedRow.not_executed) ? matchedRow.not_executed.aborted_by : undefined;
+  const notExecuted = isRecord(endedAt) && typeof endedAt.item === 'string' ? notExecutedForModel({ item: endedAt.item, step: typeof endedAt.step === 'number' ? endedAt.step : null }) : undefined;
   const withheldNotes: string[] = [];
   if (Array.isArray(params.returnsIndex.withheld)) {
     for (const e of params.returnsIndex.withheld) if (typeof e === 'string' && [...params.caseIds].some((id) => e.includes(id))) withheldNotes.push(e);
@@ -1310,7 +1417,7 @@ export function extractCaseDeviceEvidence(params: {
     job: typeof matchedJob.job === 'string' ? matchedJob.job : '', verdict, ...(runnerVerdict ? { runnerVerdict } : {}), passReview,
     syntaxRejected, executionRefused, stepExcerpts, anomalyLines, inlineTail, logExcerpt,
     logFile: params.logPath ?? (typeof matchedRow.log === 'string' ? matchedRow.log : null),
-    sessionFiles, sessionLengths, withheldNotes, errorSignatures, ...(notExecuted ? { notExecuted } : {}), ...(measured.length ? { criteria: measured } : {}), ...(counted.length ? { counted } : {}),
+    sessionFiles, sessionLengths, withheldNotes, errorSignatures, ...(notExecuted ? { notExecuted } : {}), ...(measured.length ? { criteria: measured } : {}), ...(counted.length ? { counted } : {}), ...(unanswered.length ? { unanswered } : {}),
   };
 }
 
@@ -1597,7 +1704,7 @@ export function parseHubAnswerNotices(answerText: string, caseIds: ReadonlySet<s
   let markerLineIdx = -1;
   for (let i = 0; i < lines.length; i++) {
     const lineTrim = lines[i].trim();
-    if (lineTrim === '供模型引用' || lineTrim.startsWith('供模型引用：') || lineTrim.startsWith('供模型引用:')) { markerLineIdx = i; continue; }
+    if (/^(?:供模型引用|Machine-readable answer)(?:$|[：:])/.test(lineTrim)) { markerLineIdx = i; continue; }
     if (lineTrim.startsWith('{') && lineTrim.endsWith('}')) {
       try { const p: unknown = JSON.parse(lineTrim); if (isRecord(p)) { parsedStructuredJson = true; recordObject(p); } } catch { }
     }

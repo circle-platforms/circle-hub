@@ -11,7 +11,7 @@ export interface AnswerStatus {
    * For each requirement its status and what its claims that did not pass state (their texts). `failed`: a check of it ran and found against the item. A requirement that is neither satisfied nor
    * failed was not judged: its checks came to no verdict (one broke, one ran out of time), and that says nothing of the item.
    */
-  requirements: Array<{ requirement: string; status: string | null; failed: boolean; statements: string[]; /** The same for a model: the English that the check gives, else its code, each with its place. The minimal answer has the codes alone. */ english: string[] }>;
+  requirements: Array<{ requirement: string; status: string | null; failed: boolean; statements: string[]; /** The same for a model: the English that the check gives, else its code, each with its place. The minimal answer of a Hub of before 2026-12-25 has the codes alone. */ english: string[] }>;
 }
 /** The check that the workbook of a merge is the one its plans make. What it finds says nothing of a plan: this pack makes the workbook. */
 export const WORKBOOK_CHECK = 'workbook_verified';
@@ -22,7 +22,7 @@ const statusOf = (requirement: Record<string, unknown>): string | null => (typeo
 const failedBy = (requirement: Record<string, unknown>, statements: ReadonlyArray<Record<string, unknown>>): boolean => requirement.status === 'unsatisfied' || statements.some((statement) => statement.verdict === 'fail');
 
 const inEnglish = (statement: Record<string, unknown>, pointer?: unknown): string[] => {
-  const place = typeof pointer === 'string' && pointer ? pointer : null, said = isRecord(statement.data) && typeof statement.data.english === 'string' ? statement.data.english : null;
+  const place = typeof pointer === 'string' && pointer ? pointer : null, said = typeof statement.english === 'string' ? statement.english : isRecord(statement.data) && typeof statement.data.english === 'string' ? statement.data.english : null;
   return said !== null ? [place === null ? said : `${place}: ${said}`] : typeof statement.code === 'string' ? [place === null ? statement.code : `${statement.code} at ${place}`] : [];
 };
 
@@ -45,6 +45,14 @@ export function refusedContent(envelope: Record<string, unknown> | null | undefi
   return errors.length > 0 && errors.every((error) => (OF_CONTENT.has(error.code) || /^(?:case-compile|recompose)\./.test(String(error.code))) && AT_CONTENT.test(String(error.path ?? '')));
 }
 
+/** Whether the answer has the English of every statement that speaks against an item. The minimal answer of a Hub of before 2026-12-25 has none, and an older check gives none. */
+export function saysInEnglish(envelope: Record<string, unknown> | null | undefined): boolean {
+  const spoken = (statements: ReadonlyArray<Record<string, unknown>>): boolean => statements.every((statement) => statement.verdict === 'pass' || typeof statement.english === 'string' || isRecord(statement.data) && typeof statement.data.english === 'string');
+  if (Array.isArray(envelope?.item_statuses)) return rowsOf(envelope.item_statuses).every((row) => rowsOf(row.requirements).every((requirement) => spoken(rowsOf(requirement.statements))));
+  const partitions = isRecord(envelope?.result) && isRecord(envelope.result.partitions) ? envelope.result.partitions : {};
+  return Object.values(partitions).every((rows) => rowsOf(rows).every((row) => rowsOf(row.requirements).every((requirement) => spoken(rowsOf(requirement.claims).map((claim) => claim.statement).filter(isRecord)))));
+}
+
 export function answerStatuses(envelope: Record<string, unknown> | null): AnswerStatus[] {
   if (!envelope) return [];
   if (Array.isArray(envelope.item_statuses)) {
@@ -52,7 +60,7 @@ export function answerStatuses(envelope: Record<string, unknown> | null): Answer
       item: String(row.item), disposition: String(row.disposition),
       requirements: rowsOf(row.requirements).map((requirement) => ({
         requirement: String(requirement.requirement), status: statusOf(requirement), failed: failedBy(requirement, rowsOf(requirement.statements)),
-        statements: rowsOf(requirement.statements).flatMap((statement) => (typeof statement.text === 'string' ? [statement.text] : [])), english: rowsOf(requirement.statements).flatMap((statement) => inEnglish(statement)),
+        statements: rowsOf(requirement.statements).flatMap((statement) => (typeof statement.text === 'string' ? [statement.text] : [])), english: rowsOf(requirement.statements).flatMap((statement) => inEnglish(statement, statement.pointer)),
       })),
     }));
   }

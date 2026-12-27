@@ -51,9 +51,10 @@ async function answerResolvedJobRequests(ctx: EngineContext, runId: string, jobs
  * shutting down) returns there, and what it did not reach is done by the next pass, since every step is idempotent. With
  * `memory` (scheduled passes) a pass does what changed since the last one (maintenance-memory.ts) and, the first time and
  * every FULL_PASS_MS, also visits every run; without it, or when it cannot tell what changed, it visits every run and sweeps
- * every request.
+ * every request. `giveWay` is awaited between runs and between the sweeps, where a pass holds nothing: it returns when the work
+ * that somebody waits for is done (service.ts).
  */
-export async function maintainRuns(base:EngineContext,stop:()=>boolean=()=>false,memory?:MaintenanceMemory):Promise<void>{
+export async function maintainRuns(base:EngineContext,stop:()=>boolean=()=>false,memory?:MaintenanceMemory,giveWay:()=>Promise<void>=async()=>{}):Promise<void>{
   const ctx=passContext(base);
   const reservations=passReservations(ctx);
   const started=ctx.now().getTime();
@@ -67,7 +68,7 @@ export async function maintainRuns(base:EngineContext,stop:()=>boolean=()=>false
     let cursor:string|null=null;
     do{
       const page:Page<StoredRecord<RunRecord>>=await listRunRecords(store,{}, {limit:RUN_PAGE_SIZE,cursor});
-      for(const run of page.items){if(stop())return;
+      for(const run of page.items){await giveWay();if(stop())return;
         if(following)noteVisit(following,run.body,started);
         await visitRun(ctx,run,reservations,facts,following?.watching);}
       cursor=page.next;
@@ -75,7 +76,7 @@ export async function maintainRuns(base:EngineContext,stop:()=>boolean=()=>false
     if(following){following.fullAt=started;following.visits.clear();following.started.clear();}
   }else if(following.visits.size>0){
     // Run ids sort by creation, so this is newest first like the pages above.
-    for(const id of [...following.visits].sort().reverse()){if(stop())return;
+    for(const id of [...following.visits].sort().reverse()){await giveWay();if(stop())return;
       following.visits.delete(id);
       const run=await runById(store,id);
       if(!run)continue;
@@ -93,11 +94,11 @@ export async function maintainRuns(base:EngineContext,stop:()=>boolean=()=>false
     return requests;
   };
   const touched=()=>listed(work?{runs:[...work.runs],packs:[...work.packs]}:{});
-  if(stop())return;
+  await giveWay();if(stop())return;
   await repairedPackRequests(ctx,()=>listed(work?{records:[...work.answered],packs:[...work.versions]}:{}));
-  if(stop())return;
+  await giveWay();if(stop())return;
   await acceptedSourceRequests(ctx,touched);
-  if(stop())return;
+  await giveWay();if(stop())return;
   await escalateOverdueRequests(ctx,touched);
   if(work)clearRequestWork(work);
 }

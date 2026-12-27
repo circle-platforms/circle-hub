@@ -1,0 +1,6 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "通用模型判断接口与标定统计：对齐 hub/jev 题型与记录结构，强制未标定题型只作参考，按合成或真实记录只读计算精确率、召回率、F1 与 Cohen's κ，不代 Hub 调用模型。": "A general interface for model judgments, with calibration statistics. The question types and the structure of the records match hub/jev. The pack makes sure that the answer to a question type without calibration is for reference only. It computes precision, recall, F1 and Cohen's κ from synthetic or real records, and changes nothing in them. It does not call a model on behalf of the Hub."
+  }
+}

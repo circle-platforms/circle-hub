@@ -18,8 +18,10 @@ export interface LooksFor { text: string; op?: string; count?: number; min?: num
 /** Whether a check that failed leaves open how often its text was there, or beside which numbers. */
 export const leavesOpen = (check: LooksFor): boolean => check.count !== undefined || numberCheck(check) !== null;
 
-/** What the gateway puts in the place of a path, a home or a secret. A text may have stood there. */
-const KEPT_BACK = /<internal-path>|<user-home>|<redacted>|(?<!\*)\*{4}(?!\*)/;
+/** What the executor puts in the place of a part of an output that it does not hand back: within a line, on a line of its own, or in the place of what an earlier read of a repeated one printed. */
+export const PART_LEFT_OUT = /\(\d+ characters left out\)/;
+/** Such a part, or what the gateway puts in the place of a path, a home or a secret. A text may have stood there. */
+const KEPT_BACK = new RegExp(String.raw`<internal-path>|<user-home>|<redacted>|(?<!\*)\*{4}(?!\*)|${PART_LEFT_OUT.source}`);
 /** Whether a line begins as the echo of a command does, up to the first path in it. */
 function isEcho(line: string, command: string): boolean {
   const bare = (text: string): string => text.replace(/\s+/g, ''), head = bare(command).split('/')[0]!.slice(0, 24);

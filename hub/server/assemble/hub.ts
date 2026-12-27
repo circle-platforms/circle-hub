@@ -1,5 +1,5 @@
 import { primeStartupSecrets } from './secret-readiness.ts';
-import { acceptedDispatch, dispatchedRuns, readEnvironmentCalls, readRunJobs, runInFlight, runReservations } from '../../dispatch/api.ts';
+import { acceptedDispatch, dispatchedRuns, readEnvironmentCalls, readRunJobs, resumeOpenJobs, runInFlight, runReservations } from '../../dispatch/api.ts';
 import { productVariableNameAvailable } from '../variables.ts';
 import { readReleaseId } from '../release.ts';
 // assembleHub: the Hub built from the real packages over an opened configuration and records kit. Order: the vault master
@@ -34,6 +34,7 @@ import { createHostedEnvironments } from './environments.ts';
 import { PROGRAM_KITS_DIRECTORY, ProgramDownloads } from './program-kits.ts';
 import { leaseRowsHeld } from './lease-rows.ts';
 import { createClaimGuard } from './claim-guard.ts';
+import { learnEnglish } from '../english/catalogue.ts';
 import { createEnvironmentDocumentRule, type EnvironmentDocumentRule } from './environment-documents.ts';
 import {
   runById,
@@ -48,6 +49,7 @@ import {
   recheckEffectChecks,
   createWorkflowStore,
   type PackRegistry,
+  type PackRegistryOptions,
   type RunsEngine,
   type RunsEngineDeps,
 } from '../../runs/api.ts';
@@ -105,6 +107,8 @@ export interface AssemblyOptions {
    * assembly declares for it) for a test that hosts its own. A command assembly, and one without leases, hosts none.
    */
   components?: false | readonly InstalledComponent[];
+  /** For the registry (PackRegistryOptions.publishCheck); only the test Hub gives one. */
+  publishCheck?: PackRegistryOptions['publishCheck'];
 }
 
 /** Everything the assembly built: the server's dependencies and the services the administrator commands use. */
@@ -189,8 +193,10 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     extractDir: options.extractDir ?? join(config.dataDir, 'packs'),
     ...(now === undefined ? {} : { now }),
     sandbox,
+    ...(options.publishCheck === undefined ? {} : { publishCheck: options.publishCheck }),
     onError: notes.registryError,
     onTamper: notes.tamper,
+    onEnglish: learnEnglish,
   });
   const parsers = createSkillParserRegistry({ registry, records, sandbox, now });
   await parsers.refresh?.();
@@ -269,7 +275,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   let dispatch: DispatchService | null = null;
   const engineDeps:RunsEngineDeps = {
     effectRegistry:{snapshot:variables=>freezeEffectRegistry(records,variables)},
-    dispatch:{jobs:(by,run,reservations)=>dispatch?readRunJobs(records,dispatch,by,run,reservations?{reservations}:{}):Promise.resolve([]),reservations:()=>runReservations(records),runs:(jobs)=>dispatch?dispatchedRuns(records,jobs):Promise.resolve(new Map<string,string[]>()),reconcile:(by,job)=>{if(!dispatch)throw new Error('派发服务没有接线');return dispatch.resume(by,job);},accepted:(run,ready,caller)=>dispatch?acceptedDispatch(records,dispatch,run,ready,undefined,caller):Promise.resolve([]),inFlight:(run,caller)=>dispatch?runInFlight(records,dispatch,run,caller):Promise.resolve(null)},
+    dispatch:{jobs:(by,run,reservations)=>dispatch?readRunJobs(records,dispatch,by,run,reservations?{reservations}:{}):Promise.resolve([]),reservations:()=>runReservations(records),runs:(jobs)=>dispatch?dispatchedRuns(records,jobs):Promise.resolve(new Map<string,string[]>()),reconcile:(by,job)=>{if(!dispatch)throw new Error('派发服务没有接线');return dispatch.resume(by,job);},preparing:()=>dispatch?.preparing()??false,accepted:(run,ready,caller)=>dispatch?acceptedDispatch(records,dispatch,run,ready,undefined,caller):Promise.resolve([]),inFlight:(run,caller)=>dispatch?runInFlight(records,dispatch,run,caller):Promise.resolve(null)},
     records,
     personalPacks:registry.personal,
     workflows,
@@ -335,9 +341,9 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     },
     records,
     memberCapabilities: (by, userId, packSummaries) => memberCapabilities(records, {
-      canUsePack: (target, pack) => registry.canUse(target.id, pack),
-      publicWorkflowIds: async () => (await registry.listPacks()).filter(pack => pack.kind === 'workflow' && pack.latest !== null).map(pack => pack.id),
-      packs: target => packSummaries !== undefined ? Promise.resolve(packSummaries) : workflows.summaries(target),
+      usablePacks: (target, ids) => registry.usable(target.id, ids),
+      unassignedWorkflows: target => registry.unassignedWorkflows(target.id),
+      packs: target => packSummaries !== undefined ? Promise.resolve(packSummaries) : workflows.names(target),
       connections: async target => (await resources.list(target)).map(item => ({
         id: item.id, name: item.name, systemPack: item.system_pack, environment: item.environment, enabled: item.enabled,
       })),
@@ -352,7 +358,12 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     registry,
     // Beside the runs' maintenance, the build of the knowledge search index: no request does that work (hub/knowledge README).
     ...(options.command?{}:{maintenance:{
-      startMaintenance(){knowledge.spaces?.startIndexing(detail=>notes.engine({traceId:null,run:null,what:'knowledge index',detail}));return engine.startMaintenance();},
+      async startMaintenance(){
+        knowledge.spaces?.startIndexing(detail=>notes.engine({traceId:null,run:null,what:'knowledge index',detail}));
+        // Before the first pass, which would take the first of these jobs and read it to its end.
+        if(dispatch)await resumeOpenJobs(records,dispatch).catch((error:unknown)=>notes.engine({traceId:null,run:null,what:'resume after a start',detail:String(error)}));
+        return engine.startMaintenance();
+      },
       async stopMaintenance(stopping){await Promise.all([engine.stopMaintenance(stopping),knowledge.spaces?.stopIndexing()]);},
     }}),
     knowledge,

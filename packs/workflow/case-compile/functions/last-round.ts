@@ -5,15 +5,19 @@ import { createHash } from 'node:crypto';
 import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
 import { searchPattern } from './block-runtime.ts';
 import { rulesSince } from './executor-rules.ts';
-import { failedChecksOfLog, withoutPacked } from './failure-packet.ts';
+import { failedChecksOfLog, searchedText, WHAT_A_CHECK_READS, withoutPacked } from './failure-packet.ts';
 import { foundIn, foundSaid, printedUnder, type Found } from './found-count.ts';
 import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
+import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
+import { LEADING_PROMPT } from './generated/skills/failure-attribution/attribution/core.ts';
 import { quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
+import { replyOwner } from './host-reply.ts';
 import { collapseText } from './length-literals.ts';
 import { numberCheck, numberSaidEnglish } from './number-check.ts';
 import { cutReason, isCutRead } from './repeat-log.ts';
+import { promptAlone } from './terminal-line.ts';
 import { isRecord } from './text.ts';
-import { MISSING_STEP_TRUNCATION_MSG, PRINTED_NOTHING_MSG, type DeviceReturnEvidence, type PlanExpectSummary, type PriorAttributionItem, type PriorPlanSnapshot, type PriorRoundRecord, type StepDeviceExcerpt } from './rework-history.ts';
+import { AMBIGUOUS_STEP_MSG, MISSING_STEP_NOT_FOUND_MSG, MISSING_STEP_TRUNCATION_MSG, NO_SESSION_MSG, sanitizeTerminalExcerptLine, sessionRows, type DeviceReturnEvidence, type PlanExpectSummary, type PriorAttributionItem, type PriorPlanSnapshot, type PriorRoundRecord, type StepDeviceExcerpt } from './rework-history.ts';
 
 const COMMAND_CHARS = 220, REPLY_LINES = 30, REPLY_CHARS = 2_600, LINE_CHARS = 260, SECTION_CHARS = 9_000, CAUSE_CHARS = 220, CUT_LINES = 4;
 /** Not cut for less than the note on the cut takes: "1 more characters" stood where one character was left out. */
@@ -93,6 +97,10 @@ export const saysOf = (check: PlanExpectSummary): string => `${check.op === 'not
 
 /** n and lines: the number of the check in the log, and the lines that name it there. */
 export interface Failure { n: number; lines: readonly number[]; text: string; present: boolean; step: RunStep | null; check: PlanExpectSummary | null; command: string | null; late?: string }
+/** What the executor writes in the place of a secret and of a path of its own. */
+const MASKED = /\*{4}|<internal-path>/;
+/** The text of a check as a log can have it, in which the executor has masked a part. */
+const maskedForm = (text: string): RegExp => new RegExp(`^${text.split(/(\*{4}|<internal-path>)/).map((part) => (MASKED.test(part) ? '.+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('')}$`);
 /** The checks that failed, each at the step it follows. The runner names no command with a check, and one text can be checked at several steps: the number of the last step before it tells which. */
 export function failuresOf(log: string | null, steps: readonly RunStep[], numbers = numbered(log ?? '', steps)): Failure[] {
   const taken = new Set<PlanExpectSummary>();
@@ -100,6 +108,12 @@ export function failuresOf(log: string | null, steps: readonly RunStep[], number
     const present = row.check === 'unexpected_text_found', text = words(row.expected);
     const says = (one: PlanExpectSummary): boolean => !taken.has(one) && (one.op === 'not_found') === present && loggedAs(one) === text;
     const own = row.step === null ? undefined : numbers.get(row.step)?.step, step = own && (own.cell !== null || own.checks.some(says) || isCutRead(text)) ? own : steps.find((one) => one.checks.some(says)) ?? null, check = step?.checks.find(says) ?? null;
+    if (step === null && MASKED.test(text)) {
+      const form = maskedForm(text), alike = steps.flatMap((one) => one.checks.filter((its) => !taken.has(its) && (its.op === 'not_found') === present && form.test(loggedAs(its))).map((its) => ({ step: one, check: its }))), there = alike.filter((one) => one.step === own);
+      // One that can be two checks of the plan is laid to neither.
+      const [only] = there.length === 1 ? there : alike.length === 1 ? alike : [];
+      if (only) { taken.add(only.check); return { n: row.n, lines: row.lines, text, present, ...only, command: row.command, ...(row.late === undefined ? {} : { late: row.late }) }; }
+    }
     if (check) taken.add(check);
     return { n: row.n, lines: row.lines, text, present, step, check, command: row.command, ...(row.late === undefined ? {} : { late: row.late }) };
   });
@@ -128,19 +142,144 @@ export const allTold = (log: string, steps: readonly RunStep[], failures: readon
 
 export const excerptOf = (step: RunStep, excerpts: readonly StepDeviceExcerpt[], blocks: boolean): StepDeviceExcerpt | undefined =>
   excerpts.find((one) => (blocks ? one.label === `Block ${step.at} ${step.name}` : one.stepIndex === step.at));
+/**
+ * Where the sessions have the replies that the failed checks of a run were given, by the numbers of the checks in its log. None for a check that was given the reply to another command, and where the log does not say at which of two steps such a check failed.
+ */
+export function failedReplies(log: string, plan: PriorPlanSnapshot, { stepExcerpts }: Pick<DeviceReturnEvidence, 'stepExcerpts'>, sessions: ReadonlyMap<string, { path: string; text: string }>): Array<{ n: number; file: string; text: string; from_line: number; to_line: number }> {
+  const steps = stepsOf(plan), numbers = numbered(log, steps), logged = failedChecksOfLog(log).checks;
+  return failuresOf(log, steps, numbers).flatMap(({ n, step, check, late }, at) => {
+    // A check that the executor made itself is none of the plan, and stands at a step all the same.
+    const there = numbers.get(logged[at]!.step ?? -1)?.step, alike = steps.filter((one) => one.checks.some((its) => check !== null && its.op === check.op && its.text === check.text)), own = step === null ? there : there === step || alike.length < 2 ? step : undefined;
+    const reply = own && late === undefined ? excerptOf(own, stepExcerpts, plan.isBlocks) : undefined, session = sessions.get(reply?.sessionName ?? ''), rows = session && reply?.rows ? sessionRows(session.text).slice(...reply.rows) : [];
+    return rows.length ? [{ n, file: session!.path, text: session!.text, from_line: rows[0]!.line, to_line: rows.at(-1)!.line }] : [];
+  });
+}
+/** One line of output with its number in the file it stands in. */
+export interface Row { line: number; text: string }
+/** Where rows stand in their file. */
+export const linesSaid = (rows: readonly Row[]): string => (rows.length > 1 ? `lines ${rows[0]!.line}-${rows.at(-1)!.line}` : `line ${rows[0]!.line}`);
+const STEP_BEGINS = /^\S+ \S+ #{3,}\s+step(\d+):/, RESULT = /#{2,}\s*(?:Success|Fail) Num\s*\d+\s*:/, SENT_TO = /^\S+ \S+ (\S+)\s+executes command: (.*)$/, SENT = / sends command in /;
+/** of: the command whose reply this is, where a check on a host was given that of another one. */
+interface LogReply { rows: Row[]; of?: string }
+/**
+ * What the log has of the reply to a step: the text its first check searched. The log prints it under each check, and the sessions of a run do not always hold it. Under a check of the executor's own (`own`: its lines) stands why that failed, which is told as the reply only where no other check
+ * has one: that a script had ended with the code 1 stood in the place of all that it had printed (2026-12-26).
+ */
+function logReplies(log: string, numbers: ReturnType<typeof numbered>, own: ReadonlySet<number>): Map<RunStep, LogReply> {
+  const rows = log.split(/\r\n|\n|\r/), found = new Map<RunStep, LogReply>(), sent = new Map<string, string[]>(), reasons = new Set<RunStep>();
+  let step: RunStep | undefined, host: string | null = null;
+  rows.forEach((text, at) => {
+    const begins = STEP_BEGINS.exec(text), to = SENT_TO.exec(text);
+    // The checks of a step have numbers of their own, which are no step's.
+    if (begins) step = numbers.get(Number(begins[1]))?.step ?? step;
+    if (to) { host = scriptLine(to[2]!) === null ? to[1]! : null; sent.set(to[1]!, [...(sent.get(to[1]!) ?? []), to[2]!]); } else if (SENT.test(text)) host = null;
+    if (!step || found.has(step) && (!reasons.has(step) || own.has(at + 1)) || !RESULT.test(text) || isCutRead(text)) return;
+    if (own.has(at + 1)) reasons.add(step); else reasons.delete(step);
+    const reply = searchedText(rows, at + 1), owner = host === null ? null : replyOwner(reply.join('\n'), sent.get(host)!);
+    found.set(step, { rows: reply.map((said, n) => ({ line: at + 2 + n, text: sanitizeTerminalExcerptLine(said) })).filter((row) => row.text.trim() !== '' && !promptAlone(row.text)), ...(owner?.kind === 'other' ? { of: owner.command } : {}) });
+  });
+  return found;
+}
+
+/** The first line of a session of which only the end was returned. How much the device printed in all is what tells whether a long table came whole: one writer worked at that in 36 requests. */
+const BEFORE_LEFT_OUT = /^\((\d+) characters before this line are left out\)/;
+/** Lines of a session that are no output of its step: the answer to a file that came over whole, that word, and the rest of a packed file. */
+const NO_OUTPUT = new RegExp(`^\\s*FILE_OK\\s*$|${BEFORE_LEFT_OUT.source}|^[A-Za-z0-9+/=]{120,}`);
+/** Of steps that stand in a row and whose reply nothing shows, what is known and what is not. id: the session that they were looked for in; cut: how much of it is left out. */
+function lackSaid(why: string, names: readonly string[], id: string | undefined, cut: string | undefined): string {
+  const [reply, are, they, were] = names.length > 1 ? ['replies', 'are', 'they', 'they were'] : ['reply', 'is', 'it', 'it was'], open = `what ${they} printed, and whether ${were} carried out, is not known.`;
+  const which = names.length > 1 ? `steps ${names[0]} ${names.length > 2 ? 'to' : 'and'} ${names.at(-1)}` : `step ${names[0]}`;
+  if (why === MISSING_STEP_NOT_FOUND_MSG) return `${which[0]!.toUpperCase()}${which.slice(1)} ${are} not found in ${id ?? 'the sessions'}: ${open}`;
+  if (why === AMBIGUOUS_STEP_MSG) return `Which lines${id === undefined ? '' : ` of ${id}`} are the ${reply} to ${which} cannot be told: ${open}`;
+  return `The ${reply} to ${which} ${are} not in the record: ${why === MISSING_STEP_TRUNCATION_MSG ? `${id} came back without its beginning${cut === undefined ? '' : ` (${cut} are left out)`}` : why === NO_SESSION_MSG ? 'no session was returned' : why}. Whether ${were} carried out is not known.`;
+}
+/** A session as its reader has it: the name that he knows it by, its lines, and how many characters came back. */
+export interface SessionRows { id: string; rows: readonly Row[]; chars: number }
+/**
+ * What there is of a reply that does not stand at its command in a session, with the words for it. log: what the log prints under the check of the step. other: the check was given the reply to another command. rest: the session came back without its beginning, and with it the beginning of the
+ * reply. between: what stands between the replies of the steps around it. lacking: nothing, said behind the last of the steps in a row of which that is so. begins: the text that such a session begins with, of which it is not known whose it is. rows: lines of the file `id`. of: the steps that they
+ * stand for.
+ */
+export interface Instead { kind: 'log' | 'other' | 'rest' | 'between' | 'lacking' | 'begins'; said: string; id: string; rows: readonly Row[]; of: readonly RunStep[] }
+/**
+ * That for each step of a run without such a reply. The next writer, the analyst and whoever is asked for a fault of the plan have it in the same words. Told only behind all steps that there was no output for some of them, an analyst took it that the device had carried them out, and laid the
+ * failure on the device; and he had the end of an earlier read of the next step as the reply to a command that the device had refused (matrix row 761).
+ */
+export function insteadOf({ steps, placed, log, sessions, numbers, failures }: { steps: readonly RunStep[]; placed: ReadonlyArray<StepDeviceExcerpt | undefined>; log: { id: string; text: string }; sessions: ReadonlyMap<string, SessionRows>; numbers: ReturnType<typeof numbered>; failures: readonly Failure[] }): Map<RunStep, Instead[]> {
+  const cells = steps.some((step) => step.cell !== null), logged = logReplies(log.text, numbers, new Set(failures.flatMap((one) => (one.check === null && (one.step === null ? !cells : one.step.cell === null) ? one.lines : [])))), found = new Map<RunStep, Instead[]>();
+  const sessionOf = (name: string): SessionRows => sessions.get(name) ?? { id: name, rows: [], chars: 0 };
+  const cutOf = (name: string): string | undefined => { const { rows, chars } = sessionOf(name), left = BEFORE_LEFT_OUT.exec(rows[0]?.text ?? '')?.[1]; return left && `${left} of about ${Number(left) + chars} characters`; };
+  const repliesIn = (name: string, some: typeof placed): Array<[number, number]> => some.flatMap((one) => (one?.sessionName === name && one.rows ? [one.rows] : []));
+  /**
+   * Of a session that came back without its beginning, the last step whose reply stands before the part that was returned. With that step is told what the part begins with, up to its first prompt: the end of its output where the program knows that (StepDeviceExcerpt.ending), also of a step
+   * of its own, and else the end of an output of which it is not known whose it is.
+   */
+  const opens = new Map(placed.flatMap((one, n) => (one?.sessionName !== undefined && one.missingNotice === MISSING_STEP_TRUNCATION_MSG && (steps[n]!.own !== null || one.ending) ? [[one.sessionName, n] as const] : [])));
+  const firstPrompt = (name: string): number => { const { rows } = sessionOf(name), at = rows.findIndex((row) => LEADING_PROMPT.test(row.text)); return Math.min(at < 0 ? rows.length : at, ...repliesIn(name, placed).map(([from]) => from - 1)); };
+  const given = (name: string, from: number, to: number): Row[] => sessionOf(name).rows.slice(from, to).filter((row) => row.text.trim() !== '' && !NO_OUTPUT.test(row.text)), beginning = (name: string): Row[] => given(name, 0, firstPrompt(name));
+  /** What stands between the replies of the steps before and after one that was not found. Nothing where that is only what was typed. */
+  const between = (n: number, name: string): Row[] => {
+    const open = opens.get(name), { rows } = sessionOf(name);
+    if (open !== undefined && n <= open) return [];
+    const left = given(name, Math.max(open === undefined ? 0 : firstPrompt(name), ...repliesIn(name, placed.slice(0, n)).map(([, to]) => to)), Math.min(rows.length, ...repliesIn(name, placed.slice(n + 1)).map(([from]) => from - 1)));
+    return left.some((row) => !LEADING_PROMPT.test(row.text)) ? left : [];
+  };
+  const listed = steps.flatMap((step, n) => (step.own === null || step.wait ? [] : [n])), stretches = new Map<string, { first: RunStep; of: RunStep[] }>(), lacks = new Map<number, string>();
+  for (const n of listed) {
+    const step = steps[n]!, one = placed[n], late = logged.get(step), name = one?.sessionName;
+    if (one?.found && one.rows && sessions.has(name!)) continue;
+    if (late?.of !== undefined) { found.set(step, [{ kind: 'other', said: `The check was given the reply to an earlier command of this host, ${clip(oneLine(late.of), 140)}${late.rows.length ? ` (${log.id} ${linesSaid(late.rows)})` : ''}.`, id: log.id, rows: [], of: [step] }]); continue; }
+    if (late?.rows.length) { found.set(step, [{ kind: 'log', said: `In ${log.id}:`, id: log.id, rows: late.rows, of: [step] }]); continue; }
+    if (one?.missingNotice === undefined || one.silent) continue;
+    const rest = name !== undefined && one.ending ? beginning(name) : [], rows = rest.length || name === undefined ? rest : between(n, name);
+    if (!rows.length) { lacks.set(n, JSON.stringify([one.missingNotice, name])); continue; }
+    const { id } = sessionOf(name!), cut = cutOf(name!), at = `${id}:${rows[0]!.line}`, same = stretches.get(at);
+    if (rest.length) { found.set(step, [{ kind: 'rest', said: `The beginning of its output was not returned${cut === undefined ? '' : ` (${cut} of ${id} are left out)`}. The rest, in ${id}:`, id, rows, of: [step] }]); continue; }
+    // Steps in a row whose replies cannot be told apart have one stretch of the session together, which stands once.
+    if (same) { same.of.push(step); found.set(step, [{ kind: 'between', said: `Its reply cannot be told apart either: see step ${same.first.own}.`, id, rows: [], of: [] }]); continue; }
+    const of = [step], times = rows.filter((row) => LEADING_PROMPT.test(row.text) && oneLine(row.text).endsWith(oneLine(step.line))).length;
+    stretches.set(at, { first: step, of });
+    found.set(step, [{ kind: 'between', said: `Its reply cannot be told apart. Between those of the steps around it stands in ${id}${times > 1 ? `, its command ${times} times` : ''}:`, id, rows, of }]);
+  }
+  // Steps of which nothing is shown, for one reason and in a row, have one line behind the last of them. A wait stands in no way.
+  const shortened = new Set<string>();
+  let names: string[] = [];
+  for (const [i, n] of listed.entries()) {
+    const why = lacks.get(n), step = steps[n]!, { missingNotice, sessionName: name } = placed[n] ?? {};
+    if (why === undefined) continue;
+    names.push(step.own!);
+    if (lacks.get(listed[i + 1] ?? -1) === why) continue;
+    const id = name === undefined ? undefined : sessionOf(name).id;
+    found.set(step, [{ kind: 'lacking', said: lackSaid(missingNotice!, names, id, name === undefined || shortened.has(name) ? undefined : cutOf(name)), id: id ?? '', rows: [], of: [step] }]);
+    if (name !== undefined) shortened.add(name);
+    names = [];
+  }
+  for (const [name, n] of opens) {
+    const step = steps[n]!, { id } = sessionOf(name), told = found.get(step) ?? [], has = new Set(told.flatMap((one) => one.rows.map((row) => row.text))), rows = placed[n]!.ending ? [] : beginning(name);
+    // The log can have that output whole.
+    if (rows.some((row) => !has.has(row.text))) found.set(step, [...told, { kind: 'begins', said: `The part of ${id} that was returned begins in the middle of an output, and it is not known which step that is of:`, id, rows, of: [step] }]);
+  }
+  return found;
+}
+
+/** The names of steps of a plan, those that follow each other as one. A wait stands in no way. */
+function namesOf(some: ReadonlySet<number>, steps: readonly RunStep[]): string {
+  const rows: string[][] = [];
+  let open = false;
+  for (const step of steps) if (step.own !== null && !step.wait) { if (some.has(step.at)) { if (open) rows.at(-1)!.push(step.own); else rows.push([step.own]); } open = some.has(step.at); }
+  return rows.flatMap((row) => (row.length > 2 ? [`${row[0]} to ${row.at(-1)}`] : row)).join(', ').replace(/, ([^,]*)$/, ' and $1');
+}
 /** What came back, without the echo of the command and without empty lines. */
 const replyOf = (excerpt: StepDeviceExcerpt): string[] => (excerpt.excerpt ?? '').split('\n').slice(excerpt.commandText.startsWith('write ') ? 0 : 1).map((line) => line.trimEnd()).filter((line) => line.trim() !== '');
 
 /** The line an excerpt has in the place of its middle, with the number of lines it stands for: counted as one line, an answer of 248 lines was said to have 89 more behind the first 30. */
 const LEFT_OUT = /^\.\.\. \((\d+) lines, \d+ characters left out\) \.\.\.$/;
-/** The first line of a session of which only the end was returned. How much the device printed in all is what tells whether a long table came whole: one writer worked at that in 36 requests. */
-const BEFORE_LEFT_OUT = /^\((\d+) characters before this line are left out\)/;
-function shown(reply: readonly string[]): string[] {
+function shown(reply: readonly string[], most = REPLY_LINES): string[] {
   const out: string[] = [];
   let left = REPLY_CHARS;
   for (const [i, line] of reply.entries()) {
     const whole = withoutPacked(line), text = whole.length > LINE_CHARS ? `${whole.slice(0, LINE_CHARS)}... (the line goes on)` : whole;
-    if (i >= REPLY_LINES || text.length > left) { out.push(`... (${reply.slice(i).reduce((sum, line) => sum + Number(LEFT_OUT.exec(line)?.[1] ?? 1), 0)} more lines)`); break; }
+    if (i >= most || text.length > left) { out.push(`... (${reply.slice(i).reduce((sum, line) => sum + Number(LEFT_OUT.exec(line)?.[1] ?? 1), 0)} more lines)`); break; }
     out.push(text); left -= text.length;
   }
   return out;
@@ -190,11 +329,12 @@ function clockWords(steps: readonly RunStep[], times: ReadonlyMap<number, number
 /** The last run of the case as a section of its next writer's task. */
 export function lastRoundLines({ record, log, sessions = {}, another = false, silent: since = false, asSent = false }: LastRun): string[] {
   const evidence = record.deviceEvidence, plan = record.plan, out: string[] = [];
+  // In a file with the sent plan a step has its place there: counted without the program's own, the first query of one was step 23 here and 24 in the file.
+  const steps = (plan ? stepsOf(plan) : []).map((step) => (asSent && !plan!.isBlocks && step.own !== null ? { ...step, own: String(step.at) } : step)), unanswered = new Set(evidence?.unanswered);
   if (evidence) {
     out.push(`## The last run${since ? ' that came to a conclusion' : ''} (round ${record.round}): ${evidence.verdict}`, ...(record.otherRules ? [rulesSince('this run')] : []));
     if (evidence.notExecuted) out.push(`It was not carried out: ${oneLine(evidence.notExecuted.reason)}`);
-    // In a file with the sent plan a step has its place there: counted without the program's own, the first query of one was step 23 here and 24 in the file.
-    const steps = (plan ? stepsOf(plan) : []).map((step) => (asSent && !plan!.isBlocks && step.own !== null ? { ...step, own: String(step.at) } : step)), numbers = numbered(log ?? '', steps), failures = failuresOf(log, steps, numbers), failed = new Set(failures.flatMap((one) => one.check ?? []));
+    const numbers = numbered(log ?? '', steps), failures = failuresOf(log, steps, numbers), failed = new Set(failures.flatMap((one) => one.check ?? []));
     const cells = steps.filter((step) => step.cell !== null), unread = failures.filter((one) => one.check === null && cells.length > 0 && !isCutRead(one.text)).flatMap((one) => (one.step ? [one.step] : cells));
     if (failures.length) out.push('Checks that failed:', ...failures.map((one) => {
       const { text, step, check, command, late } = one, had = hadInstead(one, log, evidence);
@@ -209,15 +349,15 @@ export function lastRoundLines({ record, log, sessions = {}, another = false, si
     if (steps.length) {
       const times = new Map([...numbers.values()].map(({ step, began }) => [step.at, began])), before: Array<{ step: RunStep; key: string; reply: string[] }> = [];
       out.push('', `What was sent, and what came back without the echo of the command. ${another ? 'It is not the plan in your file. ' : ''}${plan!.isBlocks ? 'A step has the id of its block' : `A step has the number it has in ${another ? 'the file of the plan that ran' : 'your file'}; the steps that the program added are left out`}.${clockWords(steps, times)}`);
-      let room = SECTION_CHARS;
-      const told = log !== null && allTold(log, steps, failures);
-      const undo = steps.filter((step) => step.cleanup), silent = new Map<string, string[]>(), cut = new Map<string, string>();
-      for (const step of steps) {
+      const told = log !== null && allTold(log, steps, failures), parts: Array<{ head: string[]; instead: Array<{ said: string; stand: string[] }>; rows: string[] }> = [];
+      const undo = steps.filter((step) => step.cleanup), placed = steps.map((step) => excerptOf(step, evidence.stepExcerpts, plan!.isBlocks)), silent: string[] = [];
+      const instead = insteadOf({ steps, placed, log: { id: evidence.logFile?.split('/').at(-1) ?? 'the log', text: log ?? '' }, sessions: new Map(Object.entries(sessions).map(([name, text]) => [name, { id: name, rows: sessionRows(text), chars: text.length }])), numbers, failures });
+      for (const [n, step] of steps.entries()) {
         // What the program adds is told where it shows: a file by the step that completes it, the undo in one line at the end.
         if (step.own === null) continue;
-        const at = times.get(step.at), excerpt = excerptOf(step, evidence.stepExcerpts, plan!.isBlocks);
+        const at = times.get(step.at), excerpt = placed[n];
         const what = step.file !== null ? `file ${step.file}` : commandText(step.line);
-        const rows = [`${step.own}  ${at === undefined ? '' : `${at} s  `}${step.cell !== null ? `a cell of a kept output, ${step.cell}` : step.wait ? 'wait' : `${step.call}: ${what}`}`];
+        const head = [`${step.own}  ${at === undefined ? '' : `${at} s  `}${step.cell !== null ? `a cell of a kept output, ${step.cell}` : step.wait ? 'wait' : `${step.call}: ${what}`}`], rows: string[] = [], beside: Array<{ said: string; stand: string[] }> = [];
         if (excerpt?.found) {
           const reply = replyOf(excerpt), key = `${step.call} ${step.line}`, same = reply.length > 1 ? before.find((one) => one.reply.join('\n') === reply.join('\n')) : undefined;
           const had = same ?? before.findLast((one) => one.key === key), fresh = had ? reply.filter((line) => !had.reply.includes(line)) : reply;
@@ -225,20 +365,32 @@ export function lastRoundLines({ record, log, sessions = {}, another = false, si
           if (had && reply.length && fresh.length <= reply.length / 2 && had.reply.filter((line) => !reply.includes(line)).length <= fresh.length) rows.push(fresh.length ? `    | as at step ${had.step.own}, but for` : `    | as at step ${had.step.own}`, ...shown(fresh).map((line) => `    | ${line}`));
           else rows.push(...shown(reply).map((line) => `    | ${line}`));
           if (reply.length && !same) before.push({ step, key, reply });
-        } else if (excerpt?.missingNotice && !step.wait) {
-          silent.set(excerpt.missingNotice, [...(silent.get(excerpt.missingNotice) ?? []), step.own]);
-          if (excerpt.missingNotice === MISSING_STEP_TRUNCATION_MSG && excerpt.sessionName) cut.set(excerpt.sessionName, step.own);
+        } else if (excerpt?.silent && !instead.has(step)) silent.push(step.own);
+        else for (const { kind, said, rows: stand, of } of instead.get(step) ?? []) {
+          const lines: string[] = [], failing = of.some((one) => one.checks.some((check) => failed.has(check))), echo = kind === 'log' && oneLine(stand[0]!.text) === oneLine(step.line);
+          if (stand.length) lines.push(...shown(stand.slice(echo ? 1 : 0).map((row) => row.text.trimEnd()), failing || kind === 'log' || kind === 'rest' ? REPLY_LINES : CUT_LINES).map((line) => `    | ${line}`));
+          if (kind === 'lacking') head.push(`    ${said}`); else if (failing) rows.push(`    ${said}`, ...lines); else beside.push({ said: `    ${said}`, stand: lines });
         }
         for (const check of step.checks) rows.push(`    check ${saysOf(check)}: ${failed.has(check) ? 'FAILED' : told ? 'held' : 'not known'}`);
-        const size = rows.join('\n').length;
-        if (size > room) { out.push(rows[0]!, `    (${size - rows[0]!.length} characters of output stand in the session files)`); room -= rows[0]!.length; continue; }
-        out.push(...rows); room -= size;
+        parts.push({ head, instead: beside, rows });
+      }
+      // What stands for the reply to a step of which no check failed has the room that all else leaves.
+      const size = (lines: readonly string[]): number => lines.join('\n').length, left = (lines: readonly string[]): string => `    (${size(lines) + 1} characters of output stand in the files of the run)`;
+      // What is known of a reply and what is not is told also where there is no room for the output.
+      const short = (beside: (typeof parts)[number]['instead']): string[] => beside.flatMap(({ said, stand }) => [said, ...(stand.length ? [left(stand)] : [])]);
+      let room = SECTION_CHARS, spare = SECTION_CHARS - parts.reduce((sum, { head, instead: beside, rows }) => sum + size([...head, ...short(beside), ...rows]), 0);
+      for (const { head, instead: beside, rows } of parts) {
+        if (rows.length && size([...head, ...rows]) > room) { out.push(...head, ...short(beside), left(rows)); room -= size([...head, ...short(beside)]); continue; }
+        const whole = beside.flatMap(({ said, stand }) => [said, ...stand]), more = size(whole) - size(short(beside)), fits = more < Math.max(spare, 1);
+        if (fits) spare -= more;
+        out.push(...head, ...(fits ? whole : short(beside)), ...rows); room -= size([...head, ...rows]);
       }
       const cleared = clearedBehind(log ?? '', undo);
       if (undo.length) out.push(`At the end the program undid the configuration: ${undo.map((step) => commandText(step.line)).filter(Boolean).join('; ')}${cleared.length ? `. Then the executor sent: ${cleared.map(commandText).join('; ')}` : ''}`);
-      for (const [why, names] of silent) out.push(why === PRINTED_NOTHING_MSG ? `The device ran ${names.join(', ')} and printed nothing.` : `No output is here for ${names.join(', ')}: ${why}. A check reads the whole output of its step; the returns keep the end of a long session.`);
-      // The last of the steps that are not there is the one whose output the returned part begins in: often the very output that a check failed on.
-      for (const [name, own] of cut) { const text = sessions[name] ?? '', left = Number(BEFORE_LEFT_OUT.exec(text)?.[1] ?? 0), part = text.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '').slice(left ? 1 : 0); if (part.length) out.push(`${left ? `${name} holds the last ${text.length} of about ${left + text.length} characters that this session printed. It` : `The returned part of ${name}`} begins within the output of ${own}:`, ...part.slice(0, CUT_LINES).map((line) => `    | ${line.slice(0, LINE_CHARS)}`)); }
+      if (silent.length) out.push(`The device ran ${silent.join(', ')} and printed nothing.`);
+      // How much a plan prints behind its configuration decides whether the replies to that come back.
+      const ends = [...new Set(placed.flatMap((one) => (one?.missingNotice === MISSING_STEP_TRUNCATION_MSG && one.sessionName !== undefined ? [one.sessionName] : [])))].flatMap((name) => (sessions[name] === undefined ? [] : [`about ${sessions[name].length.toLocaleString('en-US')} characters of ${name}`]));
+      if (placed.some((one) => one?.missingNotice === MISSING_STEP_TRUNCATION_MSG)) out.push(`The returns keep the end of a long session${ends.length ? `: ${ends.join(', ')}` : ''}.`, WHAT_A_CHECK_READS);
     }
     // Where the runner broke off before a step, its own words are all there is of the run.
     if (log && !failures.length && !evidence.stepExcerpts.some((one) => one.found)) out.push(`No step can be told apart in ${evidence.logFile ?? 'the log'}. It ends with:`, ...shown(log.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '').slice(-REPLY_LINES)).map((line) => `    | ${line}`));
@@ -247,6 +399,8 @@ export function lastRoundLines({ record, log, sessions = {}, another = false, si
   } else out.push(`## The last round (${record.round}): the plan did not reach the device`);
   if (record.gateRefusals.length) out.push('The Hub refused the plan:', ...record.gateRefusals.map((row) => `- [${row.code}] ${row.path}: ${clip(oneLine(row.message), 400)}`));
   if (record.attribution) out.push('', 'What an analysis says of this run. It is the judgement of a model that nobody has confirmed:', ...analysisLines(record.attribution));
+  // Told that the device was at fault, a writer works at that. The runs are not counted so (device-defect.ts), and he is told why.
+  if (record.attribution?.label === 'target_side' && unanswered.size) out.push(`- The program does not count this run as one that shows a defect of the device: the replies to ${unanswered.size > 1 ? 'steps' : 'step'} ${namesOf(unanswered, steps)}, which configure the device, are not in its record, so whether the device had that configuration is not known.`);
   return out;
 }
 

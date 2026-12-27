@@ -119,6 +119,14 @@
       "type": "text"
     },
     {
+      "name": "sent",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<number of the subagent>",
+      "type": "int"
+    },
+    {
       "name": "defer",
       "required": false,
       "kind": "string",
@@ -331,7 +339,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<nothing_delivered|not_opened|cut|full|refused>",
+      "placeholder": "<nothing_delivered|not_opened|cut|full|unsent|refused>",
       "type": "text"
     },
     {
@@ -340,6 +348,14 @@
       "kind": "string",
       "multiple": false,
       "placeholder": "<scope file>",
+      "type": "path"
+    },
+    {
+      "name": "spec",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<specifications file>",
       "type": "path"
     },
     {
@@ -437,6 +453,46 @@
       "multiple": false,
       "placeholder": "<plan run dir>",
       "type": "path"
+    },
+    {
+      "name": "handed-in",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<merge run id,...>",
+      "type": "text"
+    },
+    {
+      "name": "opened-anew",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<merge run id,...>",
+      "type": "text"
+    },
+    {
+      "name": "without-unsent",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "after-sec",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<seconds>",
+      "type": "int"
+    },
+    {
+      "name": "compare",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
     }
   ]
 }

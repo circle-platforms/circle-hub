@@ -169,6 +169,22 @@ test('a run builds the base of its runner: the definition, the vectors and the c
   assert.equal(none.kind, 'none');
   assert.match(describeFlowOutcome(none).join(''), /没有登记任何知识库/);
   assert.deepEqual((await flows.list(w.user)).map((row) => row.flow.id), ['kb-run']);
+  // Every kind of source a base can be built from is accepted, listed as his and kept as he chose it.
+  const kinds: Array<Pick<KnowledgeFlowDefinition, 'source' | 'format' | 'index_mode'>> = [
+    { source: { kind: 'mcp_platform', platform: 'doc_server', locators: ['manual:file:spec/proxy-limits.md'] }, format: 'markdown', index_mode: 'direct_on_demand' },
+    { source: { kind: 'rag', source_refs: [ref], splitter: { strategy: 'markdown_heading', chunk_size: 512, chunk_overlap: 64 }, embedding_model: 'synthetic-embedding-1', dimensions: 4 }, format: 'markdown', index_mode: 'vector_chunks' },
+    { source: { kind: 'plain_text', source_refs: [ref] }, format: 'plain_text', index_mode: 'full_text' },
+    { source: { kind: 'circle_memory', memory_scopes: ['project'], snapshot_ref: ref }, format: 'plain_text', index_mode: 'full_text' },
+    { source: { kind: 'external_kb', resource_id: 'synthetic-kb', collection: 'faq' }, format: 'json', index_mode: 'direct_on_demand' },
+  ];
+  for (const kind of kinds) {
+    const id = `kb-${kind.source.kind.replaceAll('_', '-')}`;
+    const accepted = await flows.acceptManifest(w.user, { ...plainText(w.user, id, [ref]), ...kind });
+    assert.equal(accepted.kind, 'definition', id);
+    assert.ok(describeFlowOutcome(accepted).length > 0, id);
+    assert.ok((await flows.list(w.user)).some((row) => row.flow.id === id), `${id} is in his list`);
+    assert.deepEqual((await flows.get(w.user, id))?.flow.source, kind.source, `${id} keeps the source he chose`);
+  }
 });
 
 test('a search by words finds the passages of his own and of the general bases, says where it did not look, and shows another member nothing of his', async (t) => {

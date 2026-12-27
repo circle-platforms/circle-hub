@@ -16,7 +16,7 @@ import { SlotClaim, type ResolvedEvidence } from '../../../contracts/src/pack.ts
 import type { ItemProjection, RunRecord } from '../../../contracts/src/run.ts';
 import type { CriterionChange, Submission } from '../../../contracts/src/submission.ts';
 import type { LateInputRow } from '../../../contracts/src/validation.ts';
-import { canonicalize, ordinaryUploaderOf, sha256Hex, type Principal } from '../../records/api.ts';
+import { canonicalize, ordinaryUploaderOf, sha256Hex, type ArtifactSource, type Principal } from '../../records/api.ts';
 import type { LoadedWorkflow } from '../../ports.ts';
 import {
   ReferenceSyntaxError,
@@ -34,6 +34,8 @@ import {
   resolveReference,
   sandboxReadDiagnostic,
   withRange,
+  type ParseOptions,
+  type Parser,
   type QuoteCandidate,
   type ReaderIdentity,
   type Reference,
@@ -68,6 +70,8 @@ export interface RunScope {
   catalogs: readonly CatalogView[];
   /** Quotation candidates of every bound source the consumer may read, parsed on first use. */
   candidates(): Promise<QuoteCandidate[]>;
+  /** The sources that candidates() has nothing of, as no text of them can be read here: what is not found may stand in one of them. */
+  unread(): Promise<string[]>;
 }
 
 /** Bytes a Hub record reference binds as a source (B03 R[4]): the canonical JSON of the record, or of the value its pointer names. */
@@ -75,6 +79,32 @@ export function recordBytes(record: { kind: string; schema: string; provenance: 
   const value = pointer === undefined ? { kind: record.kind, schema: record.schema, provenance: record.provenance, created_at: record.created_at, body: record.body } : valueAt(record.body, pointer);
   if (value === undefined) return null;
   return new TextEncoder().encode(canonicalize(value));
+}
+
+/** What a quotation is looked for in, read once for a scope: the candidates of each source, and the sources without any (RunScope). */
+function quoteSources(ctx: EngineContext, sources: ReadonlyMap<string, SourceRole>, read: (sha256: string) => Promise<ArtifactSource | null>, limits: (sha256: string) => ParseOptions = () => ({})): Pick<RunScope, 'candidates' | 'unread'> {
+  let texts: Promise<{ candidates: QuoteCandidate[]; unread: string[] }> | undefined;
+  const load = () => (texts ??= (async () => {
+    const candidates: QuoteCandidate[] = [], unread: string[] = [];
+    for (const [sha, role] of sources) {
+      const source = await read(sha);
+      if (source === null || source.bytes === null) { unread.push(sha); continue; }
+      const key = (parser: Parser) => `${sha}\0${parserCacheKey(parser)}\0${source.mediaType}`;
+      const cached = ctx.parsers.forMediaType(source.mediaType).map((parser) => ({ parser, document: ctx.documents.get(key(parser)) })).find((row) => row.document !== undefined);
+      const found = cached ?? await recognizeAsync(ctx.parsers, source.bytes, source.mediaType, limits(sha));
+      if (found?.document) ctx.documents.set(key(found.parser), found.document);
+      if (found === null || found.document === undefined) { unread.push(sha); continue; }
+      for (const candidate of await candidatesFrom(found.document, sha, { role })) candidates.push(candidate);
+    }
+    return { candidates, unread };
+  })());
+  return { candidates: async () => (await load()).candidates, unread: async () => (await load()).unread };
+}
+
+/** The catalogs that a run of this workflow loads whole. One that its checks select from is read by them alone, and in part. */
+export function loadedCatalogs(workflow: LoadedWorkflow): Set<string> {
+  const selective = new Set(workflow.checks.filter((c) => c.catalog_select).map((c) => c.catalog));
+  return new Set([...workflow.workflow.product.catalogs.filter((id) => !selective.has(id)), ...workflow.checks.flatMap((c) => (c.catalog && !c.catalog_select ? [c.catalog] : []))]);
 }
 
 /** The scope of a run for one reader. `consumer` decides what text a reader is given (functions for the boundary, model for previews). */
@@ -151,14 +181,11 @@ export async function buildScope(ctx: EngineContext, run: RunRecord, workflow: L
   }
   const catalogs: CatalogView[] = [];
   if (run.root !== undefined) {
-    const selective=new Set(workflow.checks.filter(c=>c.catalog_select).map(c=>c.catalog));
-    const ids = new Set<string>([...workflow.workflow.product.catalogs.filter(id=>!selective.has(id)), ...workflow.checks.flatMap((c) => (c.catalog&&!c.catalog_select ? [c.catalog] : []))]);
-    for (const id of ids) {
+    for (const id of loadedCatalogs(workflow)) {
       const view = await readScope(`tree:${run.root}/${id}`, () => ctx.deps.knowledge.catalog(run.root!, id));
       if (view !== null) catalogs.push(view);
     }
   }
-  let candidates: Promise<QuoteCandidate[]> | undefined;
   const identity: ReaderIdentity = { user: reader.id, role: reader.role, run: run.run };
   return {
     reader: identity,
@@ -171,22 +198,7 @@ export async function buildScope(ctx: EngineContext, run: RunRecord, workflow: L
     unversionedRoot: run.unversioned_root ?? null,
     compositions: run.target_basis.flatMap(c => { const d=c.statement.data; return d && [run.root,run.unversioned_root].includes(d.root as string) && typeof d.composition === 'string' ? [d.composition] : []; }),
     catalogs,
-    candidates: () =>
-      (candidates ??= (async () => {
-        const out: QuoteCandidate[] = [];
-        for (const [sha, role] of sources) {
-          const source = await readScope(`src:${sha}`, async () => ctx.deps.knowledge.spaces ? ctx.deps.knowledge.spaces.source(reader,sha,identity.run,consumer) : artifacts.source(reader, sha, { consumer }));
-          if (source === null || source.bytes === null) continue;
-          const key=(parser:import('../../refs/api.ts').Parser)=>`${sha}\0${parserCacheKey(parser)}\0${source.mediaType}`;
-          const cached=ctx.parsers.forMediaType(source.mediaType).map(parser=>({parser,document:ctx.documents.get(key(parser))})).find(row=>row.document!==undefined);
-          const found = cached??await recognizeAsync(ctx.parsers, source.bytes, source.mediaType, recordCopies.has(sha) ? RECORD_PARSE_LIMITS : {});
-          if(found?.document)ctx.documents.set(key(found.parser),found.document);
-          if (found === null||found.document===undefined) continue;
-          const list = await candidatesFrom(found.document, sha, { role });
-          for (let i = 0; i < list.length; i++) out.push(list[i]);
-        }
-        return out;
-      })()),
+    ...quoteSources(ctx, sources, (sha) => readScope(`src:${sha}`, async () => ctx.deps.knowledge.spaces ? ctx.deps.knowledge.spaces.source(reader, sha, identity.run, consumer) : artifacts.source(reader, sha, { consumer })), (sha) => (recordCopies.has(sha) ? RECORD_PARSE_LIMITS : {})),
   };
 }
 
@@ -265,7 +277,6 @@ export async function buildRootScope(ctx: EngineContext, root: string, reader: P
     }
   }
 
-  let candidates: Promise<QuoteCandidate[]> | undefined;
   const identity: ReaderIdentity = { user: reader.id, role: reader.role };
   return {
     reader: identity,
@@ -277,22 +288,7 @@ export async function buildRootScope(ctx: EngineContext, root: string, reader: P
     unversionedRoot: null,
     compositions,
     catalogs,
-    candidates: () =>
-      (candidates ??= (async () => {
-        const out: QuoteCandidate[] = [];
-        for (const [sha, role] of sources) {
-          const source = await readScope(`src:${sha}`, async () => ctx.deps.knowledge.spaces ? ctx.deps.knowledge.spaces.source(reader,sha,identity.run,consumer) : artifacts.source(reader, sha, { consumer }));
-          if (source === null || source.bytes === null) continue;
-          const key=(parser:import('../../refs/api.ts').Parser)=>`${sha}\0${parserCacheKey(parser)}\0${source.mediaType}`;
-          const cached=ctx.parsers.forMediaType(source.mediaType).map(parser=>({parser,document:ctx.documents.get(key(parser))})).find(row=>row.document!==undefined);
-          const found = cached??await recognizeAsync(ctx.parsers, source.bytes, source.mediaType);
-          if(found?.document)ctx.documents.set(key(found.parser),found.document);
-          if (found === null||found.document===undefined) continue;
-          const list = await candidatesFrom(found.document, sha, { role });
-          for (let i = 0; i < list.length; i++) out.push(list[i]);
-        }
-        return out;
-      })()),
+    ...quoteSources(ctx, sources, (sha) => readScope(`src:${sha}`, async () => ctx.deps.knowledge.spaces ? ctx.deps.knowledge.spaces.source(reader, sha, identity.run, consumer) : artifacts.source(reader, sha, { consumer }))),
   };
 }
 
@@ -315,7 +311,7 @@ export interface ResolvedValue {
   asWritten?: string;
 }
 
-export type ValueOutcome = { ok: true; value: ResolvedValue } | { ok: false; message: string; code?: ProtocolCode; fix?: string; retryable?: boolean };
+export type ValueOutcome = { ok: true; value: ResolvedValue } | { ok: false; message: string; code?: ProtocolCode; fix?: string; retryable?: boolean; /** The reference leads back to itself. */ circular?: true };
 
 export interface Resolver {
   /**
@@ -410,7 +406,7 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
       throw error;
     }
     if (ref.scheme !== 'src' && resolving.has(canonical)) {
-      return { ok: false, message: `成环的引用：${canonical}` };
+      return { ok: false, message: `成环的引用：${canonical}`, circular: true };
     }
     // What is read below may be the same path of a root this run locked (B03 R[10]); what is being resolved stays the reference as written.
     const written = canonical;
@@ -479,7 +475,7 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
         ctx.log({ traceId: null, run: scope.reader.run ?? null, what: 'exact source', detail: `bound source ${canonical}${canonical === written ? '' : ` (written as ${written})`}: ${result.reason}` });
         if (consumer === 'function') throw new HubReadFailure(canonical, result.reason, attempts);
       }
-      if (!result.resolved) return { ok: false, code:result.code, message: result.code === 'SOURCE_UNAVAILABLE' ? `引用解析不出（${UNAVAILABLE_MESSAGE}）` : result.message };
+      if (!result.resolved) return { ok: false, code:result.code, message: result.code === 'SOURCE_UNAVAILABLE' ? `引用解析不出（${UNAVAILABLE_MESSAGE}）` : result.message, ...(result.circular === undefined ? {} : { circular: true as const }) };
       if (grounds) {
         const named = await declarationGroundsRefusal(ref, result.grounds, digest => store.get(digest));
         if (named) return { ok: false, message: named };
@@ -493,7 +489,7 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
           continue;
         }
         if (resolving.has(innerCanonical)) {
-          return { ok: false, message: `成环的引用：${innerCanonical}` };
+          return { ok: false, message: `成环的引用：${innerCanonical}`, circular: true };
         }
       }
       onResolved?.(result);
@@ -769,8 +765,7 @@ export async function resolveStatement(
         take(`${at}/location`, claim.location, r.value, false);
         canonical.location = r.value.reference;
       } else {
-        const isCycle = r.message.startsWith('成环的引用：');
-        fail('REFERENCE_UNRESOLVED', `${at}/location`, `位置解析不出：${r.message}`, undefined, isCycle ? r.message : LOCATION_FIX);
+        fail('REFERENCE_UNRESOLVED', `${at}/location`, `位置解析不出：${r.message}`, undefined, r.circular ? r.message : LOCATION_FIX);
       }
     }
   }
@@ -781,8 +776,7 @@ export async function resolveStatement(
       out.grounds.push(r.value.reference);
       canonical.grounds![k] = r.value.reference;
     } else {
-      const isCycle = r.message.startsWith('成环的引用：');
-      fail('REFERENCE_UNRESOLVED', `${at}/grounds/${k}`, `根据解析不出：${r.message}`, undefined, isCycle ? r.message : undefined);
+      fail('REFERENCE_UNRESOLVED', `${at}/grounds/${k}`, `根据解析不出：${r.message}`, undefined, r.circular ? r.message : undefined);
       out.grounds.push(ground);
     }
   }
@@ -790,8 +784,7 @@ export async function resolveStatement(
   for (const [k, quote] of (claim.quotes ?? []).entries()) {
     const r = await resolver.resolve(quote.reference, { scoped, grounds: true, quoted: true });
     if (!r.ok) {
-      const isCycle = r.message.startsWith('成环的引用：');
-      fail('REFERENCE_UNRESOLVED', `${at}/quotes/${k}/reference`, `引文的引用解析不出：${r.message}`, undefined, isCycle ? r.message : undefined);
+      fail('REFERENCE_UNRESOLVED', `${at}/quotes/${k}/reference`, `引文的引用解析不出：${r.message}`, undefined, r.circular ? r.message : undefined);
       continue;
     }
     if (r.value.text === null) {
@@ -939,8 +932,7 @@ export async function resolveSubmission(
         out.grounds.push(r.value.reference);
         copy.grounds[k] = r.value.reference;
       } else {
-        const isCycle = r.message.startsWith('成环的引用：');
-        result.errors.push(protocolError('REFERENCE_UNRESOLVED', `根据解析不出：${r.message}`, { path: `${at}/grounds/${k}`, ...(isCycle ? { fix: r.message } : {}) }));
+        result.errors.push(protocolError('REFERENCE_UNRESOLVED', `根据解析不出：${r.message}`, { path: `${at}/grounds/${k}`, ...(r.circular ? { fix: r.message } : {}) }));
         out.grounds.push(ground);
       }
     }

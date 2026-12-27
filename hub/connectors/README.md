@@ -203,6 +203,7 @@ Internal adapter codes (`CONNECTOR_ERRORS`) retain their D01 R[5] layer. Authori
 | plugin | `SOURCE_MALFORMED`, `PLAN_INVALID`, `PROJECTION_FAILED`, `FUNCTION_FAILED`, `READ_LIMIT` |
 | (read tier, B02 R[4]) | `SOURCE_CREDENTIAL` (an answer stored `retain_only`: its view carries no content). The caller of a top-level read gets `SOURCE_PENDING_REVIEW` when the held answer shows the object exists (D05 R[3]): it is the successful answer of the JSON route the read declares as `object_route`, no revision was asked for, and the id has no hit of its own. For a run's read `pendingReview` then asks a named administrator (B02 R[4]). With `bindPending`, set by a run that only reads, the read succeeds with an observation holding no byte or digest of the answer, coverage partial. Any other held answer, an echo of a credential the Hub sent and a failed exchange stay neutral. For a run's read the manifest's request entries and artifact list, the inputs of what was generated and the views given to functions name no held answer, and a failure its readers are told neutrally is neutral there too. Parts kept from a held answer (`keep`) still name it in their own origin: the feeding lineage walks that link. A sync read's manifest keeps all of it, for the administrator's review |
 | (configuration) | `CREDENTIAL_MISSING`, `STORE_FAILED`, `RESOURCE_UNAVAILABLE`, `READ_UNDECLARED`, `PACK_UNAVAILABLE`, `PROFILE_INVALID`, `RESOURCE_INVALID`, `ACCESS_DENIED`, `READER_INVALID` |
+| (the caller) | `READ_ABANDONED`: the operation that asked ended the read (`ExternalReadContext.signal`) before its next request was sent |
 
 Messages are Chinese and carry route ids, codes, sizes and limits, never a header value, a host, a URL or a body. Every text
 that reaches a log, an error or a reason passes the redactor, which masks every credential, digest and token the process
@@ -529,6 +530,8 @@ Other read failures stay neutral; neither the supplied key nor resource existenc
 
 max_requests 继续约束规划请求槽位。每槽位最多三次传输尝试；原有的明确登录失效再发一次沿用同一传输重试预算，物理读尝试最多四次。路由许可与原有登录停止规则保留：登录交换本身不重试，401/403/404/410、格式、凭据或本地存储故障不进入传输重试。ExternalRead 保留 retry 元数据；对外读取耗尽使用已登记的 SOURCE_RETRYABLE，带下次重读时间；登录请求记录仍等 hub-unknown-exits。
 
+调用方可以随读取给一个中止信号（`ExternalReadContext.signal`）。信号中止后，已经发出的请求等它结束，失败了也不再重试；没有发出的请求不再发出，包括还在等同一项凭据轮到自己的，读取以 `READ_ABANDONED` 结束。一个请求都没有发出的读取不写读清单，发出过请求的照常写。
+
 ## 读取覆盖（hub-read-absence 第 3 条）
 
 成功的 ReadOutcome、ExternalRead 与运行 SourceBinding 保留同一 coverage。计数单位是这次读声明的请求槽位和嵌套对象，不是业务条目；重试不会重复累计，尚未发出的已规划目标也进入 total。嵌套对象不完整时父对象同样不完整，其名称和补读动作进入 note。部分结果不进入成功缓存；新的读会重新取得它，不把曾经的部分当成完整缓存。
@@ -547,7 +550,7 @@ ReadPlanOutput.concurrency 可为一个计划指定更低的在途上限，实�
 
 分页或整次读取预算用完，对有权读者由内部 READ_LIMIT 映射为 SOURCE_READ_LIMIT，说明页数、请求数或字节预算和管理员调整声明／缩小范围后重读的动作。未取得读权的调用仍不带这些诊断。
 
-确定的非重试故障（来源状态／格式、规划、投影、存储、锁定修订）向已验证读取身份的调用者映射 SOURCE_READ_FAILED，给安全的核心错误说明与对应管理员／系统包负责人的修复动作；不回显仅管理员可见的附加诊断。无权、身份未定、来源拒绝凭据与凭据保留不借这个码透露内容；有界传输重试仍用 SOURCE_RETRYABLE，预算仍用 SOURCE_READ_LIMIT。旧内部原因前缀在管理员记录中保留，便于逐层检查。
+确定的非重试故障（来源状态／格式、规划、投影、存储、锁定修订）向已验证读取身份的调用者映射 SOURCE_READ_FAILED，给安全的核心错误说明与对应管理员／系统包负责人的修复动作；不回显仅管理员可见的附加诊断。无权、身份未定、来源拒绝凭据与凭据保留不借这个码透露内容；沙箱没能运行系统包函数，或者函数超过了钟表时间上限的，服务内重试一次，仍不行也用 SOURCE_RETRYABLE（2026-12-24 有一次读脑图超时，被说成确定的故障，一份编译因此停下，一分钟后再读就成功），用完处理器时间上限的仍算函数自己的错；有界传输重试仍用 SOURCE_RETRYABLE，预算仍用 SOURCE_READ_LIMIT。旧内部原因前缀在管理员记录中保留，便于逐层检查。
 
 保留原件的非重试故障不升为公开诊断。真实回显还隐藏原始 sha256、源记录身份和 ETag：函数视图与读清单不带这些值，派生来源不把回显原件的引用带出去，原件记录号仅写管理员事件。派生出件含实际 Hub 凭据回显或试图原样引用该原件时整次读取拒绝；普通来源的凭据受理与现有作用域规则保留。
 

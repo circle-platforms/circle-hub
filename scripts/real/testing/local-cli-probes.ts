@@ -235,7 +235,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     },
     {
       argv: ['renew', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.renew, subcommand: 'renew', stdinValues: ['synthetic-hub-token'],
-      complete: { status: 65, stdout: kindLine({ kind: 'fault' }) },
+      complete: { status: 65, stdout: kindLine({ kind: 'folder_changed', what: 'open' }) },
       empty: NO_KEY,
     },
     {

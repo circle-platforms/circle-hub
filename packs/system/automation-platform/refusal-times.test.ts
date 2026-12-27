@@ -48,7 +48,7 @@ describe('the store says since when in local time to the minute', () => {
     const { store, taken } = await held();
     const refused = await store.acquireAsync(COLLEAGUE, { bed_id: 'bed-a' });
     assert.equal(refused.ok, false);
-    assert.ok(refused.text.includes('当前由 成员甲 自 ' + MINUTE + ' 起占用（已持续 8100 秒）'), refused.text);
+    assert.ok(refused.text.includes('in use by “成员甲” since ' + MINUTE + ' (8100 seconds)'), refused.text);
     assert.doesNotMatch(refused.text, INSTANT);
     assert.equal((refused.ok ? {} : (refused.data as { occupancy: { since: string } })).occupancy?.since, taken.data.since, 'the data keeps the instant as it was');
   });
@@ -57,11 +57,11 @@ describe('the store says since when in local time to the minute', () => {
     const { store } = await held();
     const shown = await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '合成：占用人不在' });
     assert.equal(shown.ok, false);
-    assert.ok(shown.text.includes('当前由 成员甲 自 ' + MINUTE + ' 起占用（已持续 8100 秒）'), shown.text);
+    assert.ok(shown.text.includes('in use by “成员甲” since ' + MINUTE + ' (8100 seconds)'), shown.text);
     assert.doesNotMatch(shown.text, INSTANT);
     const done = await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '合成：占用人不在', confirmed: true });
     assert.ok(done.ok, done.text);
-    assert.ok(done.text.includes('原占有人 成员甲，自 ' + MINUTE + ' 起；理由：合成：占用人不在'), done.text);
+    assert.ok(done.text.includes('“成员甲” held it since ' + MINUTE + '. Reason: “合成：占用人不在”'), done.text);
     assert.doesNotMatch(done.text, INSTANT);
     // A job that still runs: the environment is held by the owner, with a job on its devices.
     const running = new AutomationPlatformStore({ now: () => new Date(TAKEN.getTime() + 60_000) });
@@ -80,7 +80,7 @@ describe('the store says since when in local time to the minute', () => {
     running.seed(record);
     const stopped = await running.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-b', reason: '合成：占用人不在', confirmed: true });
     assert.equal(stopped.ok, false);
-    assert.ok(stopped.text.includes('（由 成员乙 自 ' + MINUTE + ' 起占用）'), stopped.text);
+    assert.ok(stopped.text.includes('in use by “成员乙” since ' + MINUTE), stopped.text);
     assert.doesNotMatch(stopped.text, INSTANT);
   });
 
@@ -89,13 +89,13 @@ describe('the store says since when in local time to the minute', () => {
     const again = await heldByHolder.registerAsync(OWNER, { inventory: inventory('bed-a') });
     assert.equal(again.ok, false);
     assert.equal(again.ok ? '' : again.code, 'occupied');
-    assert.ok(again.text.includes('当前由 成员乙 自 ' + MINUTE + ' 起占用。请确认释放后再重新登记。'), again.text);
+    assert.ok(again.text.includes('in use by “成员乙” since ' + MINUTE + '. Next: Register it again when it is released.'), again.text);
     assert.doesNotMatch(again.text, INSTANT);
     const { store } = await held();
     const claiming = await store.registerAsync(COLLEAGUE, { inventory: inventory('bed-a') });
     assert.equal(claiming.ok, false);
     assert.equal(claiming.ok ? '' : claiming.code, 'permission_denied');
-    assert.ok(claiming.text.includes('已归属 成员甲（正由 成员甲 自 ' + MINUTE + ' 起占用）'), claiming.text);
+    assert.ok(claiming.text.includes('belongs to “成员甲” already. It is in use by “成员甲” since ' + MINUTE), claiming.text);
     assert.doesNotMatch(claiming.text, INSTANT);
   });
 
@@ -103,7 +103,7 @@ describe('the store says since when in local time to the minute', () => {
     const { store } = await held();
     const refused = await store.upgrade(COLLEAGUE, { bed_id: 'bed-a', target_build: 'Rel_SYN_2', versionClient: {} as never, executor: {} as never });
     assert.equal(refused.ok, false);
-    assert.ok(refused.text.includes('当前正由 成员甲 自 ' + MINUTE + ' 起占用（已持续 8100 秒）'), refused.text);
+    assert.ok(refused.text.includes('in use by “成员甲” since ' + MINUTE + ' (8100 seconds)'), refused.text);
     assert.doesNotMatch(refused.text, INSTANT);
   });
 });
@@ -130,7 +130,7 @@ describe('the backing says since when in local time to the minute where a lease 
     const backing = createHubAutomationBacking({ records: { principals } as never, leases: { view: async () => ({ entries: [row] }) } as never });
     const refused = await backing.onAcquire!({ bed: bed(), caller, bookingId: 'run_unused' });
     assert.equal(refused.ok, false);
-    assert.ok(refused.ok === false && refused.message.includes('已由 成员乙 自 ' + MINUTE + ' 起占用，未设排队'), JSON.stringify(refused));
+    assert.ok(refused.ok === false && refused.message.includes('in use by “成员乙” since ' + MINUTE + '. There is no queue'), JSON.stringify(refused));
     assert.doesNotMatch(refused.ok === false ? refused.message : '', INSTANT);
   });
 
@@ -140,11 +140,11 @@ describe('the backing says since when in local time to the minute where a lease 
     // Nobody holds it when the look is made, and somebody does when the engine refuses the run.
     const leases = { view: async () => ({ entries: looks++ === 0 ? [] : [row] }) };
     const member = { id: caller.user_id, name: caller.display_name, role: 'user', disabled: false };
-    const runs = { getRun: async () => null, startRun: async () => ({ call_result: 'error', errors: [{ code: 'LEASE_UNAVAILABLE', message: '键 bed/bed-a/dut0 上有未到期的占用' }] }) };
+    const runs = { getRun: async () => null, startRun: async () => ({ call_result: 'error', errors: [{ code: 'LEASE_UNAVAILABLE', message: 'The lease key bed/bed-a/dut0 is held' }] }) };
     const backing = createHubAutomationBacking({ records: { principals: { get: async (id: string) => (id === taker ? { id, name: '成员乙', disabled: false } : id === member.id ? member : null) } } as never, leases: leases as never, runs: runs as never });
     const refused = await backing.onAcquire!({ bed: { ...bed(), known: { document: 'member-bed-bed-a' } }, caller, bookingId: 'run_unused' });
     assert.equal(refused.ok, false);
-    assert.ok(refused.ok === false && refused.message.includes('刚被 成员乙 自 ' + MINUTE + ' 起占用'), JSON.stringify(refused));
+    assert.ok(refused.ok === false && refused.message.includes('held by “成员乙” since ' + MINUTE), JSON.stringify(refused));
     assert.doesNotMatch(refused.ok === false ? refused.message : '', INSTANT);
   });
 
@@ -156,7 +156,7 @@ describe('the backing says since when in local time to the minute where a lease 
     const backing = createHubAutomationBacking({ records: { principals } as never, leases: leases as never });
     const refused = await backing.onAcquire!({ bed: bed(), caller, bookingId: 'run_unused' });
     assert.equal(refused.ok, false);
-    assert.ok(refused.ok === false && refused.message.includes('刚被别人占用（成员乙 自 ' + MINUTE + ' 起）'), JSON.stringify(refused));
+    assert.ok(refused.ok === false && refused.message.includes('taken just now by “成员乙” (' + MINUTE + ')'), JSON.stringify(refused));
     assert.doesNotMatch(refused.ok === false ? refused.message : '', INSTANT);
   });
 });

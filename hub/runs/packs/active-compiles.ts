@@ -35,12 +35,43 @@ export async function allPages<T>(fetch: (cursor: string | null) => Promise<Page
   return out;
 }
 
+/** The index entry of a run that says in which hour (UTC) its deadline is, and its value; a run stored without a deadline has none. */
+export const RUN_DUE = 'runs.due';
+const NO_DEADLINE = 'none';
+export const dueHour = (run: Pick<RunRecord, 'submission_due'>): string => run.submission_due?.slice(0, 'YYYY-MM-DDTHH'.length) ?? NO_DEADLINE;
+
+/** So many runs are read at once to give them the entry. */
+const INDEXED_AT_ONCE = 200;
+/** Gives the runs that were stored before there was this entry theirs. They are read for it once; a check after that reads none of them. */
+async function indexDeadlines(store: RecordsKit['store'], tx: Transaction): Promise<void> {
+  const packs = await store.indexValues({ kind: 'run', key: 'runs.pack' }, tx);
+  for (let read = INDEXED_AT_ONCE, added = 1; read === INDEXED_AT_ONCE && added > 0;) {
+    const rows = await store.findLacking!<RunRecord>({ kind: 'run', key: 'runs.pack', values: packs, lacking: RUN_DUE, limit: INDEXED_AT_ONCE }, tx);
+    read = rows.length; added = 0;
+    for (const row of rows) added += await store.addIndex!(row.digest, [{ key: RUN_DUE, value: dueHour(row.body) }], tx);
+  }
+}
+
+/** The runs that a compile can still go on with: those whose deadline has not passed, and those with a job on the devices. A run past its deadline is not read (it carried all its cases, and there are thousands). */
+async function openRuns(store: RecordsKit['store'], dispatched: readonly string[], now: Date, tx: Transaction): Promise<Array<StoredRecord<RunRecord>>> {
+  await indexDeadlines(store, tx);
+  const thisHour = dueHour({ submission_due: now.toISOString() });
+  const hours = (await store.indexValues({ kind: 'run', key: RUN_DUE }, tx)).filter((hour) => hour !== NO_DEADLINE && hour >= thisHour);
+  const rows = [
+    ...(hours.length ? await store.findMany<RunRecord>({ kind: 'run', key: RUN_DUE, values: hours }, tx) : []),
+    ...(dispatched.length ? (await store.findFirstMany<RunRecord>({ kind: 'run', key: 'runs.id', values: dispatched }, tx)).values() : []),
+  ];
+  return [...new Map(rows.map((row) => [row.body.run, row])).values()].sort((a, b) => Date.parse(b.body.started_at) - Date.parse(a.body.started_at));
+}
+
 function isTeamRun(run: RunRecord): boolean {
   return !run.pack_space || run.pack_space === 'team';
 }
 
+const packIdOf = (run: RunRecord): string => run.pack.slice(0, run.pack.lastIndexOf('@'));
+
 function runUsesTeamPack(run: RunRecord, packId: string, kind: PackKind, currentDigest: string | null): boolean {
-  if (isTeamRun(run) && run.pack.slice(0, run.pack.lastIndexOf('@')) === packId) return true;
+  if (isTeamRun(run) && packIdOf(run) === packId) return true;
   if (kind === 'skill' && run.skills?.some((skill) => (!skill.space || skill.space === 'team') && skill.pack === packId)) return true;
   if (kind === 'product' && currentDigest !== null && run.product_pack_digest === currentDigest) return true;
   return false;
@@ -70,6 +101,12 @@ async function runIsActive(
   if (actions.some((action) => action.body.component === 'runs@1' && action.body.detail.run_disposition === 'abandon')) return false;
   const successors = await store.find<RunRecord>({ kind: 'run', key: 'runs.predecessor', value: run.body.run, limit: 1 }, tx);
   if (successors.items.length > 0) return false;
+  // Runs opened one after another behind the same run (the batches of a compile, then the plan run that takes the whole of it further) go on
+  // with the last of them. One before it that was never handed in is left behind: nine such runs had to be given up by hand before two publications.
+  if (run.body.predecessor !== undefined && run.body.predecessor !== null) {
+    const beside = await allPages((cursor) => store.find<RunRecord>({ kind: 'run', key: 'runs.predecessor', value: run.body.predecessor!, limit: 100, cursor }, tx));
+    if (beside.some(({ body }) => body.run !== run.body.run && packIdOf(body) === packIdOf(run.body) && Date.parse(body.started_at) > Date.parse(run.body.started_at))) return false;
+  }
   // A run started under a booking goes on only while that booking stands. Once every lease row of its own lineage is
   // released it cannot reach its test environment again, so it is over, whatever its deadline says: a compile that
   // stopped (and released its environment) must not keep the fixed pack from being published (decision 204).
@@ -88,22 +125,10 @@ export async function findActiveCompile(
   heldLeases?: HeldLeases,
 ): Promise<ActiveCompile | null> {
   const dispatchActive = await activeDispatchRuns(records.store, tx);
-  const seen = new Map<string, StoredRecord<RunRecord>>();
-  const direct = await allPages((cursor) =>
-    records.store.find<RunRecord>({ kind: 'run', key: 'runs.pack', value: packId, newestFirst: true, limit: 500, cursor }, tx),
-  );
-  for (const row of direct) {
-    if (isTeamRun(row.body) && !seen.has(row.body.run)) seen.set(row.body.run, row);
-  }
-  // A run names its workflow (read above through the index), the skills it locked and the product pack it froze, and no system pack:
-  // listing every run for a system pack can find no compile.
-  if (kind !== 'workflow' && kind !== 'system') {
-    const allRuns = await allPages((cursor) => records.store.list<RunRecord>({ kind: 'run', newestFirst: true, limit: 500, cursor }, tx));
-    for (const row of allRuns) {
-      if (!seen.has(row.body.run) && runUsesTeamPack(row.body, packId, kind, currentDigest)) seen.set(row.body.run, row);
-    }
-  }
-  for (const candidate of seen.values()) {
+  // A run names its workflow, the skills it locked and the product pack it froze, and no system pack: no compile can be found for one.
+  if (kind === 'system') return null;
+  for (const candidate of await openRuns(records.store, [...dispatchActive.keys()], now, tx)) {
+    if (!runUsesTeamPack(candidate.body, packId, kind, currentDigest)) continue;
     if (!(await runIsActive(records.store, candidate, dispatchActive, now, tx, heldLeases))) continue;
     const runnerId = candidate.body.runner ?? candidate.body.configurer ?? null;
     const account = runnerId ? await records.principals.get(runnerId) : null;

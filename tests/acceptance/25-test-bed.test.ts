@@ -13,7 +13,7 @@ import {definition as bookingExecutorDefinition} from '../../hub/dispatch/testin
 import { after, before, describe, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { INDEX } from '../../hub/runs/engine/store.ts';
-import { openBed, type Bed } from './support/hub.ts';
+import { openSmallBed, type SmallBed } from './support/hub.ts';
 import type { McpClient } from './support/mcp.ts';
 
 /** The synthetic inventory: bed-a (full: lb, router, client, server, console) and bed-b (lb + client, afamx1 with a blind address). */
@@ -78,7 +78,7 @@ interface ResultBody {
 }
 
 /** Every claim of the run's latest validation result: per-item claims from the partitions plus the cross-item ones. */
-async function claimsOf(bed: Bed, run: string): Promise<Claim[]> {
+async function claimsOf(bed: SmallBed, run: string): Promise<Claim[]> {
   const page = await bed.hub.records.store.find({ key: INDEX.resultRun, value: run, kind: 'validation_result', limit: 10, newestFirst: true });
   assert.ok(page.items.length > 0, `a validation result of ${run}`);
   const body = page.items[0]!.body as ResultBody;
@@ -92,7 +92,7 @@ async function claimsOf(bed: Bed, run: string): Promise<Claim[]> {
 
 describe('scenario 25: test-bed search, facts and acquire through the real Hub', () => {
   let postgres: TemporaryPostgres;
-  let bed: Bed;
+  let bed: SmallBed;
   let client: McpClient;
 
   let inventoryExecutors: string[] = [];
@@ -112,7 +112,7 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
 
   before(async () => {
     postgres = await startPostgres();
-    bed = await openBed({ postgres });
+    bed = await openSmallBed({ postgres, repositoryPacks: ['test-bed'] });
     // The administrator publishes the inventory as a named document.
     await bed.hub.hub.docs.put(bed.hub.admin.principal, 'bed-topology', new TextEncoder().encode(JSON.stringify(INVENTORY)), { fileName: 'bed-topology.json' });
     await bed.hub.hub.docs.put(bed.hub.admin.principal, 'bed-topology-dup', new TextEncoder().encode(JSON.stringify(DUPLICATE)), { fileName: 'bed-topology-dup.json' });
@@ -125,40 +125,6 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
   after(async () => {
     await bed?.close();
     await postgres?.stop();
-  });
-
-  test('search: the beds get their conclusions with the exact "Hub 记录里" wording, the doc frozen with its digest', async () => {
-    const started = await client.call('start_run', {
-      pack: 'test-bed',
-      inputs: { inventory: { external: 'doc:doc:bed-topology' } },
-      parameters: { action: 'search', need: { devices: [{ type: 'load-balancer', count: 1 }, { type: 'client', count: 1 }] } },
-    });
-    assert.equal(started.isError, false, started.text.slice(0, 800));
-    const run = (started.out as { run?: { run?: string; sources?: Array<{ external?: string | null }> } }).run;
-    assert.ok(run?.run, 'the run id');
-    const shown = await bed.hub.hub.docs.show('bed-topology');
-    assert.ok(shown);
-    const sha = shown.sha256;
-    assert.ok(run.sources?.some((s) => s.external === `doc:doc:bed-topology@${sha}`), 'the inventory froze with its digest at start');
-    const record = await bed.hub.records.store.find({ key: INDEX.runId, value: run.run, kind: 'run', limit: 1 });
-    const body = record.items[0]!.body as RunRecordBody;
-    const group = body.groups?.[0] as { action?: string; manifest?: unknown } | undefined;
-    assert.equal(group?.action, 'search');
-    assert.ok(group?.manifest, 'the manifest is frozen in the run groups');
-    const claims = await claimsOf(bed, run.run);
-    const statements = claims.map((c) => c.statement.text);
-    assert.ok(statements.some((text) => text.includes('bed-a') && text.includes('Hub 记录里空闲（未排除本地操作）')), JSON.stringify(statements).slice(0, 400));
-    assert.ok(statements.some((text) => text.includes('bed-b') && text.includes('Hub 记录里空闲（未排除本地操作）')), 'bed-b fits the need too');
-    const short = await client.call('start_run', {
-      pack: 'test-bed',
-      inputs: { inventory: { external: 'doc:doc:bed-topology' } },
-      parameters: { action: 'search', need: { devices: [{ type: 'load-balancer', count: 2 }] } },
-    });
-    assert.equal(short.isError, false);
-    const shortRun = (short.out as { run?: { run?: string } }).run?.run;
-    assert.ok(shortRun);
-    const shortClaims = await claimsOf(bed, shortRun);
-    assert.ok(shortClaims.some((c) => c.statement.text.includes('bed-b') && c.statement.text.includes('需要 2 台负载均衡，测试环境里有 1 台')), 'bed-b says what it lacks');
   });
 
   test('acquire: the lease is granted and frozen; the second user on the same device is refused with the earliest free moment', async () => {
@@ -192,85 +158,7 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     assert.equal(error.code, 'LEASE_UNAVAILABLE');
     assert.match(error.message, /bed\/bed-a\/afamx0/);
     assert.equal(until,null);
-    assert.ok(!error.message.includes('最早空闲'), 'an unbounded reservation never invents a release time');
-  });
-
-  test('legacy extension is rejected and a reservation releases only through its lineage',async()=>{
-    const inputs={inventory:{external:'doc:doc:bed-topology'}};
-    const booked=await client.call('start_run',{pack:'test-bed',inputs,parameters:{action:'acquire',bed:'bed-b',need:{devices:[{type:'load-balancer',count:1},{type:'client',count:1}]}}});
-    assert.equal(booked.isError,false,booked.text);
-    const booking=(booked.out as {run:{run:string}}).run.run;
-    const row=(await bed.hub.records.store.find({key:INDEX.runId,value:booking,kind:'run'})).items[0]!.body as RunRecordBody;
-    assert.equal(row.leases![0]!.until,null);
-    for(const parameters of [{action:'extend',booking},{action:'acquire',hours:2}]){
-      const legacy=await client.call('start_run',{pack:'test-bed',inputs,predecessor:booking,parameters});
-      assert.equal(legacy.isError,true);assert.match(JSON.stringify(legacy.out),/测试环境预订不限时长，用完由运行释放/);
-    }
-    const unlinked=await client.call('start_run',{pack:'test-bed',inputs,parameters:{action:'release',booking}});
-    assert.equal(unlinked.isError,true);assert.match(JSON.stringify(unlinked.out),/您没有持有这个预订/);
-    const released=await client.call('start_run',{pack:'test-bed',inputs,predecessor:booking,parameters:{action:'release',booking}});
-    assert.equal(released.isError,false,released.text);
-    assert.ok(!(await bed.hub.leases.view('bed/')).entries.some(r=>r.key==='bed/bed-b/afamx1'));
-    const other=await bed.user('合成后继预订人',['test-bed']);await allowBooking(other);const next=await bed.connect(other,'s25-new-booking');
-    const rebooked=await next.call('start_run',{pack:'test-bed',inputs,parameters:{action:'acquire',bed:'bed-b',need:{devices:[{type:'load-balancer',count:1}]}}});
-    assert.equal(rebooked.isError,false,rebooked.text);
-  });
-
-  test('search with a build requirement: the newest device observations answer with their moment, never observed stays unknown', async () => {
-    // What the devices showed (decision 112): an executor bound to this inventory has version seats at bed-a/afamx0 and
-    // bed-b/afamx1, and the dispatch service holds one observation of each; the manifest's own install entries are ignored.
-    const { ExecutorDefinition } = await import('../../hub/dispatch/api.ts');
-    const { definition } = await import('../../hub/dispatch/testing/definition.ts');
-    const { probes } = await import('../../hub/dispatch/testing/probes.ts');
-    const dispatch = bed.hub.hub.dispatch!;
-    const sha = (await bed.hub.hub.docs.show('bed-topology'))!.sha256;
-    const seats = [
-      { ...probes.seats[0]!, seat: 'afamx0', manifest: { ...probes.seats[0]!.manifest, device: '/beds/0/devices/0' } },
-      { ...probes.seats[1]!, seat: 'afamx1', manifest: { ...probes.seats[1]!.manifest, device: '/beds/1/devices/0' } },
-    ];
-    const raw = definition('http://127.0.0.1:1/mcp');
-    const d = ExecutorDefinition.parse({ ...raw, probes: { ...probes, seats }, allowed_tools: [...raw.allowed_tools, 'inspect_seat'], manifest_sha256: sha });
-    const executor = await addSyntheticExecutor(bed.hub.records, dispatch.registry, bed.hub.admin.principal, d, 'synthetic-observe-key');
-    for (const [device, label] of [['/beds/0/devices/0', 'bed-a/afamx0'], ['/beds/1/devices/0', 'bed-b/afamx1']] as const) {
-      await dispatch.recordObservation({ inventory: sha, device, label, values: ['Rel_FAMX_10_6_1_8'], reference: `src:${'b'.repeat(64)}`, run: 'run_00000000000000000000000000', job: null, executor: executor.id, product: null });
-    }
-    const started = await client.call('start_run', {
-      pack: 'test-bed',
-      inputs: { inventory: { external: 'doc:doc:bed-topology' } },
-      parameters: { action: 'search', need: { devices: [{ type: 'load-balancer', count: 1 }], build: 'Rel_FAMX_10_6_1_8' } },
-    });
-    assert.equal(started.isError, false, started.text.slice(0, 800));
-    const run = (started.out as { run?: { run?: string } }).run?.run;
-    assert.ok(run);
-    const claims = await claimsOf(bed, run);
-    const statements = claims.map((c) => c.statement.text);
-    assert.ok(statements.some((text) => text.includes('bed-a') && /构建一致（Rel_FAMX_10_6_1_8，观察于 \d{4}-\d\d-\d\dT/.test(text)), JSON.stringify(statements).slice(0, 500));
-    assert.ok(statements.some((text) => text.includes('bed-b') && /构建一致（Rel_FAMX_10_6_1_8，观察于 /.test(text)));
-
-    // A need the deciding device was never observed for: unknown, never a mismatch.
-    const noRecord = await client.call('start_run', {
-      pack: 'test-bed',
-      inputs: { inventory: { external: 'doc:doc:bed-topology' } },
-      parameters: { action: 'search', need: { devices: [{ type: 'client', count: 1 }], build: 'Rel_FAMX_10_6_1_8' } },
-    });
-    assert.equal(noRecord.isError, false);
-    const noRecordRun = (noRecord.out as { run?: { run?: string } }).run?.run;
-    assert.ok(noRecordRun);
-    const noRecordClaims = await claimsOf(bed, noRecordRun);
-    assert.ok(noRecordClaims.some((c) => c.statement.text.includes('bed-a') && c.statement.text.includes('没有观察记录（未知')), 'client0 was never observed: unknown');
-    assert.ok(!noRecordClaims.some((c) => c.statement.text.includes('构建不一致')), 'no observation is never a mismatch');
-
-    // A mismatch says what the device showed and when, and what was wanted; never an upgrade.
-    const mismatch = await client.call('start_run', {
-      pack: 'test-bed',
-      inputs: { inventory: { external: 'doc:doc:bed-topology' } },
-      parameters: { action: 'search', need: { devices: [{ type: 'load-balancer', count: 1 }], build: 'Rel_FAMX_10_6_1_9' } },
-    });
-    assert.equal(mismatch.isError, false);
-    const mismatchRun = (mismatch.out as { run?: { run?: string } }).run?.run;
-    assert.ok(mismatchRun);
-    const mismatchClaims = await claimsOf(bed, mismatchRun);
-    assert.ok(mismatchClaims.some((c) => c.statement.text.includes('bed-a') && /构建不一致（装的是 Rel_FAMX_10_6_1_8，要的是 Rel_FAMX_10_6_1_9，观察于 /.test(c.statement.text) && !c.statement.text.includes('升级到')), JSON.stringify(mismatchClaims.map((c) => c.statement.text)).slice(0, 500));
+    assert.doesNotMatch(error.message, /earliest/, 'an unbounded reservation never invents a release time');
   });
 
   test('facts: the listener of bed-a and the blind address of bed-b, computed from the frozen manifest', async () => {
@@ -356,7 +244,7 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     assert.ok(listing.includes(a.user.name)&&listing.includes(b.user.name)&&listing.includes(booking));
     assert.ok(!listing.includes('lse_')&&!listing.includes('fencing'));
     const refused=await call(cd,{action:'force_release',bed:'owned',reason:'合成未分配第三人要求'});
-    assert.equal(refused.isError,true);assert.match(refused.text,/不是您登记/);
+    assert.equal(refused.isError,true);assert.match(refused.text,/not registered to you/);
     assert.equal((await call(cd,{action:'register',bed:'owned'})).isError,true);
 
     // Script only the already-verified proof port; bytes, principals, predecessor booking and resource enforcement

@@ -4,6 +4,7 @@ import { canonicalBytes, type ActionBody } from '../records/api.ts';
 import type { DeviceReadTarget } from '../../contracts/src/pack.ts';
 import { setup } from './testing/context.ts';
 import { probes } from './testing/probes.ts';
+import { addSyntheticExecutor } from './testing/credentials.ts';
 
 const PATTERN = '^inspect [a-z0-9 ._:/"\'-]{1,200}$';
 const KEY = 'synthetic/device/b';
@@ -177,4 +178,19 @@ test('reads and questions of one executor are queued: the next gateway lease is 
   assert.equal(second![0]!.answer!.output, KNOWN['inspect units']);
   assert.equal(asked![0]!.missing, null);
   assert.deepEqual(c.calls.filter((name) => ['open_slot', 'inspect_seat', 'ask_position', 'close_slot'].includes(name)), ['open_slot', 'inspect_seat', 'close_slot', 'open_slot', 'inspect_seat', 'close_slot', 'open_slot', 'ask_position', 'close_slot'], 'never two gateway leases of this executor at once');
+});
+
+test('two executors behind one gateway take turns: the devices and the test hosts of an environment have one gateway lease between them', async (t) => {
+  const { c, target } = await ready({ delay: { inspect_seat: 30 } });
+  t.after(() => c.close());
+  const hosts = await c.kit.artifacts.ingest({ bytes: canonicalBytes({ id: 'synthetic-hosts', devices: [1, 2].map((n) => ({ interfaces: [{ address: `198.51.100.${n}/24` }] })) }), mediaType: 'application/json', origin: { upload: { session: 'synthetic' } }, author: { user: c.owner.id }, provenanceType: 'declared', visibility: { readers: [c.owner.id, c.admin.id], admins: true, packs: [], shareable: false } });
+  const { credential: _, ...declared } = (await c.registry.get(c.executor.id))!.definition as unknown as Record<string, unknown>;
+  await addSyntheticExecutor(c.kit, c.registry, c.admin, { ...declared, target: 'synthetic-hosts', manifest_sha256: hosts.body.sha256, resources: ['synthetic/host/a', 'synthetic/host/b'] }, 'synthetic-hosts-credential');
+  const [device, host] = await Promise.all([
+    c.service.readDevices(c.owner, 'run_first', [target('inspect peers')]),
+    c.service.readDevices(c.owner, 'run_second', [target('inspect units', { inventory: hosts.body.sha256, keys: ['synthetic/host/b'] })]),
+  ]);
+  assert.equal(device![0]!.answer!.output, KNOWN['inspect peers']);
+  assert.equal(host![0]!.answer!.output, KNOWN['inspect units']);
+  assert.deepEqual(c.calls.filter((name) => ['open_slot', 'inspect_seat', 'close_slot'].includes(name)), ['open_slot', 'inspect_seat', 'close_slot', 'open_slot', 'inspect_seat', 'close_slot'], 'the second lease is taken after the first is given back');
 });

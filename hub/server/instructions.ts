@@ -6,14 +6,14 @@ import { SERVER_INSTRUCTIONS } from '../../contracts/src/tools.ts';
 import { isAdmin, type Principal } from '../records/api.ts';
 import type { ServerDeps } from './api.ts';
 
-/** The instructions with a paragraph naming these lines, right after the paragraph on local tools (inside the first 2,000 characters). */
+/** The instructions with a paragraph naming these lines, right after the paragraph on local tools. */
 export function composeInstructions(lines: readonly string[]): string {
   if (lines.length === 0) return SERVER_INSTRUCTIONS;
   const paragraph =
-    `Product manuals: this Hub holds the manuals and command trees of ${lines.join(', ')}, in the public space under /产品/<product>/<line>. ` +
+    `Product manuals: the public space holds the manuals and command trees of ${lines.join(', ')} under /产品/<product>/<line>. ` +
     'A question about configuring or using a product means one of these unless the user names another. Answer it from the manuals: ' +
-    'search them with get_nodes {"search": "<a few words>"} (short words or a command; every word must occur), read the nodes the hits name, ' +
-    'and cite their paths. Say so when the manuals do not cover it.';
+    'search with get_nodes {"search": "<a few words>"} (short words or a command; every word must occur), read the nodes the hits name, ' +
+    'and cite their paths. Say so when they do not cover it.';
   const at = SERVER_INSTRUCTIONS.indexOf('Local tools: ');
   const end = at < 0 ? -1 : SERVER_INSTRUCTIONS.indexOf('\n', at);
   if (end < 0) return SERVER_INSTRUCTIONS.trimEnd() + '\n' + paragraph;

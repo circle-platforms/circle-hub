@@ -508,6 +508,12 @@ test('a submission that does not parse still has its parseable entries checked: 
     ['QUOTE_MISMATCH', '/items/0/slots/findings/0/quotes/0/text'],
     ...Array.from({length:3},()=>['not_covered','/items']),
   ]);
+  // also when another field stops the schema before it looks for repeated items: the second entry is left out, not checked
+  const stopped = { ...submission(run), notes: 123, items: [handled(ITEM.c1, []), handled(ITEM.c1, [finding(run, ITEM.c1, { quotes: [{ reference: locationOf(run, ITEM.c1), text: '第二份里的错引文' }] })])] };
+  const fourth = await h.service.submitResult(h.alice, stopped, h.call());
+  assert.equal(fourth.acceptance, 'not_accepted');
+  assert.ok(fourth.errors.some((e) => e.code === 'SUBMISSION_SCHEMA_VIOLATION' && e.path === '/notes'), JSON.stringify(fourth.errors));
+  assert.ok(!fourth.errors.some((e) => e.code === 'QUOTE_MISMATCH'), JSON.stringify(fourth.errors));
 });
 
 test('a statement location lies in the judged source: an expected source or the knowledge tree is not accepted (scenario 16)', { skip }, async () => {
@@ -590,6 +596,10 @@ test('transitional retries re-evaluate the same material without spending its ow
   assert.equal((await validations()).length, before + 1, 'a pending result is actually re-evaluated, not returned as a cached receipt');
   assert.deepEqual(second.result!.rounds, first.result!.rounds);
   assert.deepEqual(second.errors.map(error => [error.code,error.rounds_left]), first.errors.map(error => [error.code,error.rounds_left]));
+  // Unchanged facts keep their terminals and exits; only the time an exit is due moves with the clock.
+  const settled = (result: typeof first.result): unknown => JSON.parse(JSON.stringify(result!.partitions, (key, value: unknown) => (key === 'due' ? undefined : value)));
+  assert.deepEqual(settled(second.result), settled(first.result));
+  assert.notEqual(second.result!.trace, first.result!.trace, 'the repeat has a validation trace of its own');
   const independent = await h.service.submitResult(h.alice, structuredClone(args), h.call('another-observer'));
   assert.deepEqual(independent.result!.rounds, first.result!.rounds);
   assert.equal((await validations()).length, before + 2);

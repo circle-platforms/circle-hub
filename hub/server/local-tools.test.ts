@@ -7,7 +7,12 @@ import { request } from 'node:http';
 import { canonicalBytes, sha256Hex, type CallLogInput } from '../records/api.ts';
 import type { ServerDeps } from './api.ts';
 import { createApp } from './app.ts';
+import { formatCallErrorEnglish } from '../../contracts/generated/protocol.ts';
 import { clearDistributionCache, digestHeader } from './local-tools.ts';
+import { packRefusal } from './pack-words.ts';
+const NOTHING = 'Not found: there is no such version or file of local tools.\n';
+/** The words list_task_packs has for the same fact. */
+const refusal = (category: 'not_found' | 'permission_denied', why: Parameters<typeof packRefusal>[0], name: string): string => { const { message, fix } = packRefusal(why, name, 'workflow'); return formatCallErrorEnglish(category, message, fix); };
 const content = Buffer.from('export const fixture = 1;\r\n');
 const traffic = { opens: 0, checks: 0 };
 let held: 'unknown' | 'unassigned' | 'withdrawn' | 'uninstalled' | 'disabled' | null = null;
@@ -43,14 +48,14 @@ test('no-tool outside traversal encoded-slash and malformed-reference requests h
   const paths = ['no-tools@10.6.0', 'fixture-tools@10.6.0/tools/absent.ts', 'fixture-tools@10.6.0/../product.json', 'fixture-tools@10.6.0/tools%2ffixture.ts', 'not-a-version'];
   const results = await Promise.all([...paths.map((path) => get('/local-tools/' + path)), get('/local-tools%2ffixture-tools@10.6.0'), get('/local-tools/fixture-tools@10.6.0/%2e%2e/product.json')]);
   for (const result of results) { assert.equal(result.status, 404); assert.deepEqual(result.bytes, results[0]!.bytes); assert.equal(result.headers['content-digest'], undefined); }
-  assert.equal(results[0]!.bytes.toString(), '没有这个本地工具版本或文件\n');
+  assert.equal(results[0]!.bytes.toString(), NOTHING);
 });
 test('a version that is unknown, retired or a skill that is not installed says which of the three it is, in one line with its next step', async () => {
   // The words are the ones list_task_packs and start_run use for the same facts; the version is named whole because the answer is about it.
   const cases = [
-    ['absent@10.6.0', '不存在：Hub 里没有名为“absent@10.6.0”的工作流或 skill。请检查名称；当前账户可用的工作流和 skill 用 list_task_packs 查看。', '版本不存在'],
-    ['withdrawn@10.6.0', '不存在：Hub 里没有名为“withdrawn@10.6.0”的工作流或 skill 的可用版本（已退役）。当前账户可用的工作流和 skill 用 list_task_packs 查看。', '版本已退役'],
-    ['uninstalled@10.6.0', '不存在：Hub 里没有安装 skill“uninstalled@10.6.0”。请联系管理员安装此 skill；当前账户可用的工作流和 skill 用 list_task_packs 查看。', 'skill 包版本没有安装'],
+    ['absent@10.6.0', refusal('not_found', 'unknown', 'absent@10.6.0'), '版本不存在'],
+    ['withdrawn@10.6.0', refusal('not_found', 'withdrawn', 'withdrawn@10.6.0'), '版本已退役'],
+    ['uninstalled@10.6.0', refusal('not_found', 'uninstalled', 'uninstalled@10.6.0'), 'skill 包版本没有安装'],
   ] as const;
   const bodies = new Set<string>();
   for (const [ref, body, note] of cases) {
@@ -62,14 +67,14 @@ test('a version that is unknown, retired or a skill that is not installed says w
     bodies.add(result.bytes.toString());
   }
   assert.equal(bodies.size, 3, 'each cause has its own answer');
-  assert.ok(!bodies.has('没有这个本地工具版本或文件\n'), 'none of them is the answer for a path or a version without local tools');
+  assert.ok(!bodies.has(NOTHING), 'none of them is the answer for a path or a version without local tools');
   // A path under a version that is not there is the same answer as the version itself.
   assert.equal((await get('/local-tools/uninstalled@10.6.0/tools/fixture.ts')).bytes.toString(), cases[2][1] + '\n');
 });
 test('an unassigned version is said to exist and not be assigned, with who can assign it (D05 R[3], decision 113)', async () => {
   const result = await get('/local-tools/unassigned@10.6.0');
   assert.equal(result.status, 403);
-  assert.equal(result.bytes.toString(), '无权限：当前账户未获授权使用工作流“unassigned”。请联系管理员为该账户或所在团队分配此工作流。当前账户可用的工作流和 skill 用 list_task_packs 查看。\n');
+  assert.equal(result.bytes.toString(), refusal('permission_denied', 'unassigned', 'unassigned') + '\n');
   assert.equal(result.headers['content-digest'], undefined);
   assert.equal(calls.at(-1)?.adminNote, '版本没有分配给这个用户');
 });
@@ -122,14 +127,14 @@ test('one download reuses the verified open and a later withdrawal is refused fr
   try {
     const blocked = await get('/local-tools/fixture-tools@10.6.0');
     assert.equal(blocked.status, 404);
-    assert.equal(blocked.bytes.toString(), '不存在：Hub 里没有名为“fixture-tools@10.6.0”的工作流或 skill 的可用版本（已退役）。当前账户可用的工作流和 skill 用 list_task_packs 查看。\n');
+    assert.equal(blocked.bytes.toString(), refusal('not_found', 'withdrawn', 'fixture-tools@10.6.0') + '\n');
     assert.equal(calls.at(-1)?.adminNote, '版本已退役');
     held = null;
     assert.equal((await get('/local-tools/fixture-tools@10.6.0')).status, 200, 'the open is cached again');
     held = 'uninstalled';
     const removed = await get('/local-tools/fixture-tools@10.6.0/tools/fixture.ts');
     assert.equal(removed.status, 404);
-    assert.equal(removed.bytes.toString(), '不存在：Hub 里没有安装 skill“fixture-tools@10.6.0”。请联系管理员安装此 skill；当前账户可用的工作流和 skill 用 list_task_packs 查看。\n');
+    assert.equal(removed.bytes.toString(), refusal('not_found', 'uninstalled', 'fixture-tools@10.6.0') + '\n');
     assert.equal(calls.at(-1)?.adminNote, 'skill 包版本没有安装');
   } finally {
     held = null;

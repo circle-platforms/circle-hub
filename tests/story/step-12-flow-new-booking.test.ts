@@ -5,7 +5,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createPool } from '../../hub/records/db.ts';
-import { BED, COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
+import { BED, COMPILE_SKIP, SMALL_BATCH, autoids, standardCases } from './support/compile.ts';
 import { bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
 import { assertRuns, batchesOf } from './support/runs.ts';
@@ -33,7 +33,7 @@ test('a round whose workbook could not go to the devices, because its booking wa
   const refused = await runCompileFlow(bed, { cases, booking: first, keepBooking: true, folder });
   assert.deepEqual([refused.result.kind, refused.submissions, refused.agents], ['booking_over', [], []], JSON.stringify(refused.result).slice(0, 1500));
   // The workbook was handed in once and did not reach the devices. That the booking is over is asked before it goes in again.
-  assert.equal(refused.result.reason, `编译停下了：测试环境的预订已经到期或者释放。请重新预订测试环境 ${BED}，然后再启动一次编译，会从停下的地方继续。停在测试执行，共 2 条用例：还没有用例通过，还有 2 条没有做完。`);
+  assert.equal(refused.result.reason, `编译停下了：测试环境的预订已经到期或者释放。请重新预订测试环境 ${BED}，然后再启动一次编译，会从停下的地方继续。停在测试执行，共 2 条用例：用例重组做完 2 条，自动化用例写好 2 条，还没有用例通过，还有 2 条没有做完。`);
   assert.equal(refused.commands.filter(({ ran }) => ran === 'submit-plans.ts').length, 0);
 
   const second = await booked();
@@ -50,7 +50,7 @@ test('a round whose workbook could not go to the devices, because its booking wa
 });
 
 test('of a compile of two batches, the second one and the rework go on under a new booking when the time of the first is over, and all cases then run in one workbook', { skip: COMPILE_SKIP, timeout: 2_400_000 }, async () => {
-  const ids = autoids(26), cases = standardCases(ids), first = await booked();
+  const ids = autoids(SMALL_BATCH + 2), cases = standardCases(ids), first = await booked();
   const begun = await runCompileFlow(bed, { cases, booking: first, keepBooking: true, fail: [{ batch: 1, at: 0, rounds: 1 }], interrupt: { scope: 1, tool: 'open-merge.ts', command: '--batch 2' } }), { folder } = begun, batches = batchesOf(folder);
   assert.deepEqual([begun.result.status, begun.failed], ['stopped', [batches[0]![0]]]);
   assert.ok(begun.runs.every((run) => run.ids.every((id) => batches[0]!.includes(id))), 'the second batch has not run');
@@ -60,7 +60,7 @@ test('of a compile of two batches, the second one and the rework go on under a n
   try {
     const done = await runCompileFlow(bed, { cases, booking: second, keepBooking: true, folder });
     assert.equal(done.result.status, 'done', JSON.stringify(done.result).slice(0, 1500));
-    assert.equal((done.result.totals as { accepted: number }).accepted, 26);
+    assert.equal((done.result.totals as { accepted: number }).accepted, ids.length);
     assertRuns(done.runs, { batches, delivered: ids, passed });
     assert.deepEqual(done.agents.filter((label) => !label.endsWith(batches[0]![0]!)), [], 'only the case that had failed is written again');
     const since = planRuns().filter((run) => !opened.includes(run)), lineage = await Promise.all(since.map(before));

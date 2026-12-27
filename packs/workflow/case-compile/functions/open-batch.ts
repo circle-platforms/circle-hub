@@ -11,6 +11,7 @@ import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
 import { type RetryControl } from './hub-retry.ts';
 import { casesOfBatch, cutAs, followedBy, inBatches, readOpeningBatchRuns, writeBatchRuns, type BatchRuns } from './batch-runs.ts';
 import { subjectOf } from './compile-schedule.ts';
+import { specificationInput } from './bound-specifications.ts';
 import { SYSEXITS } from './sysexits.ts';
 import { ExitFailure } from './sysexits.ts';
 import { isRecord } from './text.ts';
@@ -78,7 +79,7 @@ export async function openBatchRuns(
     parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), batch },
     inputs: {
       subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),
-      recomposition_run: { reference: recomposeRecord }, recomposition_result: { run: recomposeRun },
+      recomposition_run: { reference: recomposeRecord }, recomposition_result: { run: recomposeRun }, ...specificationInput(frozen),
     },
   }));
   const lateRun = runOf(begun);

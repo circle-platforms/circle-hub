@@ -2,6 +2,7 @@
 import '../../../../hub/testing/own-folder.ts';
 import type { EffectOutcome } from '../../../../contracts/generated/vocabulary.ts';
 import { RETURNS_FORMAT } from '../functions/returns-format.ts';
+import { keepUnsent } from '../functions/sending.ts';
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
@@ -81,11 +82,15 @@ export interface Options {
   unproven?: (run: number) => boolean;
   /** A run that puts nothing on a device: the Hub does not send it, with the fact it gives, or the executor turns the whole workbook down, of which the Hub gives none (`outcome`). */
   unsent?: (asked: number, cases: readonly string[]) => string | { fact: string; next_action?: string } | { outcome: EffectOutcome } | undefined; abortedRun?: boolean;
+  /** A hand-in that the Hub refuses to send without a job of it, as where another job has the test environment: its list of jobs has nothing of it, and the answer to the hand-in says why. */
+  noJob?: (asked: number, cases: readonly string[]) => { fact: string; next_action?: string } | undefined;
   /** A run of which the Hub does not know what came of it, as long as this says so ('unknown'), and one that an administrator has settled without a result ('settled'). */
   lost?: (run: string, asked: number) => 'unknown' | 'settled' | undefined;
   cleanupProbe?: { device: string; bed?: string; command: string };
   intercept?: (tool: string, words: string[], count: number) => Out | Promise<Out | undefined> | undefined;
   gate?: (tool: string, args: string[]) => ToolRun | undefined;
+  /** The launch before had this command of the pipeline carried out and was stopped before it had the answer: it is carried out once more, and the flow has the second answer alone. */
+  twice?: (words: string[]) => boolean;
   /** How long a tool that the pipeline calls takes, in milliseconds of the bench's clock. None takes any time unless a test says so. */
   takes?: (tool: string, args: string[]) => number;
   writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number, options: { prompt: string; model?: string; maxDurationMs?: number; schema?: object }) => boolean | Promise<boolean>;
@@ -98,6 +103,8 @@ export interface Options {
   assemble?: (call: { words: string[]; notes: Record<string, unknown> }) => { out: string; code: number } | undefined;
   submitPlans?: (call: { run: string; model: string; plans: string }) => Out | undefined;
   openDecision?: (argv: string[]) => Out | undefined;
+  /** What the subagent that picks specifications by their titles hands back. */
+  finder?: (call: { prompt: string; schema: object }) => unknown;
   /** What the open tool says to stderr before its answer when it had to wait for the Hub: Circle puts stderr and stdout into one output, so these lines come first. */
   openNotes?: () => string[];
   deviceRead?: (call: { booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }) => Out | undefined;
@@ -135,6 +142,8 @@ export interface Options {
   quoted?: { author: string; root: string; entries: Array<{ reference: string; statement: string }>; specification?: string };
   /** The line a device answers a case with, in its log and its session. LOG_LINE where nothing is given. */
   says?: (autoid: string) => string | undefined;
+  /** The session of the device, where it is to hold what the steps of the plan were answered, as a real one does. */
+  session?: (autoid: string) => string | undefined;
   /**
    * Which batches go into one workbook for the run of all cases (tools/pipeline.ts, openWhole), by their numbers. Unless a test says so, no two fit into one: then each batch runs as a whole and is delivered, and what a test is about ends
    * with that.
@@ -158,7 +167,7 @@ export async function makeWorld(options: Options = {}) {
   const merges = new Map<string, { plan: string; cases: string[]; booking: string }>(), delivered: Array<{ notes: Record<string, unknown>; words: string[] }> = [];
   const resubmits: Array<{ run: string; model: string; plans: string }> = [], deviceReads: Array<{ booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }> = [];
   const asked = new Map<string, number>(), tally = (key: string): number => { const n = (asked.get(key) ?? 0) + 1; asked.set(key, n); return n; };
-  const deviceRuns = { n: 0 }, sliceLeft = { n: -1 }, digits = options.quoted ? 4 : 2, planTexts = new Map<string, Record<string, string>>(), jobsOf = new Map<string, unknown>(), outputs = new Map<string, string>();
+  const short = new Set<string>(), deviceRuns = { n: 0 }, sliceLeft = { n: -1 }, digits = options.quoted ? 4 : 2, planTexts = new Map<string, Record<string, string>>(), built = new Map<string, Record<string, string>>(), jobsOf = new Map<string, unknown>(), outputs = new Map<string, string>(), refusedNow = new Map<string, { fact: string; next_action?: string } | undefined>(), unread = new Set<string>(), rounds = new Map<string, string>();
   let opens = 0, batchPlanRuns = 0, now = Date.UTC(2026, 10, 26, 4, 0, 0), working = 0, most = 0;
   const running: string[] = [];
   const wordsOf = (line: string): string[] => [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
@@ -291,7 +300,9 @@ export async function makeWorld(options: Options = {}) {
         return { code: 0, output: JSON.stringify({ schema: 'compile-inputs@1', changed: rows(said.changed), unknown: rows(said.unknown), ...(existsSync('pipeline.json') && !said.changed?.length && newerThan(openOf()).length ? { documents: newerThan(openOf()) } : {}) }) };
       }
       if (tool === 'pipeline.ts') {
-        const said = await capturing(() => pipelineMain(argv.map(expand), async () => stdin, inner, undefined, () => now));
+        const carryOut = (): Promise<Out> => capturing(() => pipelineMain(argv.map(expand), async () => stdin, inner, undefined, () => now, async (ms) => { now += ms; }));
+        if (options.twice?.(argv)) await carryOut();
+        const said = await carryOut();
         return options.meanwhile ? said : { ...said, output: said.output.replace(/,"(?:settled|partly)":\[[\d,]*\]/g, '') };
       }
       if (tool === 'open-compile.ts') {
@@ -301,7 +312,7 @@ export async function makeWorld(options: Options = {}) {
         opens++;
         const booking = at(argv, '--booking') ?? BOOKING, product = at(argv, '--product') ?? 'widget', build = at(argv, '--build') ?? 'Fixture_Build_A';
         const unread = options.unread?.();
-        await writeJson(out, record({ builds_unread: unread, product, build, booking, plan_run: planRunOf(opens, digits), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
+        await writeJson(out, record({ ...(at(argv, '--spec') ? { spec: (JSON.parse(readFileSync(at(argv, '--spec')!, 'utf8')) as Array<{ file: string }>).map((one) => one.file) } : {}), ...(at(argv, '--searched') ? { specifications_searched: true, subject: at(argv, '--subject') } : {}), builds_unread: unread, product, build, booking, plan_run: planRunOf(opens, digits), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
         const readySignal = JSON.stringify({ schema: 'open-compile-ready@1', recompose_run: RECOMPOSE_RUN, plan_run: planRunOf(opens, digits), cases: count, batches: totalBatches, ...(unread === undefined ? {} : { notes: [hostsUnread(unread)] }) });
         return { code: 0, output: [...(options.openNotes?.() ?? []), '就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRunOf(opens, digits) + '，共 ' + count + ' 条用例。\n' + readFileSync(out, 'utf8') + '\n' + readySignal].join('\n') };
       }
@@ -309,11 +320,13 @@ export async function makeWorld(options: Options = {}) {
       if (tool === 'open-merge.ts') {
         const plans = at(argv, '--plans')!, out = at(argv, '--out')!, batchNo = at(argv, '--batch'), opened = JSON.parse(readFileSync(at(argv, '--open')!, 'utf8')) as { plan_run: string; booking: string; plan_booking?: string; batches?: Array<{ batch: number; cases: string[] }> }, statePath = join(out, 'merge-state.json'), op = 'operations/merge/' + opened.plan_run;
         await mkdir(out, { recursive: true });
-        let st = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) as { step: string; asked?: true; batch_plan_run?: string; merge_run?: string; xlsx?: string; workbook?: string; without?: string[] } : null;
+        let st = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) as { step: string; asked?: true; batch_plan_run?: string; merge_run?: string; opened_at?: string; xlsx?: string; workbook?: string; without?: string[]; plans?: string } : null;
         const allCases = readdirSync(plans).filter((name) => name.endsWith('.json')).map((name) => autoidOf(Number(name.slice(0, -5))));
         const matchedBatch = batchNo ? opened.batches?.find((b) => String(b.batch) === batchNo) : undefined;
         const without = at(argv, '--without')?.split(',') ?? [], cases = matchedBatch ? allCases.filter((id) => matchedBatch.cases.includes(id) && !without.includes(id)) : allCases;
         const plansOf = (): Record<string, string> => Object.fromEntries(readdirSync(plans).filter((name) => name.endsWith('.json')).map((name) => [autoidOf(Number(name.slice(0, -5))), readFileSync(join(plans, name), 'utf8')]));
+        // The workbook has the plans as they were when it was built, whatever a later step names.
+        const inWorkbook = (): Record<string, string> => built.get(out) ?? plansOf();
         const notJudged = async (stage: 'plan' | 'merge'): Promise<Out | undefined> => {
           const left = options.unjudged?.({ cases, stage, n: tally('hand-in') }) ?? [], step = stage === 'plan' ? 'submit_plan' : 'submit_merge';
           const { asked: before, ...at } = st ?? { step };
@@ -329,12 +342,17 @@ export async function makeWorld(options: Options = {}) {
         };
         // A batch of a compile is judged in a plan run of its own, opened by the merge tool's first step. So are the plans of a round that goes on under another booking than it was opened under.
         const ofBatch = batchNo === undefined ? {} : { batch: Number(batchNo) };
-        if (!st && (batchNo !== undefined || opened.plan_booking !== undefined)) {
+        // And so are those of a workbook that is merged anew behind a merge run that follows the plan run already.
+        const followed = (run: string): boolean => [...merges.values()].some((one) => one.plan === run);
+        if (!st && (batchNo !== undefined || opened.plan_booking !== undefined || existsSync(join(dirname(out), 'merge-1')) && followed(opened.plan_run))) {
           const batchPlanRun = batchPlanRunOf(++batchPlanRuns, digits);
-          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...ofBatch, batch_plan_run: batchPlanRun, step: 'submit_plan', ...(without.length ? { without } : {}) });
+          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...ofBatch, batch_plan_run: batchPlanRun, step: 'submit_plan', ...(without.length ? { without } : {}), plans });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'start_plan_run', next_step: 'submit_plan', batch_plan_run: batchPlanRun, poll_interval_seconds: 0 } }) };
         }
         if (!st || st.step === 'submit_plan') {
+          const judged = st?.batch_plan_run ?? opened.plan_run;
+          // The Hub takes no plans for a run that another follows.
+          if (followed(judged)) { const msg = '参数无效：这次运行已有后续的运行，不再接受提交（位置 /run）'; return { code: SYSEXITS.EX_DATAERR, output: msg + '\n' + lroOut(op, true, {}, 'error', { code: SYSEXITS.EX_DATAERR, message: msg }) }; }
           const refusal = options.refuse?.(tally('merge attempt'), { cases, stage: 'plan', plans: plansOf() });
           if (refusal?.kind === 'plan') {
             const msg = '参数无效：Hub 没有判正确的自动化用例有 ' + refusal.cases.length + ' 条，不能合并';
@@ -342,21 +360,25 @@ export async function makeWorld(options: Options = {}) {
           }
           const open = await notJudged('plan');
           if (open) return open;
-          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...(st ?? {}), step: 'build_and_upload_workbook', plan_submitted: true });
+          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, plans, ...(st ?? {}), step: 'build_and_upload_workbook', plan_submitted: true });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'submit_plan', next_step: 'build_and_upload_workbook', poll_interval_seconds: 0 } }) };
         }
         if (st.step === 'build_and_upload_workbook') {
+          built.set(out, plansOf());
           await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'start_merge_run', workbook: 'src:' + 'c'.repeat(64), xlsx: join(out, 'case.xlsx') });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'build_and_upload_workbook', next_step: 'start_merge_run', poll_interval_seconds: 0 } }) };
         }
         if (st.step === 'start_merge_run') {
           const merge = st.merge_run ?? mergeRunOf(merges.size + 1, digits);
-          planTexts.set(merge, plansOf());
+          planTexts.set(merge, inWorkbook());
           if (!merges.has(merge)) merges.set(merge, { plan: st.batch_plan_run ?? opened.plan_run, cases, booking: opened.booking });
-          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'submit_merge', merge_run: merge });
+          rounds.set(merge, opened.plan_run + ' ' + opened.booking);
+          const twice = [...unread].find((run) => run !== merge && rounds.get(run) === rounds.get(merge) && merges.get(run)!.cases.some((autoid) => cases.includes(autoid)));
+          assert.equal(twice, undefined, 'the cases of ' + merge + ' go to the devices once more, and nobody has read what came of ' + twice);
+          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'submit_merge', merge_run: merge, opened_at: new Date().toISOString() });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, merge_run: merge, step: 'start_merge_run', next_step: 'submit_merge', poll_interval_seconds: 0 } }) };
         }
-        const merge = st.merge_run!, refusal = options.refuse?.(tally('merge submit'), { cases, stage: 'merge', plans: plansOf() });
+        const merge = st.merge_run!, refusal = options.refuse?.(tally('merge submit'), { cases, stage: 'merge', plans: inWorkbook() });
         if (refusal?.kind === 'merge') {
           const refusedPath = join(out, 'refused.json');
           await writeJson(refusedPath, { schema: 'merge-refused@1', plan_run: opened.plan_run, merge_run: merge, cases: refusal.cases });
@@ -366,7 +388,8 @@ export async function makeWorld(options: Options = {}) {
         }
         const open = await notJudged('merge');
         if (open) return open;
-        const made = { schema: 'open-merge@1', plan_run: opened.plan_run, ...(st.batch_plan_run ? { ...ofBatch, batch_plan_run: st.batch_plan_run } : {}), merge_run: merge, workbook: st.workbook!, xlsx: st.xlsx!, items: cases.length, ...(st.without ? { without: st.without } : {}) };
+        unread.add(merge);
+        const made = { schema: 'open-merge@1', plan_run: opened.plan_run, ...(st.opened_at === undefined ? {} : { opened_at: st.opened_at }), ...(st.batch_plan_run ? { ...ofBatch, batch_plan_run: st.batch_plan_run } : {}), merge_run: merge, workbook: st.workbook!, xlsx: st.xlsx!, items: cases.length, ...(st.without ? { without: st.without } : {}), ...(st.plans === undefined ? {} : { plans: st.plans }) };
         await writeJson(join(out, 'open-merge.json'), made);
         options.handedIn?.(cases, merge);
         await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'done' });
@@ -375,6 +398,9 @@ export async function makeWorld(options: Options = {}) {
       if (tool === 'download-returns.ts') {
         const run = at(argv, '--run')!, out = at(argv, '--out')!, merge = merges.get(run), op = 'operations/device-run/' + run;
         assert.ok(merge, 'the run waited for is a merge run the world opened: ' + run);
+        // The first hand-in is that of the merge tool. What became of a later one its answer has said (submit-plans.ts).
+        if (options.noJob && !refusedNow.has(run)) refusedNow.set(run, options.noJob(tally('hand-in without a job'), merge.cases));
+        if (refusedNow.get(run) !== undefined) return { code: SYSEXITS.EX_TEMPFAIL, output: '暂时不可用：Hub 还没有这次测试执行的作业。\n' + lroOut(op, false, { schema: 'device-returns-operation@1', run, ended: [], poll_interval_seconds: 20 }, 'error', { code: SYSEXITS.EX_TEMPFAIL, message: '没有作业' }) };
         if (sliceLeft.n < 0) { const total = options.slices ?? 0; sliceLeft.n = typeof total === 'function' ? total(deviceRuns.n + 1) : total; }
         if (sliceLeft.n > 0) {
           sliceLeft.n--;
@@ -382,10 +408,12 @@ export async function makeWorld(options: Options = {}) {
           return { code: SYSEXITS.EX_TEMPFAIL, output: msg + '\n' + lroOut(op, false, { schema: 'device-returns-operation@1', run, ended: ['running'], poll_interval_seconds: 20 }, 'error', { code: SYSEXITS.EX_TEMPFAIL, message: msg }) };
         }
         sliceLeft.n = -1;
+        unread.delete(run);
         const lost = options.lost?.(run, tally('lost ' + run));
         if (lost !== undefined) {
           const job = 'c'.repeat(62) + run.slice(-2);
           if (lost === 'unknown') {
+            unread.add(run);
             const msg = '测试执行的结果未知，设备输出没有取回';
             return { code: SYSEXITS.EX_TEMPFAIL, output: '暂时不可用：' + msg + '。请管理员在 Hub 上处置这次测试执行，处置后用同一命令读取。\n' + lroOut(op, false, { schema: 'device-returns-operation@1', run, ended: ['unknown'], outcome_unknown: [job], poll_interval_seconds: 20 }, 'error', { code: SYSEXITS.EX_TEMPFAIL, message: msg }) };
           }
@@ -397,7 +425,7 @@ export async function makeWorld(options: Options = {}) {
           options.ran?.(rows, run);
           return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: 1, ended: ['done'], outcomes: { unknown: 1 } }, 'response', { outcomes: { unknown: 1 }, missing_facts: [], run, out, jobs: 1, ended: ['done'], verdicts: { none: merge.cases.length } }) };
         }
-        const missingRaw = options.over?.has(merge.booking) ? { fact: '合成：这次预订没有占着测试环境', next_action: '合成：重新预订测试环境' } : options.unsent?.(tally('device run asked for'), merge.cases);
+        const missingRaw = options.over?.has(merge.booking) ? { fact: '合成：这次预订没有占着测试环境', next_action: '合成：重新预订测试环境' } : short.has(run) ? { fact: '合成：重新交来的自动化用例比这份 Excel 少', next_action: '合成：重新合并' } : options.unsent?.(tally('device run asked for'), merge.cases);
         if (missingRaw !== undefined) {
           const outcome = typeof missingRaw === 'object' && 'outcome' in missingRaw ? missingRaw.outcome : 'not_dispatched';
           const mf = typeof missingRaw === 'string' ? { fact: missingRaw, next_action: '合成：补齐后重交' } : 'outcome' in missingRaw ? turnedDown(missingRaw.outcome) : { fact: missingRaw.fact, next_action: missingRaw.next_action ?? '合成：补齐后重交' };
@@ -405,14 +433,14 @@ export async function makeWorld(options: Options = {}) {
           const refused = 1 + resubmits.filter((call) => call.run === run).length, facts = Array.from({ length: refused }, () => mf);
           await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: facts.map((fact, k) => ({ outcome, missing_facts: [fact], job: 'bbbb' + (k ? String(k) : ''), plan_run: merge.plan, ended: 'done', rows: [] })) });
           jobsOf.set(run, { schema: 'run-jobs@1', run, jobs: facts.map((fact) => ({ job: 'bbbb', verification_run: run, plan_run: merge.plan, items: merge.cases, sha256: 'c'.repeat(64), frozen: false, ended: 'done', outcome, missing_facts: [fact], rows: null })) });
-          const resp = { outcomes: { [outcome]: refused }, unsent: refused, missing_facts: facts, message: '有 ' + refused + ' 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写', run, out, jobs: refused, ended: facts.map(() => 'done'), verdicts: {} };
+          const resp = { outcomes: { [outcome]: refused }, unsent: refused, missing_facts: facts, message: 'Jobs that did not reach a device: ' + refused + '. This is no round of test execution, and no plan is written again for it', run, out, jobs: refused, ended: facts.map(() => 'done'), verdicts: {} };
           return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: refused, ended: resp.ended, outcomes: resp.outcomes }, 'response', resp) };
         }
         const runNumber = ++deviceRuns.n, folder = 'a'.repeat(12), ended = options.cutAfter?.(runNumber, run), rows = merge.cases.map((autoid, n) => (ended !== undefined && n >= ended ? { item: autoid, verdict: 'none', log: null, sessions: {} } : { item: autoid, verdict: options.verdict?.(runNumber, autoid, planTexts.get(run)?.[autoid] ?? '', run) ?? 'pass', log: join(folder, 'cases', autoid, 'log.txt'), sessions: { 'dut0.txt': join(folder, 'cases', autoid, 'dut0.txt') } }));
         // The logs of a run that was ended have the times of their lines, from which the end at the limit is told.
         const stamp = (second: number): string => (ended === undefined ? '' : new Date(Date.UTC(2026, 11, 24) + second * 1000).toISOString().slice(0, 19).replace('T', ' ') + ' ')
         const job = folder + String(runNumber).padStart(52, '0'), sha256 = 'c'.repeat(64);
-        const said = (autoid: string): string => options.says?.(autoid) ?? LOG_LINE, logOf = (autoid: string): string => stamp(0) + '步骤 1：widget init\n' + said(autoid) + '\n' + stamp(JOB_SECONDS) + '运行 ' + runNumber + '\n', sessionOf = (autoid: string): string => 'dut0# widget init\n' + said(autoid) + '\n';
+        const said = (autoid: string): string => options.says?.(autoid) ?? LOG_LINE, logOf = (autoid: string): string => stamp(0) + '步骤 1：widget init\n' + said(autoid) + '\n' + stamp(JOB_SECONDS) + '运行 ' + runNumber + '\n', sessionOf = (autoid: string): string => options.session?.(autoid) ?? 'dut0# widget init\n' + said(autoid) + '\n';
         const source = (text: string) => { const digest = createHash('sha256').update(text).digest('hex'); outputs.set(digest, text); return 'src:' + digest; };
         const lacking = new Map(options.unproven?.(runNumber) ? rows.filter((row) => row.log !== null).map((row) => [row.item, { runner_verdict: row.verdict, unproven: ['continuity'] }]) : []);
         for (const row of rows) if (lacking.has(row.item)) Object.assign(row, { verdict: 'inconc', ...lacking.get(row.item) });
@@ -436,7 +464,18 @@ export async function makeWorld(options: Options = {}) {
       if (tool === 'submit-plans.ts') {
         const call = { run: at(argv, '--run')!, model: at(argv, '--model')!, plans: at(argv, '--plans')! };
         resubmits.push(call);
-        return options.submitPlans?.(call) ?? { code: 0, output: '1 份自动化用例已交给 Hub 做脚本合并\n全文在 ' + join(call.plans, 'answer-resubmit.txt') };
+        // The Hub takes a hand-in that lacks a case of the workbook, and sends nothing from then on.
+        const given = readdirSync(call.plans).filter((name) => /^\d+\.json$/.test(name)).map((name) => autoidOf(Number(name.slice(0, -5))));
+        if (merges.get(call.run)?.cases.some((autoid) => !given.includes(autoid))) short.add(call.run);
+        unread.add(call.run);
+        const fact = options.noJob?.(tally('hand-in without a job'), merges.get(call.run)?.cases ?? []);
+        if (options.noJob) refusedNow.set(call.run, fact);
+        const answer = options.submitPlans?.(call) ?? { code: 0, output: '1 份自动化用例已交给 Hub 做脚本合并\n全文在 ' + join(call.plans, 'answer-resubmit.txt') + (fact === undefined ? '' : '\n' + JSON.stringify({ sending: 'refused', missing_facts: [{ next_action: '', ...fact }] })) };
+        // What the Hub did not send without a new job is kept by the tool as the returns of this hand-in.
+        const said = /\n?(\{"sending":.*\})$/.exec(answer.output)?.[1], returns = at(argv, '--returns'), beside = at(argv, '--beside');
+        if (said === undefined || returns === undefined || !await keepUnsent(JSON.parse(said), { run: call.run, returns, ...(beside === undefined ? {} : { beside }) })) return answer;
+        unread.delete(call.run);
+        return { ...answer, output: answer.output.slice(0, -said.length) + JSON.stringify({ ...JSON.parse(said), returns }) };
       }
       if (tool === 'device-read.ts') {
         const call = { booking: at(argv, '--booking')!, device: at(argv, '--device')!, line: at(argv, '--line')!, out: at(argv, '--out')!, ...(at(argv, '--bed') ? { bed: at(argv, '--bed')! } : {}), ...(at(argv, '--inventory') ? { inventory: at(argv, '--inventory')! } : {}) };
@@ -461,6 +500,7 @@ export async function makeWorld(options: Options = {}) {
   };
 
   const agent = async (prompt: string, opts: { agentType?: string; label?: string; phase?: string; schema?: object; model?: string; maxDurationMs?: number }): Promise<unknown> => {
+    if (opts.agentType === 'case-compile:specification-finder') { started.push('找规格书'); assert.ok(opts.schema, 'the answer comes through a schema'); return options.finder?.({ prompt, schema: opts.schema }) ?? null; }
     const label = taskOf(opts.label!);
     const refusal = options.refuses?.(opts.agentType ?? '', label);
     if (refusal !== undefined) throw new Error(refusal);
@@ -515,6 +555,7 @@ for (const stream of [process.stdout, process.stderr]) {
   stream.write = ((...given: unknown[]) => { const own = printed.getStore(); if (!own) return write(...given); own.push(String(given[0])); return true; }) as typeof stream.write;
 }
 
-export const startArgs = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({ skill: SKILL, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, booking_acquired: true, model: 'synthetic-model', ...extra });
+/** Names that there be no specification, so that a compile of the bench does not look for one. */
+export const startArgs = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({ skill: SKILL, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, booking_acquired: true, model: 'synthetic-model', spec: 'none', ...extra });
 export const readJsonFile = async (path: string): Promise<any> => JSON.parse(await readFile(path, 'utf8'));
 export type { Out as BenchOut };

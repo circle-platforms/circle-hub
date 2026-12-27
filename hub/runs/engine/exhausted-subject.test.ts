@@ -1,3 +1,4 @@
+import '../../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,7 +12,7 @@ test('checks share an exhausted timeout only within the same subject constructio
   try {
     await writeFile(join(dir,'slow.ts'),'export default () => {for(;;){}};');
     let attempts=0;
-    const execute=async(target: Parameters<typeof callPackFunction>[0],input:unknown)=>(await callPackFunction(target,input,{timeoutMs:200},{requireOsIsolation:await osIsolationAvailable(),retryWallTimeout:true,onAttempt:()=>{attempts++;}})).output;
+    const execute=async(target: Parameters<typeof callPackFunction>[0],input:()=>unknown)=>(await callPackFunction(target,input(),{timeoutMs:200},{requireOsIsolation:await osIsolationAvailable(),retryWallTimeout:true,onAttempt:()=>{attempts++;}})).output;
     const target={packDir:dir,module:'slow.ts'};const build=createSubjectBuilder(execute);
     let first: unknown;
     await assert.rejects(build(target,{item:'one'}),error=>{first=error;return error instanceof SandboxError&&error.code==='SANDBOX_TIMEOUT';});

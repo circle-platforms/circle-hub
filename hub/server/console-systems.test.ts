@@ -238,6 +238,7 @@ describe("the 「尝试连接」 trial", () => {
     const wrongLogin = await submit({ value_2: badPass });
     assert.equal(wrongLogin.status, 400);
     assert.match(wrongLogin.body, /连接验证未通过，未保存业务系统/);
+    assert.match(wrongLogin.body, /登录失败/, 'the page says at once that the sign-in failed');
     assert.match(wrongLogin.body, /清除这组凭据的失败记录/);
     assert.ok(!wrongLogin.body.includes(badPass));
     assert.equal(agile.logins, loginsBefore + 1);

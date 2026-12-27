@@ -1,0 +1,15 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "KityMinder 文档不是有效的 JSON": "The KityMinder document is not valid JSON",
+    "双重编码的 KityMinder 文档：字符串内容不是有效的 JSON": "The KityMinder document is encoded twice, and the content of the string is not valid JSON",
+    "不是 KityMinder 文档：缺少 root 节点对象": "This is not a KityMinder document: the root node object is missing",
+    "第 {0} 个节点不是对象": "Node number {0} is not an object",
+    "第 {0} 个节点的 data 不是对象": "The field data of node number {0} is not an object",
+    "第 {0} 个节点的 children 不是数组": "The field children of node number {0} is not an array",
+    "locate 一次最多接受 256 个选择器": "One call of locate accepts at most 256 selectors",
+    "把选择器分成最多 256 个的一批后重试": "Split the selectors into batches of at most 256, then try again",
+    "含有不成对的代理字符 {0}，不能写入引用": "The text holds the unpaired surrogate {0}, which cannot be written into a reference",
+    "按原件结构读取 KityMinder，不承担工作角色判断": "Reads KityMinder mind maps by the structure of the original. It does not judge what role the content has in the work"
+  }
+}

@@ -1,3 +1,5 @@
+import '../testing/own-folder.ts';
+import '../testing/quick-sandbox.ts';
 import {TEST_KNOWLEDGE_READ_PORTS} from './testing/read-ports.ts';
 import type { Placement, ReadTier } from '../../contracts/generated/vocabulary.ts';
 // Test support for hub/knowledge: a synthetic product pack written to a temporary directory with real pack functions (run

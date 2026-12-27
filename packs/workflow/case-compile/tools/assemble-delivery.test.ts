@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, basename } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test, after } from 'node:test';
 const priorTZ=process.env.TZ;process.env.TZ='Asia/Tokyo';after(()=>{if(priorTZ===undefined)delete process.env.TZ;else process.env.TZ=priorTZ;});
 import { lackingCause, RECORDED_CAUSE, stopCause } from '../functions/root-cause.ts';
@@ -204,18 +204,21 @@ test('the cause of a case comes from the one who knows it: the analysis of its l
     await writeFile(join('returns-1', 'j', 'log.txt'), log);
     await writeFile(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [{ item: CASES[0], verdict: 'pass' }, { item: CASES[1], verdict: 'fail', log: join('j', 'log.txt') }, { item: CASES[2], verdict: 'pass' }] }] }));
     const analysis = (sentence: Record<string, string>) => writeFile(join('notes', '01.json'), JSON.stringify({ round: 1, cases: { [CASES[1]!]: { round: 1, judged: '合成分析：命令写错', cause: '合成分析：设备拒绝了命令', ...sentence, remedy: '合成分析：改写命令', evidence: '第 3 步断言没有命中' } } }));
-    const deliver = async (out: string, second: Record<string, unknown>) => {
-      await writeFile('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN1, plan_dir: 'plan-run', open: PLAIN_OPEN, cases: [c(0), c(1, { stage: 'excluded', ...second }), c(2), c(3, { stage: 'excluded', excluded: STOPS.hub_refused, stopped: '合成：Hub 的原话', stop_kind: 'hub_refused' })] }));
+    const deliver = async (out: string, second: Record<string, unknown>, others = [c(3, { stage: 'excluded', excluded: STOPS.hub_refused, stopped: '合成：Hub 的原话', stop_kind: 'hub_refused' })]) => {
+      await writeFile('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN1, plan_dir: 'plan-run', open: PLAIN_OPEN, cases: [c(0), c(1, { stage: 'excluded', ...second }), c(2), ...others] }));
       const made = await outputOf(() => main(['--hub', h.url, '--runs', `${WHOLE},${FINAL}`, '--recompose', RECOMPOSE, '--state', 'pipeline.json', '--returns', 'returns-1', '--out', out, '--open', PLAIN_OPEN], async () => TOKEN, () => new Date('2026-11-08T08:00:00Z'), { sourceCacheDirectory: false }));
       assert.equal(made.code, 0, made.stderr || made.stdout);
       const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
       const rows = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')).cases;
       for (const n of [1, 3]) assert.ok(report.includes(` | ${rows[n].root_cause} |`) && (JSON.parse(made.stdout).reply as string).includes(`：${rows[n].root_cause}\n`), 'one sentence everywhere');
-      return { rows, causes: [1, 3].map((n) => [rows[n].root_cause, rows[n].root_cause_by]) };
+      return { rows, first: (JSON.parse(made.stdout).reply as string).split('\n')[0]!, causes: [1, 3].map((n) => [rows[n].root_cause, rows[n].root_cause_by]) };
     };
     const NOT_WRITTEN = [stopCause('hub_refused'), 'program'], halting = { excluded: STOPS.plan_refused, stopped: '合成：检查的原话', stop_kind: 'plan_refused' };
     await analysis({ root_cause: '合成的命令在这个版本里没有。' });
     const analysed = await deliver('delivery-1', { excluded: '合成：轮次用完' });
+    // The compile opens each later run without the cases that have left it. Of two real ones the first sentence would have said "6 条您要求不编译" and "20 条", and the user had left out none.
+    assert.equal(analysed.first, '测试脑图共 4 条测试用例：通过 2 条，没有通过 1 条，没有执行 1 条。');
+    assert.equal((await deliver('delivery-left-out', { excluded: '合成：轮次用完' }, [])).first, '测试脑图共 4 条测试用例，1 条您要求不编译，这次编译了其中 3 条：通过 2 条，没有通过 1 条。');
     assert.deepEqual(analysed.causes, [['合成的命令在这个版本里没有。', 'model'], NOT_WRITTEN]);
     assert.deepEqual([1, 3].map((n) => analysed.rows[n].claims_by_program), [undefined, ['judged', 'cause', 'root_cause', 'remedy']]);
     assert.ok(analysed.rows[3].model_claims.cause.endsWith(STOPS.hub_refused), 'the note stays where the readers of delivery.json find it');
@@ -1050,6 +1053,75 @@ test('run31 unsuccessful volume uses the last authored plan even when its verifi
   const discovered = await run(h, await notes(NOTES), other, FINAL);
   assert.equal(discovered.code, 0, discovered.stderr);
   assert.deepEqual(JSON.parse(await readFile(join(other, 'delivery.json'), 'utf8')).unsent_runs, summary.unsent_runs);
+});
+
+// Another compile had the test environment, so the Hub made no job of the workbook, and the user went on without it. The report had the reason, and the plan that had been written was in none of its files.
+test('the plan of a case whose workbook the Hub never made a job of goes into the workbook of those that did not pass, with what the Hub said', async (t) => {
+  const STUCK = 'run_01ssssssssssssssssssssssss', PLAN3 = 'run_01tttttttttttttttttttttttt', plan3 = planRun(PLAN3, [CASES[1]], [CASES[0], CASES[2], CASES[3]], '99'), missing_facts = [{ fact: '合成：测试环境正被作业占用', next_action: '合成：等它结束' }];
+  const none: unknown[] = [{ plan_run: PLAN3 }], h = await hub(undefined, undefined, { [STUCK]: none }, { [PLAN3]: plan3 }, [WHOLE, FINAL, STUCK]); t.after(h.close);
+  none.length = 0;
+  const dir = await mkdtemp(join(tmpdir(), 'cc-no-job-')), put = async (name: string, value: unknown): Promise<void> => { await mkdir(dirname(join(dir, name)), { recursive: true }); await writeFile(join(dir, name), JSON.stringify(value)); };
+  await put('pipeline.json', { schema: 'compile-pipeline@1', plan_run: PLAN3, plan_dir: join(dir, 'plan-run'), open: PLAIN_OPEN, cases: [{ k: '01', autoid: CASES[1], plan: { index: '01', item: 'doc:01' }, stage: 'excluded', excluded: '测试执行没有发到设备（合成：测试环境正被作业占用）' }] });
+  await put('merge-1/open-merge.json', { schema: 'open-merge@1', plan_run: PLAN3, merge_run: STUCK, workbook: `src:${sha256(plan3.workbook)}`, xlsx: 'merge-1/case.xlsx', items: 1 });
+  await put('returns-1/index.json', { schema: 'device-returns@1', format: 3, run: STUCK, jobs: [{ outcome: 'not_dispatched', ended: 'done', rows: [], missing_facts }] });
+  const result = await run(h, await notes(NOTES), join(dir, 'delivery'), FINAL, undefined, ['--state', join(dir, 'pipeline.json')]);
+  assert.equal(result.code, 0, result.stderr);
+  const summary = JSON.parse(await readFile(join(dir, 'delivery', 'delivery.json'), 'utf8'));
+  assert.deepEqual(summary.unsent_runs, [{ run: STUCK, plan_run: PLAN3, sha256: sha256(plan3.workbook), items: [CASES[1]], missing_facts }]);
+  assert.deepEqual(summary.unsuccessful_volume.items.find((one: { autoid: string }) => one.autoid === CASES[1]), { autoid: CASES[1], plan_run: PLAN3, run: STUCK });
+  assert.deepEqual(await readFile(join(dir, 'delivery', 'unsuccessful_cases.xlsx')), Buffer.from(generateWorkbookSet(satisfiedRecipes({ run: plan3.record, result: plan3.result, submission: plan3.submission, contract, profile, inventory }), { merged: true })));
+  // Once its cases have gone to the devices in another run there is nothing to add.
+  await put('pipeline.json', { schema: 'compile-pipeline@1', plan_run: PLAN3, plan_dir: join(dir, 'plan-run'), open: PLAIN_OPEN, cases: [] });
+  await put('merge-1/open-merge.json', { schema: 'open-merge@1', plan_run: PLAN2, merge_run: STUCK, workbook: `src:${sha256(plan2.workbook)}`, xlsx: 'merge-1/case.xlsx', items: 2 });
+  assert.equal((await run(h, await notes(NOTES), join(dir, 'other'), FINAL, undefined, ['--state', join(dir, 'pipeline.json')])).code, 0);
+  assert.deepEqual(JSON.parse(await readFile(join(dir, 'other', 'delivery.json'), 'utf8')).unsent_runs, []);
+});
+
+/** The delivery of a compile whose last case never ran, for the Hub made no job of its workbooks: `kept` names them, oldest first, with what the Hub said of each. `left`: how the state says that the case is out. `before`: its run before the compile went on under a newer pack, with the analysis of that. */
+async function withoutJob(t: { after(fn: () => unknown): void }, kept: ReadonlyArray<{ run: string; plan_run: string; pause: string; missing_facts: unknown[] }>, left: Record<string, unknown>, before?: { verdict: string; analysis?: Record<string, unknown> }) {
+  const plans = kept.map((one) => planRun(one.plan_run, [CASES[3]], CASES.slice(0, 3), one.pause)), none = kept.map((one): unknown[] => [{ plan_run: one.plan_run }]);
+  const h = await hub(undefined, undefined, Object.fromEntries(kept.map((one, n) => [one.run, none[n]!])), Object.fromEntries(kept.map((one, n) => [one.plan_run, plans[n]!])), [WHOLE, FINAL, ...kept.map((one) => one.run)], false, [], 'none'); t.after(h.close);
+  for (const jobs of none) jobs.length = 0;
+  const dir = await mkdtemp(join(tmpdir(), 'cc-no-job-')), put = async (name: string, value: unknown): Promise<void> => { await mkdir(dirname(join(dir, name)), { recursive: true }); await writeFile(join(dir, name), JSON.stringify(value)); };
+  const c = (n: number, more: Record<string, unknown>) => ({ k: `0${n}`, autoid: CASES[n], title: `合成用例 ${n}`, plan: { index: `0${n}`, item: `doc:0${n}` }, recompose: { index: `0${n}`, item: `n/${n}` }, attempts: { recompose: 1, write: 1 }, audits: 0, ...more });
+  await put('pipeline.json', { schema: 'compile-pipeline@1', recompose_run: RECOMPOSE, plan_run: kept.at(-1)!.plan_run, plan_dir: join(dir, 'plan-run'), open: PLAIN_OPEN, ...(before ? { plan_history: [{ run: PLAN1, dir: join(dir, 'old', 'plan-run') }], renewed: 1 } : { plan_history: [] }), cases: [c(0, { stage: 'ready' }), c(1, { stage: 'excluded', stopped: '合成', stop_kind: 'plan_refused', excluded: STOPS.plan_refused }), c(2, { stage: 'ready' }), c(3, { stage: 'excluded', ...left })] });
+  if (before) await put('old/returns-1/index.json', { schema: 'device-returns@1', format: 3, run: WHOLE, jobs: [{ outcome: 'effective', rows: [{ item: CASES[3], verdict: before.verdict }] }] });
+  if (before?.analysis) await put('old/notes/03.json', { round: 1, cases: { [CASES[3]!]: before.analysis } });
+  for (const [n, one] of kept.entries()) {
+    await put(`merge-${n + 1}/open-merge.json`, { schema: 'open-merge@1', plan_run: kept.at(-1)!.plan_run, batch_plan_run: one.plan_run, merge_run: one.run, workbook: `src:${sha256(plans[n]!.workbook)}`, xlsx: `merge-${n + 1}/case.xlsx`, items: 1 });
+    await put(`returns-${n + 1}/index.json`, { schema: 'device-returns@1', format: 3, run: one.run, jobs: [{ outcome: 'not_dispatched', ended: 'done', rows: [], missing_facts: one.missing_facts }] });
+  }
+  const made = await outputOf(() => main(['--hub', h.url, '--runs', `${WHOLE},${FINAL}`, '--recompose', RECOMPOSE, '--state', join(dir, 'pipeline.json'), '--out', join(dir, 'delivery'), '--open', PLAIN_OPEN], async () => TOKEN, () => new Date('2026-11-08T08:00:00Z'), { sourceCacheDirectory: false }));
+  assert.equal(made.code, 0, made.stderr || made.stdout);
+  const summary = JSON.parse(await readFile(join(dir, 'delivery', 'delivery.json'), 'utf8'));
+  return { summary, row: summary.cases.find((one: { autoid: string }) => one.autoid === CASES[3]), report: await readFile(join(dir, 'delivery', 'delivery_report.md'), 'utf8') };
+}
+const REFUSED = { run: 'run_01ssssssssssssssssssssssss', plan_run: 'run_01tttttttttttttttttttttttt', pause: '99', missing_facts: [{ fact: '合成：测试环境正被作业甲占用', next_action: '合成：等它结束' }] };
+
+test('a case whose workbook the Hub never made a job of is reported with what ended it, and no open point says that nothing was written', async (t) => {
+  // It was taken into the next workbook, of which the Hub gave no judgement: the environment had been busy the day before, and that is not why it is out.
+  const later = await withoutJob(t, [REFUSED], { stopped: '合成：没有检查结论', stop_kind: 'hub_unjudged', excluded: STOPS.hub_unjudged }), left = await withoutJob(t, [REFUSED], { excluded: '测试执行没有发到设备（合成：测试环境正被作业甲占用）' });
+  assert.ok(later.report.includes(stopCause('hub_unjudged')) && !later.report.includes(RECORDED_CAUSE.no_environment), later.report);
+  assert.ok(left.report.includes(RECORDED_CAUSE.no_environment), left.report);
+  for (const { summary, row } of [later, left]) {
+    assert.deepEqual([row.pending, row.reenter, row.disposition], [undefined, undefined, 'quarantined']);
+    assert.deepEqual([summary.unsent_runs.map((one: { run: string }) => one.run), summary.unsuccessful_volume.items.find((one: { autoid: string }) => one.autoid === CASES[3])], [[REFUSED.run], { autoid: CASES[3], plan_run: REFUSED.plan_run, run: REFUSED.run }], 'its plan and the words of the Hub stay');
+  }
+});
+
+// What an earlier plan of it had come to under the pack before is not why it is out, and that its plan did not pass the checks is untrue.
+test('a case that ran before a renewal and whose new workbook the Hub made no job of is reported with that, and not with what its run before had come to', async (t) => {
+  const left = { excluded: '测试执行没有发到设备（合成：测试环境正被作业甲占用）' }, analysis = { round: 1, judged: '合成：命令少写了一条', remedy: '合成：补上命令', root_cause: '自动化用例少写了一条命令。', attribution: 'producer_error' };
+  const failed = await withoutJob(t, [REFUSED], left, { verdict: 'fail', analysis }), passed = await withoutJob(t, [REFUSED], left, { verdict: 'pass' });
+  assert.deepEqual([failed, passed].map(({ report }) => report.split('\n').find((line) => line.startsWith(`| ${CASES[3]} |`))?.split(' | ').slice(2)), [[RECORDED_CAUSE.no_environment, '1 次，没有通过 |'], [RECORDED_CAUSE.no_environment, '1 次，都通过了 |']]);
+  for (const { row } of [failed, passed]) assert.deepEqual([row.pending, row.reenter, row.disposition], [undefined, undefined, 'quarantined']);
+});
+
+test('of the workbooks of one case that the Hub made no job of, the delivery records the last one, with what the Hub said of that', async (t) => {
+  const last = { run: 'run_01uuuuuuuuuuuuuuuuuuuuuuuu', plan_run: 'run_01vvvvvvvvvvvvvvvvvvvvvvvv', pause: '77', missing_facts: [{ fact: '合成：测试环境正被作业乙占用', next_action: '合成：等它结束' }] };
+  const { summary } = await withoutJob(t, [REFUSED, last], { excluded: '测试执行没有发到设备（合成：测试环境正被作业乙占用）' });
+  assert.deepEqual(summary.unsent_runs.map(({ run, plan_run, missing_facts }: typeof last) => ({ run, plan_run, missing_facts })), [{ run: last.run, plan_run: last.plan_run, missing_facts: last.missing_facts }]);
+  assert.deepEqual(summary.unsuccessful_volume.items.find((one: { autoid: string }) => one.autoid === CASES[3]), { autoid: CASES[3], plan_run: last.plan_run, run: last.run });
 });
 
 test('run31 unrecognized unrun cases return a named repair form and a nonzero status without inventing a round', async t => {

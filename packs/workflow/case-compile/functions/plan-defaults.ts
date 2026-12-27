@@ -61,6 +61,10 @@ const nodeOf = (locator: unknown, expected: readonly Expected[]): Expected | und
 const wordsOf = (locator: unknown, node: Expected): string => (isRecord(locator) && node.shared && word(locator.reference) ? node.cell.slice(...partOf(locator, node.cell) ?? [0]) : isRecord(locator) && Array.isArray(locator.span) ? (word(locator.reference) ? node.cell : node.text).slice(Number(locator.span[0]), Number(locator.span[1])) : node.text).trim();
 const nameOf = (one: Expected): string => `${one.atom ?? one.reference} (${JSON.stringify(one.text.length > 60 ? `${one.text.slice(0, 60)}...` : one.text)})`;
 const locatorOf = (one: Expected): Row => (one.atom === null ? { reference: one.reference } : { atom_id: one.atom });
+/** What the locator of a check can name. `needed`: it cannot be left out there. */
+const toName = (expected: readonly Expected[], needed = false): string => `The case has ${expected.map(nameOf).join(', ')}: write locator {"atom_id": "<id>"} with ${expected.length > 1 ? 'one of these ids' : `this id${needed ? '' : ', or leave it out'}`}`;
+/** The same for a case; null for one without an expected result. */
+export const expectedNames = (item: unknown, record: unknown, needed: boolean): string | null => { const expected = expectedOf(item, record); return expected.length ? toName(expected, needed) : null; };
 
 /** The slots of the recomposed record, each with the assertions of the expected result it stands for. */
 function slotsFrom(record: unknown, served: ReadonlyMap<Expected, string[]>, expected: readonly Expected[]): Array<{ slot: string; assertions: string[] }> {
@@ -86,7 +90,7 @@ export function withDefaults(draft: Row, item: unknown, record: unknown): { plan
   const only = expected.length === 1 ? expected[0]!.shared ? locatorOf(expected[0]!) : { reference: expected[0]!.reference } : undefined, served = new Map<Expected, string[]>(), plan: Row = { ...draft };
   const serves = (node: Expected | undefined, id: string): void => { if (node) served.set(node, [...(served.get(node) ?? []), id]); };
   // Without this the id of a step went on to the form of the record, which then missed a field that the writer is told to leave out.
-  const unnamed = (pointer: string, given?: unknown): void => { problems.push({ code: 'invalid_ir', pointer: `${pointer}/locator`, message: `${given === undefined ? 'this check does not say which expected result it serves' : isRecord(given) && word(given.reference) ? 'this locator names a cell of the source with several expected results, and not one of them' : `${JSON.stringify(given)} is no expected result of the case`}. The case has ${expected.map(nameOf).join(', ')}: write locator {"atom_id": "<id>"} with ${expected.length > 1 ? 'one of these ids' : 'this id, or leave it out'}` }); };
+  const unnamed = (pointer: string, given?: unknown): void => { problems.push({ code: 'invalid_ir', pointer: `${pointer}/locator`, message: `${given === undefined ? 'this check does not say which expected result it serves' : isRecord(given) && word(given.reference) ? 'this locator names a cell of the source with several expected results, and not one of them' : `${JSON.stringify(given)} is no expected result of the case`}. ${toName(expected)}` }); };
   /** A locator that has the id of a step, or the reference of a cell with several expected results and not which of them. */
   const isNone = (locator: unknown, node: Expected | undefined): boolean => node === undefined && isRecord(locator) && (word(locator.reference) ? expected.some((one) => one.shared && names(String(locator.reference), one.reference)) : word(locator.atom_id));
   const reason = (pointer: string, text: unknown, { min, max }: Row): void => { problems.push({ code: 'invalid_ir', pointer: `${pointer}/rationale`, message: `the text ${JSON.stringify(text)}${min === undefined ? '' : ` with a number from ${String(min)} to ${String(max)}`} does not stand in the expected result, so the check needs a rationale: one Chinese sentence that says why this text shows the expected result` }); };
@@ -149,6 +153,9 @@ export function withDefaults(draft: Row, item: unknown, record: unknown): { plan
 const WHOLE_HASH = /\b([0-9a-f]{12})[0-9a-f]{52}\b/g;
 /** A reference with each hash cut to twelve characters, which a locator may cite. */
 export const shortReference = (reference: string): string => reference.replace(WHOLE_HASH, '$1');
+const DIGEST = '[a-f0-9]{12}(?:[a-f0-9]{52})?(?![a-f0-9])', RECORD_NUMBER = new RegExp(`(?:run|usr|exe)_[a-z0-9]{26}\\b|(?:src|rec):${DIGEST}|tree:${DIGEST}(?:/(?:(?!tree:)[^\\s@])*@${DIGEST}|/[^\\s，；。]+)?`, 'gu');
+/** A text of the machine as one line that a person can read: the reports of a delivery carry no record numbers, whole or cut short. */
+export const plainWords = (text: string): string => text.replace(RECORD_NUMBER, '（对应记录见机器资料）').replace(/\s+/g, ' ').trim();
 /** Every locator of a draft with its reference cut short: 44 of them held 9,000 characters of one draft, most of it hashes. */
 const withShortReferences = (value: unknown): unknown => (Array.isArray(value) ? value.map(withShortReferences) : !isRecord(value) ? value
   : Object.fromEntries(Object.entries(value).map(([key, one]) => [key, /^(?:precondition_)?locator$/.test(key) && isRecord(one) && word(one.reference) ? { ...one, reference: shortReference(one.reference) } : withShortReferences(one)])));

@@ -314,12 +314,11 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
           }
           catalog = 'entries' in selected ? selected.entries : [];
           unread = 'missing' in selected ? selected.missing : undefined;
-          built = { ...raw, catalog, catalog_complete: 'entries' in selected, ...(unread === undefined ? {} : { catalog_missing: unread }) };
+          // Why the tree was not read: the selection of the Hub says it to people, in Chinese, and the one made here to the recomposer, in English.
+          built = { ...raw, catalog, catalog_complete: 'entries' in selected, ...(unread === undefined ? {} : { catalog_missing: unread, catalog_missing_english: unread }) };
         }
         const outcomes = await guarded(check, async () => {
           const subject = check.subject !== undefined ? await call(check.subject, built) : { item: item.id, label: item.label, location: item.location, fields: item.fields, slots: entry.slots, evidence: raw.evidence };
-          // Why the tree was not read: the selection of the Hub says it to people, in Chinese, and the one made here to the recomposer, in English.
-          if (unread !== undefined && isRecord(subject) && isRecord(subject.catalog)) subject.catalog.missing_english = unread;
           return await call(check.function, checkInput(check, subject, catalog));
         });
         for (const outcome of outcomes) result.outcomes.push({ check: check.id, item: entry.item, outcome });

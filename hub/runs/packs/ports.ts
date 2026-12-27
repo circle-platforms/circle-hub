@@ -6,8 +6,9 @@ import type { CallAuthority, LoadedWorkflow, PackCatalogPort, PackHandle, PackLi
 import {IntegrityError,withReadScope} from '../../records/api.ts';
 import type { Principal } from '../../records/api.ts';
 import type { ActiveProduct, PackRegistry } from './registry.ts';
-import type { PackVersionInfo, WorkflowDeclarations } from './types.ts';
+import type { PackDeclarations, PackVersionInfo, WorkflowDeclarations } from './types.ts';
 import { parsePackRef } from './versions.ts';
+import { PACK_ENGLISH } from '../../../contracts/src/sentences.ts';
 import { dispatchCountOf, repetitionSummary } from '../engine/repetition.ts';
 
 /**
@@ -94,12 +95,17 @@ async function productHandle(registry: PackRegistry, active: ActiveProduct): Pro
   return { ...opened.handle, kind: 'product', product: structuredClone(active.product) };
 }
 
+/** Whether this version of a skill is the installed one, by its installation record. Its files are checked where it is opened to be used. */
+async function isInstalled(registry: PackRegistry, info: Pick<PackVersionInfo, 'id' | 'digest'>): Promise<boolean> {
+  return (await registry.installedVersions([info.id])).some((pinned) => pinned.digest === info.digest);
+}
+
 export function createPacksPort(registry: PackRegistry): PacksPort {
   return {
     async pack(ref: string): Promise<PackHandle | null> {
       const info = await registry.resolve(ref);
       if (info === null) return null;
-      if(info.kind==='skill'&&!(await registry.installedSkills()).some(p=>p.info.digest===info.digest))return null;
+      if(info.kind==='skill'&&!(await isInstalled(registry,info)))return null;
       if (info.kind === 'product' && !(await registry.isActive(info.id))) return null;
       return (await registry.open(info.digest))?.handle ?? null;
     },
@@ -129,8 +135,7 @@ export function createPacksPort(registry: PackRegistry): PacksPort {
       const active = await registry.activeProducts();
       if (account.role === 'admin') return new Set(active.map((a) => a.product.id));
       const out = new Set<string>();
-      for (const id of await registry.packsFor(account.id)) {
-        const info = await registry.latestVersion(id);
+      for (const info of await Promise.all((await registry.packsFor(account.id)).map((id) => registry.latestVersion(id)))) {
         if (info === null || info.kind !== 'workflow') continue;
         const raw = await declarationsOrNull(registry, info.digest);
         if (raw === null) continue;
@@ -155,7 +160,50 @@ async function declarationsOrNull(registry: PackRegistry, digest: string) {
   }
 }
 
-export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
+/** A version that an account may use, and what it declares to run: null for a skill that declares nothing to run. */
+interface ListedVersion { info: PackVersionInfo; method: WorkflowDeclarations | null }
+export type ListedName = Pick<PackVersionInfo, 'space' | 'id' | 'version' | 'kind' | 'title'>;
+
+const methodOf = (declarations: PackDeclarations | null): WorkflowDeclarations | null =>
+  declarations?.kind === 'skill' ? declarations.method : declarations?.kind === 'workflow' ? declarations : null;
+
+const has = (info: PackVersionInfo, path: string): boolean => info.manifest.files.some((file) => file.path === path);
+/** Whether a version declares something to run: its manifest says so, and no file of it is read for that. */
+const declaresMethod = (info: PackVersionInfo): boolean => info.kind === 'workflow' || has(info, 'workflow.json');
+
+function once<T>(load: () => Promise<T>): () => Promise<T> {
+  let value: Promise<T> | undefined;
+  return () => (value ??= load());
+}
+
+export function createWorkflowStore(registry: PackRegistry): WorkflowStore & { names(user: Principal): Promise<ListedName[]> } {
+  /** The team versions the account may use, of every pack or of one id. Both are found the same way, so one pack has the entry the whole list has. */
+  const teamVersions = async (account: Principal, pack?: string): Promise<ListedVersion[]> => {
+    const only = pack === undefined ? undefined : [pack];
+    const installed = await registry.installedVersions(only);
+    const ids = [...new Set([...(await registry.packsFor(account.id, only)), ...installed.map((info) => info.id)])];
+    const out: ListedVersion[] = [];
+    for (const info of await Promise.all(ids.map(async (id) => installed.find((pinned) => pinned.id === id) ?? await registry.latestVersion(id)))) {
+      if (info === null || info.kind !== 'workflow' && info.kind !== 'skill') continue;
+      // The declarations are read once in a process: for what they declare to run, and with them the registry learns the English of the texts.
+      if (!declaresMethod(info) && !has(info, PACK_ENGLISH)) { out.push({ info, method: null }); continue; }
+      const declarations = await declarationsOrNull(registry, info.digest);
+      if (declarations === null) continue;
+      const method = methodOf(declarations);
+      if (method !== null || info.kind === 'skill') out.push({ info, method });
+    }
+    return out;
+  };
+  /** The newest version in use of each personal pack the account may use, its own and those it was granted. */
+  const personalVersions = async (account: Principal, pack?: string): Promise<PackVersionInfo[]> => {
+    const seen = new Set<string>();
+    return (await registry.personal?.list(account, pack) ?? []).filter((info) => {
+      const key = info.owner + '/' + info.id;
+      if (info.withdrawn || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
   const load = async (info: PackVersionInfo): Promise<LoadedWorkflow | null> => {
     if (info.kind !== 'workflow' && info.kind !== 'skill') return null;
     const opened = info.space&&info.space!=='team'?await registry.personal?.open(info.space,info.digest):await registry.open(info.digest);
@@ -192,7 +240,7 @@ export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
       if (!assigned && authority?.pack !== parsed.id) return null;
       const info = await registry.resolve(ref);
       if (info === null || (!assigned && info.kind !== 'workflow')) return null;
-      return info.kind==='skill'&&!(await registry.installedSkills()).some(p=>p.info.digest===info.digest) ? null : load(info);
+      return info.kind==='skill'&&!(await isInstalled(registry,info)) ? null : load(info);
      });
     },
     async skillForTools(user: Principal, ref: string) {
@@ -200,25 +248,27 @@ export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
       const parsed = parsePackRef(ref);
       if (account === null || parsed?.version == null || !(await registry.canUse(account.id, parsed.id))) return null;
       const info = await registry.resolve(ref);
-      if (info === null || info.kind !== 'skill' || !(await registry.installedSkills()).some(p => p.info.digest === info.digest)) return null;
+      if (info === null || info.kind !== 'skill' || !(await isInstalled(registry, info))) return null;
       const opened = await registry.open(info.digest);
       return opened === null ? null : { pack: opened.handle, manifest: structuredClone(info.manifest) };
     },
     async absence(user: Principal, ref: string, space?:string): Promise<WorkflowAbsence | null> {
       if(space&&space!=='team'){const parsed=parsePackRef(ref);if(!parsed||!await registry.personal?.mayUse(user,space,parsed.id))return 'unassigned';const rows=await registry.personal!.versions(space,parsed.id);const hit=rows.find(v=>!parsed.version||v.version===parsed.version);return !hit?'unknown':hit.withdrawn?'withdrawn':null;}
-      const account = await registry.account(user);
-      if (account === null) return 'disabled';
-      const parsed = parsePackRef(ref);
-      if (parsed === null) return 'unknown';
-      // Only the current published version of a team pack exists; explicit historical revocations stay `withdrawn` for read-only audit compatibility.
-      const current = await registry.latestVersion(parsed.id);
-      if (current === null || (parsed.version !== null && current.version !== parsed.version)) {
-        const probe = parsed.version === null ? parsed.id : ref;
-        return (await registry.hasRevoked?.(probe)) ? 'withdrawn' : 'unknown';
-      }
-      if (current.kind==='skill'&&!(await registry.installedSkills()).some(p=>p.info.digest===current.digest)) return 'uninstalled';
-      if (!(await registry.canUse(account.id, parsed.id))) return 'unassigned';
-      return null;
+      return withReadScope(async():Promise<WorkflowAbsence | null>=>{
+       const account = await registry.account(user);
+       if (account === null) return 'disabled';
+       const parsed = parsePackRef(ref);
+       if (parsed === null) return 'unknown';
+       // Only the current published version of a team pack exists; explicit historical revocations stay `withdrawn` for read-only audit compatibility.
+       const current = await registry.latestVersion(parsed.id);
+       if (current === null || (parsed.version !== null && current.version !== parsed.version)) {
+         const probe = parsed.version === null ? parsed.id : ref;
+         return (await registry.hasRevoked?.(probe)) ? 'withdrawn' : 'unknown';
+       }
+       if (current.kind==='skill'&&!(await isInstalled(registry,current))) return 'uninstalled';
+       if (!(await registry.canUse(account.id, parsed.id))) return 'unassigned';
+       return null;
+      });
     },
     async publicationOf(digest: string,space?:string): Promise<string | null> {return (space&&space!=='team'?await registry.personal?.byDigest(space,digest):await registry.byDigest(digest))?.record??null;},
     async ownerOf(digest: string,space?:string): Promise<string | null> {
@@ -228,27 +278,27 @@ export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
       const info = (space&&space!=='team'?await registry.personal?.byDigest(space,digest):await registry.byDigest(digest))??null;
       return info === null ? null : load(info);
     },
-    summaries(user: Principal): Promise<PackSummary[]> {
+    summaries(user: Principal, pack?: string): Promise<PackSummary[]> {
      return withReadScope(async()=>{
       const account = await registry.account(user);
       if (account === null) return [];
-      const active = await registry.activeProducts();
+      const active = once(() => registry.activeProducts());
+      // A personal pack is told of the product lines its reader may read, no others.
+      const readable = once(async () => { const ids = await createPacksPort(registry).readableProducts(account); return (await active()).filter((product) => ids.has(product.product.id)); });
+      const entry = async ({ info, method }: ListedVersion, products: () => Promise<ActiveProduct[]>): Promise<PackSummary> => (method === null ? skillSummary(info) : packSummary(info, method, boundProducts(method, await products())));
       const out: PackSummary[] = [];
-      const skills=await registry.installedSkills();
-      for (const id of [...new Set([...(await registry.packsFor(account.id)),...skills.map(p=>p.info.id)])]) {
-        const installed=skills.find(p=>p.info.id===id);
-        const info = installed?.info ?? await registry.latestVersion(id);
-        if (info === null || info.kind !== 'workflow' && info.kind !== 'skill') continue;
-        const raw = await declarationsOrNull(registry, info.digest);
-        if (raw === null) continue;
-        const declarations=raw?.kind==='skill'?raw.method:raw;
-        if (declarations?.kind !== 'workflow') {if(info.kind==='skill')out.push(skillSummary(info));continue;}
-        out.push(packSummary(info, declarations, boundProducts(declarations, active)));
+      for (const version of await teamVersions(account, pack)) out.push(await entry(version, active));
+      for (const info of await personalVersions(account, pack)) {
+        const method = declaresMethod(info) ? methodOf(await registry.personal!.declarations(info.space!, info.digest)) : null;
+        if (method !== null || info.kind === 'skill') out.push(await entry({ info, method }, readable));
       }
-      const readable=await createPacksPort(registry).readableProducts(account);
-      const personalActive=active.filter(product=>readable.has(product.product.id));
-      const personalIds=new Set<string>();for(const info of await registry.personal?.list(account)??[]){const key=info.owner+'/'+info.id;if(info.withdrawn||personalIds.has(key))continue;personalIds.add(key);const opened=await registry.personal!.open(info.space!,info.digest);const method=opened?.declarations.kind==='skill'?opened.declarations.method:opened?.declarations;if(method?.kind==='workflow')out.push(packSummary(info,method,boundProducts(method,personalActive)));else if(info.kind==='skill')out.push(skillSummary(info));}
       return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+     });
+    },
+    names(user: Principal): Promise<ListedName[]> {
+     return withReadScope(async () => {
+      const account = await registry.account(user);
+      return account === null ? [] : [...(await teamVersions(account)).map(({ info }) => info), ...(await personalVersions(account))];
      });
     },
   };
@@ -295,19 +345,19 @@ export function createPackCatalog(registry: PackRegistry): PackCatalogPort {
         const out: PackListing[] = [];
         const packs=await registry.listPacks(),ids=packs.filter(pack=>pack.kind==='workflow').map(pack=>pack.id);
         const assignments=registry.usersOfMany?await registry.usersOfMany(ids):new Map(await Promise.all(ids.map(async id=>[id,await registry.usersOf(id)] as const)));
-        const installed=packs.some(pack=>pack.kind==='skill')?await registry.installedSkills():[];
+        const installed=packs.some(pack=>pack.kind==='skill')?await registry.installedVersions():[];
         for (const pack of packs) {
           const assigned = pack.kind === 'workflow' ? assignments.get(pack.id)??[] : [];
           // A product pack is active in the version it is used in: the latest that is not withdrawn.
-          for (const version of pack.versions) out.push(listing(version, pack.kind==='skill'?installed.some(p=>p.info.digest===version.digest):pack.active && version.version === pack.latest, assigned));
+          for (const version of pack.versions) out.push(listing(version, pack.kind==='skill'?installed.some(info=>info.digest===version.digest):pack.active && version.version === pack.latest, assigned));
         }
         for(const info of await registry.personal?.list(account)??[])out.push(listing(info,!info.withdrawn));
         return out;
       }
       const out: PackListing[] = [];
-      const assigned=await registry.packsFor(account.id),skills=await registry.installedSkills();
-      const ids=[...new Set([...assigned,...skills.map(p=>p.info.id)])];
-      const infos=await Promise.all(ids.map(async id=>skills.find(p=>p.info.id===id)?.info??await registry.latestVersion(id)));
+      const assigned=await registry.packsFor(account.id),skills=await registry.installedVersions();
+      const ids=[...new Set([...assigned,...skills.map(info=>info.id)])];
+      const infos=await Promise.all(ids.map(async id=>skills.find(info=>info.id===id)??await registry.latestVersion(id)));
       for(const info of infos)if(info!==null&&(info.kind==='workflow'||info.kind==='skill'))out.push(listing(info,info.kind==='skill'));
       for(const info of await registry.personal?.list(account)??[])out.push(listing(info,!info.withdrawn));
       return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

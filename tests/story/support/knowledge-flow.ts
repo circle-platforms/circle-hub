@@ -10,6 +10,7 @@
 // A commit that does not have a tool or a workflow does not break the loading of this file: the repository files are looked up when a
 // scene is opened, and what is missing is named then, in the failure of the test that needed it. Every name, address and text is
 // invented; nothing outside the machine is reached.
+import '../../../hub/testing/own-folder.ts';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -163,11 +164,6 @@ export interface LocalReading {
   normalized: Buffer | null;
 }
 
-export interface WorkspaceScan {
-  files: Array<{ relative_path: string; format: string; title?: string }>;
-  clues?: { defects: string[]; stories: string[]; products?: string[]; commands?: string[] };
-}
-
 async function mindmapTool(folder: LocalFolder, argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   const tool = repositoryFile('packs', 'skill', 'mindmap-format', 'tools', 'read-mindmap.ts');
   if (!existsSync(tool)) throw new Error('这个提交里没有读本地脑图的工具（packs/skill/mindmap-format/tools/read-mindmap.ts）');
@@ -191,18 +187,6 @@ export async function readLocalMindmap(folder: LocalFolder, source: string): Pro
   const reading = await readFile(join(folder.directory, out), 'utf8').then((text) => JSON.parse(text) as MindmapReading).catch(() => null);
   const normalized = await readFile(join(folder.directory, normalize)).catch(() => null);
   return { code: ran.code, said: ran.stdout + ran.stderr, reading, normalized };
-}
-
-/** Circle looks for mind maps in a folder below his project folder (the workspace folder). */
-export async function scanWorkspace(folder: LocalFolder, relative: string): Promise<{ code: number; said: string; scan: WorkspaceScan | null }> {
-  const ran = await mindmapTool(folder, ['workspace', '--workspace-path', relative]);
-  let scan: WorkspaceScan | null = null;
-  try {
-    scan = JSON.parse(ran.stdout.trim().split('\n').at(-1) ?? '') as WorkspaceScan;
-  } catch {
-    scan = null;
-  }
-  return { code: ran.code, said: ran.stdout + ran.stderr, scan };
 }
 
 /**
@@ -270,31 +254,12 @@ export async function openFlowScene(on: Pick<Cleanup, 'after'>, postgres: Tempor
   return { story, maintainer, other, admin, documents };
 }
 
-/** The five kinds of source a knowledge base can be built from, as the owner lists them. */
-export const FLOW_KINDS = [
-  { kind: 'mcp_platform', words: '直接用 MCP 系统里现有的内容和结构' },
-  { kind: 'rag', words: '建 RAG 知识库' },
-  { kind: 'plain_text', words: '是纯文本文档' },
-  { kind: 'circle_memory', words: '拿 Circle 的记忆来建' },
-  { kind: 'external_kb', words: '对接外部知识库' },
-] as const;
-export type FlowKind = (typeof FLOW_KINDS)[number]['kind'];
-
-/** What he fixes when he builds a base: where its content comes from, in which format and in what form it is kept for asking. */
-export function flowDefinition(kind: FlowKind, options: { id: string; maintainer: string; references: string[]; visibility?: 'personal' | 'public' }): Record<string, unknown> {
-  const base = { schema: 'knowledge-flow@1', id: options.id, title: '合成知识库 ' + options.id, maintainer: options.maintainer, visibility: options.visibility ?? 'personal' };
-  switch (kind) {
-    case 'plain_text':
-      return { ...base, source: { kind, source_refs: options.references }, format: 'plain_text', index_mode: 'full_text' };
-    case 'rag':
-      return { ...base, source: { kind, source_refs: options.references, splitter: { strategy: 'markdown_heading', chunk_size: 512, chunk_overlap: 64 }, embedding_model: 'synthetic-embedding-1', dimensions: 4 }, format: 'markdown', index_mode: 'vector_chunks' };
-    case 'circle_memory':
-      return { ...base, source: { kind, memory_scopes: ['project'], snapshot_ref: options.references[0] }, format: 'plain_text', index_mode: 'full_text' };
-    case 'mcp_platform':
-      return { ...base, source: { kind, platform: 'doc_server', locators: ['manual:file:spec/proxy-limits.md'] }, format: 'markdown', index_mode: 'direct_on_demand' };
-    case 'external_kb':
-      return { ...base, source: { kind, resource_id: 'synthetic-kb', collection: 'faq' }, format: 'json', index_mode: 'direct_on_demand' };
-  }
+/** What he fixes when he builds a base from plain-text documents: where its content comes from, in which format and in what form it is kept for asking. */
+export function flowDefinition(options: { id: string; maintainer: string; references: string[]; visibility?: 'personal' | 'public' }): Record<string, unknown> {
+  return {
+    schema: 'knowledge-flow@1', id: options.id, title: '合成知识库 ' + options.id, maintainer: options.maintainer, visibility: options.visibility ?? 'personal',
+    source: { kind: 'plain_text', source_refs: options.references }, format: 'plain_text', index_mode: 'full_text',
+  };
 }
 
 /** He builds a knowledge base: the definition is uploaded and handed to the knowledge-flow workflow, with the documents it rests on bound beside it. */

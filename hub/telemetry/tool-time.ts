@@ -13,3 +13,10 @@ export function toolLocalMinute(value: string): string {
   if (!Number.isFinite(d.getTime())) return value;
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}（${toolZoneOf(d)}）`;
 }
+
+/** The same moment in a sentence for a model, with its year. */
+export function toolLocalMinuteEnglish(value: string): string {
+  const d = new Date(value);
+  if (!Number.isFinite(d.getTime())) return value;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())} (${toolZoneOf(d)})`;
+}

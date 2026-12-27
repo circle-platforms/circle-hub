@@ -2,23 +2,27 @@
 //
 // Run: TZ=UTC node --test tests/story/step-12-flow-large.test.ts
 import assert from 'node:assert/strict';
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
-import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
-import { all, bed, json } from './support/flow-bed.ts';
+import { COMPILE_SKIP, autoids, closeCompileBed, openCompileBed, standardCases, type CompileBed } from './support/compile.ts';
 import { runCompileFlow } from './support/flow.ts';
 import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts';
 
 const skip = COMPILE_SKIP;
+const json = (path: string): any => JSON.parse(readFileSync(path, 'utf8'));
+// The size of a batch is the subject here, so the bed is not the one of support/flow-bed.ts, whose batches are small: it has the pack as it is published.
+let bed: CompileBed;
+before(async () => { if (!skip) bed = await openCompileBed(); }, { timeout: 300_000 });
+after(closeCompileBed);
 
 test('S12 整条流程：用例重组的结果有几十 MB、脚本编写运行带给各条用例的重组记录超过 8 MiB，每一批的脚本合并照常核对，全部交付', { skip, timeout: 1_500_000 }, async () => {
   const size = DISPATCH.batch_items, count = size + 2, ids = autoids(count);
   const ran = await runCompileFlow(bed, { cases: standardCases(ids), width: count, weight: { record: 340_000, plan: 70_000 } });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
-  assert.deepEqual(ran.result.totals, all(count));
+  assert.deepEqual(ran.result.totals, { cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 });
   assertRuns(ran.runs, { batches: batchesOf(ran.folder), delivered: ids });
   assertLastIsDelivered(ran);
   // the sizes were reached: what the plan run hands its cases of the recomposition, and the recomposition result every plan names

@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "docx-format",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "skill",
   "title": "DOCX 文档格式",
   "description": "按原件结构读取 DOCX 文档正文段落，不承担工作角色判断",
@@ -50,6 +50,11 @@
       "path": "skill.json",
       "sha256": "5930524a4b87a45aec52ad6b970f31867b33e6f17fc56e86ad0b9e5dd0640db4",
       "size": 589
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "a48053e37af1989edba989cf376b3d3981f389941fff132111e0a176c2ad4fca",
+      "size": 6267
     }
   ]
 }

@@ -46,6 +46,18 @@ test('the same placeholder gives the same literal everywhere in a case, and text
   assert.deepEqual(expansionsInEnglish('00.json', [...expandText('{{name:9}} {{domain:5}} {{name:9}}').expansions]), ['00.json: {{name:9}} -> 9 characters', '00.json: {{domain:5}} -> 5 characters, 1 label of 5']);
 });
 
+test('the words of a source are no placeholder: a quote of a plan stays as it is, and so does a text beside it that stands in it', () => {
+  const quote = { reference: `src:${'a'.repeat(64)}`, text: 'the page puts a name for {{name}} and {{name:9}}' };
+  const plan = { quotes: [quote], steps: [{ args: ['set {{name:9}}'], precondition_source: quote }], expects: [{ text: 'a name for {{name}}', quote }, { text: 'was {{name:9}}', quote }] };
+  const { value, expansions } = expandValue(plan) as { value: any; expansions: unknown[] };
+  assert.deepEqual(value, { quotes: [quote], steps: [{ args: ['set aaaaaaaaa'], precondition_source: quote }], expects: [{ text: 'a name for {{name}}', quote }, { text: 'was aaaaaaaaa', quote }] });
+  assert.equal(expansions.length, 2);
+  assert.throws(() => expandValue({ expects: [{ text: 'another {{name}}', quote }] }), /长度占位写法不对/, 'a text of the writer is refused as before');
+  // A name that stands in a quote is not put back into a placeholder, which would not be read as one there.
+  const long = 'a'.repeat(64), named = JSON.stringify({ steps: [{ args: [`set ${long}`], precondition_source: { ...quote, text: `set ${long}` } }] });
+  assert.equal(collapseJsonText(named), named);
+});
+
 test('a placeholder that cannot be met, or is written in another form, is refused rather than sent', () => {
   assert.throws(() => expandText('{{domain:10|www.example|com}}'), /补不出 10 字符的域名/);
   assert.throws(() => expandText(`{{domain:200|${'x'.repeat(64)}}}`), /有一段超过 63/);

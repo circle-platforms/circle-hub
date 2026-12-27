@@ -1,7 +1,7 @@
 ---
 name: plan-fault-reader
 description: Say whether the plan of a failed test case has a fault of its own, from its task file. Dispatched per case by compile-flow (workflows/compile-flow.js).
-tools: read_file, grep
+tools: read_file, ls, grep
 maxTurns: 40
 sessionPrompt: false
 omitInstructions: true

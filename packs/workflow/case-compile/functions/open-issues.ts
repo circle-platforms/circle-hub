@@ -19,8 +19,9 @@ export function disagreementsOf(record: unknown): Disagreement[] {
   return rows(within(record, 'open_issues')).flatMap((issue): Disagreement[] => {
     // A record made before recompose 1.5.12 can mark a function as not supported without the sentence that says so. Nothing had compared that mark with the specification.
     const [first, second] = sentencesOf(issue), specification = said(issue.source_ref) && said(issue.quote);
-    // A row that names no expected result, or a step, is about the one that the record is made for.
-    const expected = said(expectations.find((atom) => atom.id === issue.atom)?.text) || said(within(within(within(record, 'expected_results'), 'statement'), 'text'));
+    // A row that names no expected result, or a step, is about the one that the record is made for. That is the first where the recomposer names none, and then nothing says which of them it is: all are given.
+    const made = said(within(within(within(record, 'expected_results'), 'statement'), 'text')), all = expectations.map((atom) => said(atom.text)).filter(Boolean);
+    const expected = said(expectations.find((atom) => atom.id === issue.atom)?.text) || (made && made !== all[0] ? made : all.join('\n')) || made;
     return [...(first && second ? [{ sentences: [first, second] as const }] : []), ...(specification && expected ? [{ expected, specification, ...(issue.specification_unsupported === true ? { unsupported: true as const } : {}) }] : [])];
   });
 }

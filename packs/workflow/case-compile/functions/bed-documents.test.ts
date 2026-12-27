@@ -1,9 +1,10 @@
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { sameDocuments } from './bed-documents.ts';
+import { documentsRead, sameDocuments } from './bed-documents.ts';
 
 /** The two documents of an executor of this release, in the fields that a real one has. */
 const documents = (n: number) => ({
@@ -28,4 +29,7 @@ test('a revision of the documents of an executor that has other digests and rele
   assert.equal(await changed('effect', ({ contract }) => { contract.effects.cli.budget = 2; }), false);
   assert.equal(await changed('limit', ({ profile }) => { profile.job_seconds = 10_800; }), false);
   assert.equal(await sameDocuments(before, await write('missing', { contract: documents(2).contract })), false);
+  // That is no word against them: whoever keeps the answer asks whether they could be read.
+  await writeFile(join(await write('torn', documents(2)), 'sources', 'contract.json'), '{');
+  assert.deepEqual(await Promise.all(['before', 'missing', 'torn'].map((dir) => documentsRead(join(root, dir)))), [true, false, false]);
 });

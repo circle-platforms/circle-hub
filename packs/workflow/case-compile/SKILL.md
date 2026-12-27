@@ -8,7 +8,7 @@ description: Compile a test mind map into an automated test workbook and deliver
 ## Terms
 
 - **skill directory**: Installed `case-compile` path under home `skills`.
-- **work directory**: Relative folder for `scope.md`, run snapshots, plans, returns, and delivery outputs.
+- **work directory**: The directory the session runs in. `compile-flow` reads and writes there and nowhere else.
 - **booking**: `test-bed` reservation for exclusive access to a test environment (`测试环境`).
 - **test execution**: Running a submitted workbook on the booked test environment through Hub (`测试执行`).
 
@@ -32,7 +32,7 @@ Book the full test environment via `test-bed` with the complete device list (reu
 
 ## 2. Starting the workflow
 
-Start once for the entire selection, which remains one compile. Circle sets how many subagents work at once. The workflow merges plans and runs device batches within the compile. Report the final delivery. When it combines several executed workbooks, only the source workbooks were tested. See `tools/scopes.md` for the source records and how earlier compiles with recorded scopes resume.
+Start once for the entire selection, which remains one compile. The workflow merges plans and runs device batches within the compile. When it combines several executed workbooks, only the source workbooks were tested. See `tools/scopes.md` for the source records and how earlier compiles with recorded scopes resume.
 
 ```text
 workflow({"name":"case-compile:compile-flow","args":{"skill":"<skill directory>","subject":"agile:mindmap:<doc id>"}})
@@ -42,16 +42,16 @@ Only `subject` (or `src:`) is required; the opener derives `booking`, `build`, `
 
 Pass `booking_acquired:true` only when this compile created the booking (kept across rework, auto-released on full delivery or empty exit with release noted in reply; user bookings are never auto-released). Optional args: `autoid`/`scope`/`exclude`, `spec`, `keep_booking`, `release_booking`, `model`. Runs in background; read `Result` on completion. Read `tools/restart.md` for a restart or booking release.
 
-If the mind map cites a requirement ID, check `manual:spec-list:configured` via `source-read`, read candidate `manual:file:<path>`, match the header ID, write `spec.json` (`[{"file":"manual:file:<path>","requirement":"<id>","spec_quote":"<spec line>","subject_quote":"<mindmap segment>"}]`, up to 3), and pass `spec: "spec.json"`; omit if unmatched.
+Bind the specifications that the user named by path: write `spec.json` (`[{"file":"manual:file:<path>"}]`, up to 3) and pass `spec: "spec.json"`; `"none"` binds none. Without `spec` the workflow looks for them by requirement numbers in the map's title and `scope.md`, even one the user took back or refused, then by title; its `reply` names those it bound. `manual:spec-list` is long; don't read it. A compile that has begun keeps its own; another choice takes a new work directory.
 
 Omit `contract`/`inventory`/`profile` normally (derived from booking). A start takes up a newer contract or profile that says something new (`tools/restart.md`). After a document mismatch or an incomplete registration don't start again before an administrator has acted: `detail` of the result has the document or the command for them.
 
-The model judges every plan: a program checks its commands against the command tree, and an independent auditor (`case-fidelity`) looks at whether it tests what the author asks for. Plumb and Jev are not used any more. Leave `judge` out: its one value is `model`. A compile that Plumb or Jev judged goes on with the model. Client expands stdin keys; don't touch keys.
+The model judges every plan: a program checks its commands against the command tree, and an independent auditor (`case-fidelity`) looks at whether it tests what the author asks for. Leave `judge` out: its one value is `model`. A compile that Plumb or Jev judged goes on with the model. Client expands stdin keys; don't touch keys.
 
 ## 3. Handling results
 
 - `needs_decision`: Present `question` and `options[].label` verbatim without choosing; restart with chosen `booking`/`product` per `pass_back` keeping other args unchanged.
-- `stopped`: Report `reason` verbatim and keep the recorded results. `reason` is written for the user; `detail` has the words of the tool, the client or the model service, for you and for a maintainer. `next`, here or beside `reply`, says what is left for you to do or what the next launch needs.
+- `stopped`: Report `reason` verbatim and keep the recorded results. `reason` is written for the user; `detail` has the words of the tool, the client or the model service, for you and for a maintainer. `next`, here or beside `reply`, says what is left for you to do or what the next launch needs. The user hears `reason` alone, also when asking why it stopped, and none of `kind`, exit codes, run ids or state files such as `pipeline.json`.
 - `done`: Send `reply` verbatim (counts, Excel path, one sentence of root cause per case that did not pass, report path, booking result) without extra tables or per-case repeats; include the `reviewed` notes. Empty `delivery` means that nothing could be delivered, and `reply` says how each case ended; the own words of the tool, the Hub or the model that stopped a case are in `excluded[].said` (with a delivery, also in `stopped` of the case in `delivery.json`).
 
 Outside `needs_decision`, don't call `question`; subagents don't ask either—they look up what they can, decide the rest, and record decisions.
@@ -64,5 +64,5 @@ Outside `needs_decision`, don't call `question`; subagents don't ask either—th
 - Separate two per-case limits: (1) execution rework rounds (at most 3, code-enforced); (2) delivery verification distinct-plan budget (at most 3 distinct plan contents; re-runs don't count). Record unresolvable conflicts with the manual or a bound specification as `author_conflict` per `tools/delivery.md`. When runner contract lacks specs, report Hub's named missing facts (don't call unrecorded notes "Hub-named"). Hub acceptance doesn't prove full correctness.
 
 <reply_template>
-给用户看的文字：没有通过的用例，每条只写编号、标题和一句根本原因，用 `reply` 里的原句，不补次数、步骤、引文和下一步。通过的只写条数。原因是模型的判断，这句话对全部用例只说一次。内部引用、工具参数只进机读部分。
+Chinese, as `reply`: id, title, cause of each not passed; count of the rest. Once: a model judged the causes.
 </reply_template>

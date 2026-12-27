@@ -1,0 +1,6 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "客户端本地工具围绕 Hub 运行要做的事：取运行导出、分文件提交。工作流内嵌使用，不判断内容": "Does the work that the local tools of a client have around a Hub run: gets the export of the run and submits the results file by file. Workflows embed this pack. It does not judge content"
+  }
+}

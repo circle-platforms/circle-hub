@@ -5,7 +5,8 @@ import { changeLine, renderAnalystTask, renderPlanFaultTask, type AnalysedRun, t
 import type { CompileBriefV1 } from './authoring-brief.ts';
 import { buildFailurePacket, evidenceOf } from './failure-packet.ts';
 import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
-import { extractCaseDeviceEvidence, parsePriorPlanSnapshot, type PriorRoundRecord } from './rework-history.ts';
+import { lastRoundLines } from './last-round.ts';
+import { extractCaseDeviceEvidence, MISSING_STEP_NOT_FOUND_MSG, parsePriorPlanSnapshot, PRINTED_NOTHING_MSG, type PriorRoundRecord } from './rework-history.ts';
 
 const ITEM = 'doc-1:c-1', CASE = '990000000000000007', DIR = 'round/returns-1/j', LOG = `${DIR}/log.txt`;
 interface Step { call: string; line: string; reply: string[]; at: number; checks?: Array<{ text: string; fails?: true }>; session?: string; script?: string; cleanup?: true }
@@ -112,9 +113,70 @@ test('a check that was given the reply to an earlier command says so in place of
 const READ_LOG = (line: string, reply: string[], at: number): Step => ({ call: 'host1.shell', line, reply, at });
 test('of a session that came back without its beginning, the rest of the output it begins in stands at its step, and the steps before have none', () => {
   const run = ran([READ_LOG('cat /tmp/one.log', ['one 1'], 1), READ_LOG('cat /tmp/two.log', ['two 1', 'two 2', 'two 3', 'two 4'], 2), READ_LOG('cat /tmp/three.log', ['three 1'], 3), READ], { sessions: ({ 'host1.txt': text = '', ...rest }) => ({ ...rest, 'host1.txt': `(900 characters before this line are left out)\r\n${text.slice(text.indexOf('two 3'))}` }) }), { text } = told(run);
-  assert.match(text, /^2 {2}\d s {2}host1\.shell: cat \/tmp\/two\.log\n {4}The beginning of its output was not returned \(900 characters of host1 are left out\)\. The rest, in host1:\n {4}2 \| two 3\n {4}3 \| two 4\n3 {2}\d s {2}host1\.shell: cat \/tmp\/three\.log\n {4}In host1:\n {4}5 \| three 1$/m);
-  assert.match(text, /^No output is here for 1: device output for this step stands before the part of the session that was returned\.$/m);
-  assert.ok(!text.includes('characters before this line') && !text.includes('begins within the output'), text);
+  assert.match(text, /^2 {2}\d s {2}host1\.shell: cat \/tmp\/two\.log\n {4}The beginning of its output was not returned \(900 of about 1019 characters of host1 are left out\)\. The rest, in host1:\n {4}2 \| two 3\n {4}3 \| two 4\n3 {2}\d s {2}host1\.shell: cat \/tmp\/three\.log\n {4}In host1:\n {4}5 \| three 1$/m);
+  assert.match(text, /^1 {2}\d s {2}host1\.shell: cat \/tmp\/one\.log\n {4}The reply to step 1 is not in the record: host1 came back without its beginning \(900 of about 1019 characters are left out\)\. Whether it was carried out is not known\.\n2 /m);
+  assert.ok(!text.includes('characters before this line') && !text.includes('begins in the middle'), text);
+});
+
+const SET = (line: string, at: number): Step => ({ call: 'dut0.config', line, reply: [], at });
+// Matrix row 761 (2026-12-26). The device had refused the command of the last of these steps, and that was cut off. Under that step the task had the end of an earlier read of the next one as "the rest of its output", and of the others it said nothing where they stand: the analyst took it that the device had
+// carried out all of them.
+test('where the step behind the gap is one that is read again, the text at the beginning of the session is laid to none, and the steps before say behind the last of them that nobody knows what became of them', () => {
+  const end = ['w8  down', 'w9  down'], { text } = told(ran([SET('widget on "w1"', 1), SET('widget pool "p1"', 2), SET('widget start "w1"', 3), READ], { sessions: ({ 'dut0.txt': text = '' }) => ({ 'dut0.txt': ['(126350 characters before this line are left out)', ...end, text.slice(text.indexOf('DUT#show widget'))].join('\r\n') }) }));
+  assert.ok(text.includes(['1  0 s  dut0.config: widget on "w1"', '2  1 s  dut0.config: widget pool "p1"', '3  2 s  dut0.config: widget start "w1"',
+    '    The replies to steps 1 to 3 are not in the record: dut0 came back without its beginning (126350 of about 126465 characters are left out). Whether they were carried out is not known.',
+    '    The part of dut0 that was returned begins in the middle of an output, and it is not known which step that is of:', '    2 | w8  down', '    3 | w9  down', '4  8 s  dut0.enable: show widget', '    In dut0:', '    5 | name  state', ''].join('\n')), text);
+  assert.doesNotMatch(text, /The beginning of its output|No output is here/);
+  // The text gets little room, and what of it is not shown is named by its lines.
+  const long = told(ran([SET('widget on "w1"', 1), READ], { sessions: ({ 'dut0.txt': text = '' }) => ({ 'dut0.txt': ['(9 characters before this line are left out)', ...Array.from({ length: 300 }, (_, n) => `gadget ${n} is up`), text.slice(text.indexOf('DUT#show widget'))].join('\r\n') }) })).text;
+  assert.match(long, /which step that is of:\n(?: {4}\d+ \| gadget \d+ is up\n)+ {4}\.\.\. \(not shown: lines \d+-\d+\)\n(?: {4}\d+ \| gadget \d+ is up\n)+2 /);
+  assert.ok(named(long).filter((one) => one.said.startsWith('gadget')).length < 25);
+});
+
+test('a step without a reply says where it stands what is not known: those of one kind in a row once, behind the last of them, also over a wait, and one that printed nothing has no line', () => {
+  const steps = [SET('widget on "w1"', 1), SET('widget on "w2"', 2), { call: 'time.sleep', line: '', reply: [], at: 3 }, SET('widget on "w3"', 4), READ, SET('widget off "w1"', 10), READ_LOG('probe one', ['PONG'], 11), SET('widget off "w2"', 12), SET('widget off "w3"', 13)];
+  const run = ran(steps, { sessions: ({ 'dut0.txt': text = '', ...rest }) => ({ ...rest, 'dut0.txt': `(40 characters before this line are left out)\r\n${text.slice(text.indexOf('DUT#show widget')).replace(/DUT#widget off "w[23]"\r\n/g, '')}` }) }), lines = told(run).text.split('\n');
+  const at = (line: string): string => lines[lines.indexOf(line) + 1]!;
+  for (const [line, next] of [['1  0 s  dut0.config: widget on "w1"', '2  1 s  dut0.config: widget on "w2"'], ['3  2 s  wait', '4  3 s  dut0.config: widget on "w3"'], ['4  3 s  dut0.config: widget on "w3"', '    The replies to steps 1 to 4 are not in the record: dut0 came back without its beginning (40 of about 152 characters are left out). Whether they were carried out is not known.'],
+    ['6  9 s  dut0.config: widget off "w1"', '7  10 s  host1.shell: probe one'], ['9  12 s  dut0.config: widget off "w3"', '    Steps 8 and 9 are not found in dut0: what they printed, and whether they were carried out, is not known.']] as const) assert.equal(at(line), next, `${line}\n${lines.join('\n')}`);
+  assert.ok(lines.some((line) => line.includes('What a step printed stands here whole, and a step with nothing under it printed nothing, unless a line under it or under the last of several steps says what is not shown or not known;')));
+  // What an executor with a file for each step knows of one without a file, and a session that did not come back.
+  const said = (change: object): string => { const other = ran([SET('widget on "w1"', 1), READ]), [first] = other.record.deviceEvidence!.stepExcerpts; Object.assign(first!, { found: false, silent: undefined, rows: undefined, excerpt: undefined }, change); return told(other).text.split('\n').find((_, n, all) => all[n - 1] === '1  0 s  dut0.config: widget on "w1"')!; };
+  assert.deepEqual([said({ silent: true, missingNotice: PRINTED_NOTHING_MSG }), said({ sessionName: undefined, missingNotice: 'no session of dut0 was returned' }), said({ missingNotice: MISSING_STEP_NOT_FOUND_MSG })],
+    ['2  8 s  dut0.enable: show widget', '    The reply to step 1 is not in the record: no session of dut0 was returned. Whether it was carried out is not known.', '    Step 1 is not found in dut0: what it printed, and whether it was carried out, is not known.']);
+});
+
+// A writer took the end of an output for that of a step which the analyst was told nobody knows it of: the two had their lines from different code (2026-12-26).
+test('the next writer and the one who is asked for a fault of the plan have the words of the analyst for replies that are not in the record', () => {
+  const cut = (from: string) => ({ 'dut0.txt': text = '', ...rest }: Record<string, string>): Record<string, string> => ({ ...rest, 'dut0.txt': `(70 characters before this line are left out)\r\nw8  up\r\n${text.slice(text.indexOf(from))}` });
+  const steps = [SET('widget on "w1"', 1), READ_LOG('probe one', ['PONG'], 2), SET('widget on "w2"', 3), { ...READ, at: 4, checks: [{ text: 'name' }] }, SET('widget off "w1"', 10), READ, SET('widget off "w2"', 12)];
+  for (const [run, expected] of [
+    [ran(steps, { sessions: cut('DUT#show widget') }), [/^ {4}The reply to step 1 is not in the record: dut0 came back without its beginning \(70 of about \d+ characters are left out\)\. Whether it was carried out is not known\.$/, /^ {4}The reply to step 3 is not in the record: dut0 came back without its beginning\. Whether it was carried out is not known\.$/, /^ {4}The part of dut0 that was returned begins in the middle of an output, and it is not known which step that is of:$/]],
+    [ran([READ_LOG('probe one', ['one'], 1), READ_LOG('probe two', ['two 1', 'two 2'], 2), READ_LOG('probe three', ['three'], 3), READ], { sessions: ({ 'host1.txt': text = '', ...rest }) => ({ ...rest, 'host1.txt': `(80 characters before this line are left out)\r\n${text.slice(text.indexOf('two 2'))}` }) }), [/^ {4}The reply to step 1 is not in the record: host1 came back/, /^ {4}The beginning of its output was not returned \(80 of about \d+ characters of host1 are left out\)\. The rest, in host1:$/]],
+    [ran([READ_LOG('probe one', ['PONG'], 1), SET('widget on "w1"', 2), READ], { sessions: ({ 'dut0.txt': text = '' }) => ({ 'dut0.txt': text }) }), [/^ {4}The reply to step 1 is not in the record: no session of host1 was returned\. Whether it was carried out is not known\.$/]],
+    [ran([SET('widget on "w1"', 2), READ], { sessions: () => ({}) }), [/^ {4}The reply to step 1 is not in the record: no session was returned\. Whether it was carried out is not known\.$/, /^ {4}In log:$/]],
+    [ran([SET('widget on "w1"', 1), SET('show gadget', 2), READ], { sessions: ({ 'dut0.txt': text = '' }) => ({ 'dut0.txt': text.replace('DUT#show gadget', 'DUT#show gadget\r\ng1\r\nDUT#show gadget\r\ng2') }) }), [/^ {4}Its reply cannot be told apart\. Between those of the steps around it stands in dut0, its command 2 times:$/]],
+  ] as const) {
+    const said = (text: string): string[] => text.split('\n').filter((line) => /^ {4}(?!\d+ \||\||check |as at step |In (?!log))/.test(line)).map((line) => line.replaceAll('.txt', '')), analyst = said(told(run).text), texts = Object.fromEntries(Object.entries(run.sessions).map(([name, { text }]) => [name, text]));
+    assert.equal(analyst.length, expected.length, analyst.join('\n'));
+    for (const [n, pattern] of expected.entries()) assert.match(analyst[n]!, pattern);
+    assert.deepEqual(said(lastRoundLines({ record: run.record, log: run.log, sessions: texts }).join('\n')), analyst, 'the next writer');
+    assert.deepEqual(said(renderPlanFaultTask({ ...INPUT, run }, { lines: [], told: '## The run' }).text), analyst, 'the one who is asked for a fault');
+  }
+});
+
+test('of a step whose reply cannot be told apart is said how often its command stands there', () => {
+  const run = ran([SET('widget on "w1"', 1), READ, SET('widget off "w1"', 20)], { sessions: ({ 'dut0.txt': text = '' }) => { const read = text.slice(text.indexOf('DUT#show widget'), text.indexOf('DUT#widget off')); return { 'dut0.txt': text.replace(read, read.repeat(3)) }; } });
+  assert.match(told(run).text, /^2 {2}8 s {2}dut0\.enable: show widget\n {4}In log:/m, 'what the check read stands in the log');
+  run.log = run.log!.split('\n').filter((line) => !/Num \d+: .* in : $/.test(line)).join('\n');
+  assert.match(told(run).text, /^2 {2}8 s {2}dut0\.enable: show widget\n {4}Its reply cannot be told apart\. Between those of the steps around it stands in dut0, its command 3 times:$/m);
+});
+
+test('what a script printed stands at its step, and not the reason that the executor writes under a check of its own', () => {
+  const own = ['2026-01-02 08:00:03 #### Fail Num 9: fail to find 脚本正常结束 in: ', '2026-01-02 08:00:03 host1 上的 ask.py：脚本以退出码 1 结束'], error = ['Traceback (most recent call last):', 'ConnectionError'], ask = (checks: Step['checks']): Step => ({ call: 'host1.run', line: 'ask.py w1', reply: error, at: 3, checks });
+  const text = (checks: Step['checks']): string => told(ran([ask(checks), READ], { log: (lines) => lines.flatMap((line) => (line.includes('executes command: ask.py') ? [line, ...own] : [line])), sessions: ({ 'dut0.txt': dut = '' }) => ({ 'dut0.txt': dut, 'host1.txt': 'root@host1:~# ' }) })).text;
+  assert.match(text([{ text: 'ANSWER', fails: true }]), /^1 {2}0 s {2}host1\.run: ask\.py w1\n {4}In log:\n {4}\d+ \| ask\.py w1\n {4}\d+ \| Traceback \(most recent call last\):\n {4}\d+ \| ConnectionError\n {4}check "ANSWER": FAILED$/m);
+  assert.match(text([]), /^1 {2}0 s {2}host1\.run: ask\.py w1\n {4}In log:\n {4}\d+ \| host1 上的 ask\.py：脚本以退出码 1 结束$/m, 'where the log has nothing else, that');
 });
 
 test('steps whose replies cannot be told apart have what their session holds between the others, once', () => {
@@ -183,7 +245,7 @@ test('what the executor cleared stands behind the undo of the plan, and what it 
 test('a run whose plan cannot be read says so, and one whose sessions do not fit its plan', () => {
   const run = ran([READ]);
   assert.match(told({ ...run, record: { ...run.record, deviceEvidence: null } }).text, /The sessions do not fit this plan: what no line here shows of an output stands in the files named below\. A step has the number/);
-  assert.match(told(run).text, /What a step printed stands here whole, unless a line says what is not shown;/);
+  assert.match(told(run).text, /What a step printed stands here whole, and a step with nothing under it printed nothing, unless a line/);
   run.record.plan = null;
   assert.match(told(run).text, /^The plan of this run cannot be read here, so its steps are not told\.$/m);
 });
@@ -230,4 +292,10 @@ test('whoever is asked the last question on a plan has what the rules of the exe
   const fact = 'The executor makes the partition of a case before its first step.', input = { autoid: CASE, path: ['合成文档'], atoms: [], rulings: [], round: 2, limit: 3, brief: null, run: ran([{ call: 'dut0.cmd', line: 'show widget', reply: ['state down'], at: 1, checks: [{ text: 'state up', fails: true }] }]), rounds: [], logs: [], texts: 'round/analysis/00.texts', ofPlan: [], tried: [], said: [], specifications: [], left: [], before: [], files: [], workDir: '/work', scope: '', executorFacts: [fact] } as unknown as AnalystTaskInput;
   const { text } = renderPlanFaultTask(input, { lines: ['This plan ran once on this build. The run is told below.'], told: '## The run' });
   assert.ok(text.indexOf('## The run\n') > 0 && text.indexOf(`## What the rules of the executor say of it, word for word\n- ${fact}\n`) > text.indexOf('## The run\n'), text);
+});
+
+test('what the manual says of the commands of the case beneath other headings stands in the task of an analysis and in that of the last question, and nothing where there is none', () => {
+  const elsewhere = ['- show widget: tree:aaaaaaaaaaaa/manual/widgets@444444444444\n  部件创建后默认停用。'], section = `## What the manual says of the commands of this case beneath other headings\n${elsewhere[0]}\n`;
+  assert.ok(told(null, { elsewhere }).text.includes(section)); assert.ok(renderPlanFaultTask({ ...INPUT, run: null, elsewhere }, { lines: [], told: '' }).text.includes(section));
+  assert.ok(!told(null).text.includes('beneath other headings') && !told(null, { elsewhere: [] }).text.includes('beneath other headings'));
 });

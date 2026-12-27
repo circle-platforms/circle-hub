@@ -28,7 +28,7 @@ type Model = {
   vocabulary: Axis[];
   formatProposals: {
     references: { scheme: string; form: string; example?: string; note?: string }[];
-    protocolCodes: { code: string; when: string; fix: string; callErrorCategory: string | null }[];
+    protocolCodes: { code: string; when: string; fix: string; english: EnglishText; callErrorCategory: string | null }[];
     recordKinds: string[];
     packFiles: { path: string; content: string; elements: string[] }[];
     displayOrder: string[];
@@ -39,7 +39,9 @@ type Model = {
     sharedInterfaces?: unknown;
   };
 };
-type Codes = { codes: { code: string; interpreter: string; when: string; fix: string }[] };
+type Codes = { codes: { code: string; interpreter: string; when: string; fix: string; english: EnglishText }[] };
+/** What a registered code says to a model: when and fix beside it are what a person reads. */
+type EnglishText = { when: string; fix: string };
 type Tool = {
   name: string;
   title: string;
@@ -204,6 +206,11 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && !CONTROL.test(v);
+/** The English of a registered code: both texts, with Chinese only as the quoted name of something on a page. */
+function englishProblems(english: unknown, at: string): string[] {
+  const text = (v: unknown): boolean => isText(v) && !CJK.test(v.replace(/“[^”]*”/g, ''));
+  return isRecord(english) && text(english.when) && text(english.fix) ? [] : [`${at}: english must have when and fix in English`];
+}
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const pascal = (s: string): string => s.split('_').map((p) => p[0].toUpperCase() + p.slice(1)).join('');
 const upper = (s: string): string => s.toUpperCase();
@@ -308,6 +315,7 @@ export function validateInputs(model: unknown, codes: unknown): string[] {
       if (typeof c.code !== 'string' || !PROTOCOL_CODE.test(c.code)) p.push(`${at}: code ${JSON.stringify(c.code)} must be UPPER_SNAKE_CASE`);
       if (!isText(c.when) || !CJK.test(c.when)) p.push(`${at} (${String(c.code)}): when must be Chinese text`);
       if (!isText(c.fix) || !CJK.test(c.fix)) p.push(`${at} (${String(c.code)}): fix must be Chinese text`);
+      p.push(...englishProblems(c.english, `${at} (${String(c.code)})`));
       if (!Object.hasOwn(c, 'callErrorCategory') || c.callErrorCategory !== null && !callErrorCategories.has(c.callErrorCategory)) p.push(`${at} (${String(c.code)}): callErrorCategory must explicitly be null or a call_error_category value`);
       protocol.push(String(c.code));
     });
@@ -374,6 +382,7 @@ export function validateInputs(model: unknown, codes: unknown): string[] {
       else if (c.interpreter !== m[1]) p.push(`${at} (${c.code}): interpreter must be ${m[1]}, the middle segment of the code`);
       if (!isText(c.when) || !CJK.test(c.when)) p.push(`${at} (${String(c.code)}): when must be Chinese text`);
       if (!isText(c.fix) || !CJK.test(c.fix)) p.push(`${at} (${String(c.code)}): fix must be Chinese text`);
+      p.push(...englishProblems(c.english, `${at} (${String(c.code)})`));
       seen.push(String(c.code));
     });
     for (const d of duplicates(seen)) p.push(`${C}: code ${d} appears twice`);
@@ -540,16 +549,23 @@ function renderProtocol(model: Model, codes: Codes): string {
 } from './protocol-codes.ts';\n`);
   const f = model.formatProposals;
   out.push('export const PROTOCOL_CODES = {');
-  for (const c of f.protocolCodes) out.push(`  ${c.code}: { when: ${q(c.when)}, fix: ${q(c.fix)} },`);
-  out.push('} as const satisfies Record<ProtocolCode, { readonly when: string; readonly fix: string }>;\n');
+  for (const c of f.protocolCodes) out.push(`  ${c.code}: { when: ${q(c.when)}, fix: ${q(c.fix)}, english: { when: ${q(c.english.when)}, fix: ${q(c.english.fix)} } },`);
+  out.push('} as const satisfies Record<ProtocolCode, { readonly when: string; readonly fix: string; readonly english: { readonly when: string; readonly fix: string } }>;\n');
   out.push(`/** Formats caller-supplied facts and actions; never classifies a message or invents missing facts. */
 export function formatCallError(category: CallErrorCategory, fact: string, nextAction: string): string {
   const sentence = (text: string): string => text.trim().replace(/[。.!！?？]+$/u, '') + '。';
   return labelOf('call_error_category', category) + '：' + sentence(fact) + sentence(nextAction);
+}
+
+/** The same for a model: the category in the words of its code, the fact, then the next step where there is one. */
+export function formatCallErrorEnglish(category: CallErrorCategory, fact: string, nextAction = ''): string {
+  const sentence = (lead: string, text: string): string => (text.trim() === '' ? '' : ' ' + lead + text.trim() + (/[.!?…:]$|^“.*”$/su.test(text.trim()) ? '' : '.'));
+  const words = category.replaceAll('_', ' ');
+  return words[0]!.toUpperCase() + words.slice(1) + ':' + sentence('', fact) + sentence('Next: ', nextAction);
 }\n`);
   out.push('export const CORE_VIOLATION_CODES = {');
-  for (const c of codes.codes) out.push(`  ${q(c.code)}: { interpreter: ${q(c.interpreter)}, when: ${q(c.when)}, fix: ${q(c.fix)} },`);
-  out.push('} as const satisfies Record<CoreViolationCode, { readonly interpreter: string; readonly when: string; readonly fix: string }>;\n');
+  for (const c of codes.codes) out.push(`  ${q(c.code)}: { interpreter: ${q(c.interpreter)}, when: ${q(c.when)}, fix: ${q(c.fix)}, english: { when: ${q(c.english.when)}, fix: ${q(c.english.fix)} } },`);
+  out.push('} as const satisfies Record<CoreViolationCode, { readonly interpreter: string; readonly when: string; readonly fix: string; readonly english: { readonly when: string; readonly fix: string } }>;\n');
   out.push(`export const REFERENCE_FORMS = {${f.references.map((r) => `\n  ${r.scheme}: ${q(r.form)}`).join(',')}\n} as const;\n`);
   out.push(`export const DISPLAY_ORDER = [${f.displayOrder.map(q).join(', ')}] as const;\n`);
   return out.join('\n');

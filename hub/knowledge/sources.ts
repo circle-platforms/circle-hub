@@ -105,11 +105,13 @@ export class SourceLoader {
     return pending;
   }
 
-  read(id: string,slot?:string): Promise<ExternalLoad> {
+  /** `signal` is aborted once the caller has no use for this source; a read that ends without an answer after that is not kept. */
+  read(id: string,slot?:string,signal?:AbortSignal): Promise<ExternalLoad> {
     let pending = this.#reads.get(id);
     if (pending === undefined) {
-      pending = this.#read(id);
+      pending = this.#read(id,signal);
       this.#reads.set(id, pending);
+      if (signal !== undefined) void pending.then((load) => { if (!load.ok && signal.aborted) this.#reads.delete(id); }, () => {});
     }
     return pending;
   }
@@ -127,11 +129,11 @@ export class SourceLoader {
     const row=await this.#deps.records.get(id);if(row?.kind!=='action'||row.schema!=='read-manifest@1')return null;
     const parsed=ReadManifest.safeParse(row.body);return parsed.success&&parsed.data.principal===this.#by.id?parsed.data:null;
   }
-  async #read(id: string): Promise<ExternalLoad> {
+  async #read(id: string,signal?:AbortSignal): Promise<ExternalLoad> {
     this.readCount++;
     let result;
     try {
-      result = await this.#deps.external.read(id, { principal: this.#by, run: null, purpose: this.#purpose, variables:this.#deps.variables });
+      result = await this.#deps.external.read(id, { principal: this.#by, run: null, purpose: this.#purpose, variables:this.#deps.variables, ...(signal===undefined?{}:{signal}) });
     } catch (error) {
       // The port promises never to throw; a broken adapter is reported like a failed read.
       return { ok: false, id, reason: `读取失败（连接器出错：${describeError(error)}）` };

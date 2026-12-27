@@ -1,15 +1,16 @@
 import type {ClientDeclaration} from '../../contracts/src/spaces.ts';
-import {knowledgeMessage} from './capacity.ts';
+import {knowledgeEnglish,knowledgeMessage} from './capacity.ts';
 import {join} from 'node:path';
-import { KnowledgeError } from '../knowledge/api.ts';
-import type { ContributionLayer } from '../knowledge/api.ts';
+import { KnowledgeError, withinSpacePath } from '../knowledge/api.ts';
+import type { ContributionLayer, FlowSearchResult } from '../knowledge/api.ts';
 import { readFileSync } from 'node:fs';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { z } from 'zod';
 import { PROTOCOL_CODES, type ProtocolCode } from '../../contracts/generated/protocol.ts';
-import { SyncModeSchema, labelOf, type Acceptance, type CallResult, type KnowledgeSearchScope } from '../../contracts/generated/vocabulary.ts';
+import { SyncModeSchema, type Acceptance, type CallResult, type KnowledgeSearchScope } from '../../contracts/generated/vocabulary.ts';
 import { annotationsFor, type ToolAnnotations } from '../../contracts/src/annotations.ts';
 import { RunId, type ProtocolError } from '../../contracts/src/common.ts';
+import { countOf } from '../../contracts/src/english.ts';
 import type { PackSummary } from '../../contracts/src/run.ts';
 import { ExternalObjectId } from '../../contracts/src/reference.ts';
 import {
@@ -24,19 +25,20 @@ import {
   type ToolDefinition,
 } from '../../contracts/src/tools.ts';
 import type { ValidationResult } from '../../contracts/src/validation.ts';
-import type { CallContext, WorkflowStore } from '../ports.ts';
-import { findSubschema, localToolsOf, recordCopyParse, renderExpected } from '../runs/api.ts';
-import { IntegrityError, RecordsError, recordExistence, isSha256, decodeCursor, withReadScope, withRequestPermissions, type Principal } from '../records/api.ts';
-import { ParseLimitError, ParseSyntaxError, ParseEncodingError, ReferenceSyntaxError, UNAVAILABLE_MESSAGE, createDocumentCache, parseReference, resolveReference, sandboxReadDiagnostic, type ReaderIdentity, type Reference } from '../refs/api.ts';
+import type { CallContext, MissedPath, WorkflowStore } from '../ports.ts';
+import { checkTreesOnce, findSubschema, localToolsOf, recordCopyParse, renderShape } from '../runs/api.ts';
+import { IntegrityError, RecordsError, recordExistence, isSha256, decodeCursor, knowledgeTokens, withReadScope, withRequestPermissions, type Principal } from '../records/api.ts';
+import { ParseLimitError, ParseSyntaxError, ParseEncodingError, ReferenceSyntaxError, createDocumentCache, parseReference, resolveReference, sandboxReadDiagnostic, type ReaderIdentity, type Reference } from '../refs/api.ts';
 import { SandboxError } from '../rules/api.ts';
 import { step, type TraceReader } from '../telemetry/api.ts';
 import type { ServerDeps } from './api.ts';
-import { itemLabelOf } from './item-label.ts';
 import { clipNote, describeError, describeInternalError } from './notes.ts';
 import { recordReaderFor, sourceReaderFor } from './readers.ts';
-import { fixByRole, type CallerRole } from './fix-by-role.ts';
+import { adminFix } from './admin-fixes.ts';
+import { englishOf, forModel, said } from './for-model.ts';
+import { inEnglish } from './english/catalogue.ts';
 import { clientTokenFor } from './model-token.ts';
-import { modelReferencesText, fallbackText, pageCursorProblem, toolText, type TextContext } from './text.ts';
+import { FALLBACK_TEXT, modelReferencesText, pageCursorProblem, placesOf, searchedNote, toolText, type TextContext } from './text.ts';
 import { callStatus } from './call-status.ts';
 import { supplementsOf, versionNotices } from './version-notes.ts';
 import { BUNDLED_SKILL_SUMMARIES, findBundledSkill, isBundledSkillId } from './bundled-skills.ts';
@@ -44,7 +46,7 @@ import { observedCall, observedStep } from './observability.ts';
 import { cachedReadReply } from './read-replies.ts';
 import { recoverRead } from './recover-read.ts';
 import { escalateProtocolErrors } from './refusal-escalate.ts';
-import { absentPackFact, absentPackNext, unassignedPackFact, unassignedPackNext, uninstalledPackFact, uninstalledPackNext, withdrawnPackFact, withdrawnPackNext } from './pack-words.ts';
+import { packRefusal } from './pack-words.ts';
 import { base64Size, decodeBase64Strict, isMediaType, mediaTypeFor, mediaTypeIsAuthoritative, structureOfAsync as structureOf } from './upload.ts';
 
 export { describeError, describeInternalError } from './notes.ts';
@@ -58,7 +60,11 @@ export interface ServerCallContext extends CallContext {
   client?: () => Promise<ClientDeclaration | null>;
   /** The access token this call came with: its registered client, and whether it is itself a token handed to the model. */
   token?: { id: string; client: string | null; model: boolean };
-  /** The request preferred a minimal return (the HTTP header `Prefer: return=minimal`, RFC 7240): submit_result answers the item statuses in the place of the whole result. */
+  /**
+   * The request preferred a minimal return (the HTTP header `Prefer: return=minimal`, RFC 7240), which only a program does: submit_result
+   * answers the item statuses in the place of the whole result, and every answer keeps the Chinese texts, which the program shows to people,
+   * with the English beside them.
+   */
   returnMinimal?: boolean;
 }
 
@@ -97,15 +103,12 @@ export interface PublishedTool {
 
 type ToolName = 'list_task_packs' | 'upload_file' | 'start_run' | 'get_nodes' | 'resolve_reference' | 'submit_result';
 type Answer = Record<string, unknown>;
-/** A handler's answer and what its text may use besides it; `paging` is set for every tool by callTool. */
+/** A handler's answer and what its text may use besides it. */
 interface Reply {
   answer: Answer;
   text?: TextContext;
 }
 type Handler = (deps: ServerDeps, call: ToolCall, args: Record<string, unknown>) => Promise<Reply>;
-
-/** The server takes get_nodes {reference, cursor}: every text may offer page cursors (TextContext.paging). */
-const PAGING = true;
 
 /** The published schemas (contracts/generated/tools.json), the same ones clients validate against. */
 function loadPublished(): Map<string, PublishedTool> {
@@ -135,32 +138,29 @@ export function errorAnswer(tool: ToolName, errors: ProtocolError[], extra: Answ
   return { call_result: 'error', errors, ...EMPTY[tool], ...extra };
 }
 
+/** The error of a registered code in its own words, for a refusal that has nothing to add to them. */
+const registered = (code: ProtocolCode): ProtocolError => ({ code, message: PROTOCOL_CODES[code].english.when, fix: PROTOCOL_CODES[code].english.fix });
+
 /** The neutral answer, for the credential and login classes only (D05 R[3]); the real reason goes to the admin note only. */
-export function unavailable(): ProtocolError {
-  return { code: 'SOURCE_UNAVAILABLE', message: UNAVAILABLE_MESSAGE, fix: PROTOCOL_CODES.SOURCE_UNAVAILABLE.fix };
-}
+export const unavailable = (): ProtocolError => registered('SOURCE_UNAVAILABLE');
 
-/** The fixes for a knowledge root a caller cannot read, the same in get_nodes and resolve_reference. */
-export const ROOT_ABSENT_FIX = '检查知识根；知识根来自运行或 get_nodes';
-export const ROOT_FORBIDDEN_FIX = '请联系管理员为该账户分配绑定这条产品线的工作流；或改读这次运行锁定的构建的手册和命令树';
-
-/** Not found or no permission (D05 R[3], decision 112): `what` as the caller wrote it, e.g. "运行 run_…". */
-export function missingObject(exists: boolean, what: string, fix?: string): ProtocolError {
-  const gap = /[\x21-\x7e]$/.test(what) ? ' ' : '';
+/** Not found or no permission (D05 R[3], decision 112), in the words of the engine (missingError): `what` names the object as the caller wrote it, e.g. "run run_…". */
+export function missingObject(exists: boolean, what: string, fix: string): ProtocolError {
   return exists
-    ? { code: 'SOURCE_NOT_PERMITTED', message: `${what}${gap}存在，你没有读取权限`, fix: fix ?? PROTOCOL_CODES.SOURCE_NOT_PERMITTED.fix }
-    : { code: 'SOURCE_ABSENT', message: `Hub 里没有${what}`, fix: fix ?? '检查写法；运行号来自 start_run，知识根来自运行或 get_nodes' };
+    ? { code: 'SOURCE_NOT_PERMITTED', message: `The ${what} exists, and you have no right to read it`, fix }
+    : { code: 'SOURCE_ABSENT', message: `The Hub has no ${what}`, fix };
 }
+
+/** What a knowledge operation refused, as an error of the answer: in both languages where the refusal carries its English. */
+const knowledgeError = (error: KnowledgeError): ProtocolError => ({ code: error.code!, message: knowledgeMessage(error), ...(error.fix ? { fix: error.fix } : {}), ...knowledgeEnglish(error) });
 
 /** RFC 6901 JSON Pointer of a zod issue path. */
 export function pointerOfPath(path: readonly PropertyKey[]): string {
   return path.map((part) => `/${String(part).replaceAll('~', '~0').replaceAll('/', '~1')}`).join('');
 }
 
-const ARGUMENT_FIX = '这次按 tools/list 该工具的 inputSchema 改正参数后再调用';
-
-function violation(_tool: ToolName, path: string, message: string, fix = ARGUMENT_FIX): ProtocolError {
-  return { code: 'SUBMISSION_SCHEMA_VIOLATION', message: `参数无效：${message}`, fix, path };
+function violation(tool: ToolName, path: string, message: string, fix = `Correct the arguments by the inputSchema of ${tool} in tools/list`): ProtocolError {
+  return { code: 'SUBMISSION_SCHEMA_VIOLATION', message, fix, path };
 }
 
 /** Longest pointer an error carries; a longer one (a huge key) points at the whole call instead, so the answer stays valid. */
@@ -186,43 +186,39 @@ function valueAt(args: unknown, path: string): unknown {
   if (!path) return args;
   let cur: unknown = args;
   for (const token of pointerTokens(path)) {
-    if (cur === null || typeof cur !== 'object') return undefined;
+    if (cur === null || typeof cur !== 'object' || !Object.hasOwn(cur, token)) return undefined;
     cur = (cur as Record<string, unknown>)[token];
   }
   return cur;
 }
 
 function typeWord(type: unknown): string {
-  if (type === 'string') return '字符串';
-  if (type === 'number') return '数字';
-  if (type === 'integer') return '整数';
-  if (type === 'boolean') return '布尔值';
-  if (type === 'object' || type === 'record') return '对象';
-  if (type === 'array') return '数组';
+  if (type === 'string' || type === 'number' || type === 'boolean') return `a ${type}`;
+  if (type === 'integer') return 'an integer';
+  if (type === 'object' || type === 'record') return 'an object';
+  if (type === 'array') return 'an array';
   if (type === 'null') return 'null';
-  return '取值';
+  return 'a value';
 }
 
-function receivedWord(issue: z.core.$ZodIssue): string | null {
-  const raw = (issue as { received?: unknown }).received ?? /received (\w+)/.exec(issue.message)?.[1];
-  if (raw === 'undefined' || raw === undefined) return null;
-  return typeWord(raw);
-}
-
+/** What the published schema takes at a place, in words. */
 function shortExpected(schema: Record<string, unknown> | null, issue: z.core.$ZodIssue): string {
   if (schema !== null) {
-    if (Array.isArray(schema.enum) && schema.enum.length > 0) {
-      return `枚举（${schema.enum.map((v) => JSON.stringify(v)).join('、')}）`;
-    }
+    if (Object.hasOwn(schema, 'const')) return JSON.stringify(schema.const);
+    if (Array.isArray(schema.enum) && schema.enum.length > 0) return `one of ${schema.enum.map((v) => JSON.stringify(v)).join(', ')}`;
     if (schema.type === 'integer') {
-      return typeof schema.minimum === 'number' ? `整数（≥${schema.minimum}）` : '整数';
+      const { minimum, maximum } = schema;
+      // The largest integer that zod takes is said only to a caller who went over it.
+      const upTo = typeof maximum === 'number' && (maximum < Number.MAX_SAFE_INTEGER || issue.code === 'too_big');
+      return `an integer${typeof minimum !== 'number' ? '' : upTo ? ` from ${minimum} to ${maximum}` : ` of at least ${minimum}`}`;
     }
     if (typeof schema.type === 'string') return typeWord(schema.type);
-    if (schema.type === undefined && schema.properties !== undefined) return '对象';
-    if (schema.type === undefined && schema.items !== undefined) return '数组';
+    if (schema.type === undefined && schema.properties !== undefined) return 'an object';
+    if (schema.type === undefined && schema.items !== undefined) return 'an array';
+    if (Array.isArray(schema.anyOf)) return schema.anyOf.filter(isSchemaObject).map((form) => shortExpected(form, issue)).join(' or ');
   }
   if (issue.code === 'invalid_type') return typeWord((issue as { expected?: unknown }).expected);
-  return '取值';
+  return 'a value';
 }
 
 function propertyNames(schema: Record<string, unknown> | null): string[] {
@@ -239,39 +235,57 @@ function isOptionalProperty(root: Record<string, unknown>, path: string): boolea
   return !required.includes(leaf);
 }
 
-function ruleRef(tool: ToolName, path: string, _suffix = ''): string {
-  const leaf = leafOf(path);
-  if (!leaf) return `规则见 ${tool} 输入格式`;
-  return `规则见 ${tool} 输入格式的 ${leaf}`;
+/** The longest text that a refusal repeats: a path, or a reference with its place in the file. */
+const SHOWN_TEXT = 200;
+
+/** The names of the members of an object: at most twenty, each cut to a readable length, and in quotation marks where it is no plain word. */
+function memberNames(value: object): string {
+  const names = Object.keys(value), shown = names.slice(0, 20).map((name) => (/^[\w.-]{1,40}$/.test(name) ? name : JSON.stringify(name.length > 40 ? `${name.slice(0, 40)}…` : name)));
+  return `${shown.join(', ')}${names.length > shown.length ? ` and ${names.length - shown.length} more` : ''}`;
 }
 
-function thisCallFix(writing: string, rule: string): string {
-  return `请${writing}。${rule}`;
-}
-
-function formatReceivedValue(value: unknown): string {
-  if (typeof value === 'string') return JSON.stringify(value);
+/** A value of the call as the answer shows it: a short scalar as it was given, anything longer by its kind and its size, an object by its members. */
+function receivedValue(value: unknown): string {
+  if (typeof value === 'string') return value.length > 0 && value.length <= SHOWN_TEXT ? JSON.stringify(value) : value.length === 0 ? 'an empty string' : `a string of ${value.length} characters`;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (value === null) return 'null';
-  if (Array.isArray(value)) return '数组';
-  if (typeof value === 'object') return '对象';
-  return '该值';
+  if (Array.isArray(value)) return value.length === 0 ? 'an empty array' : `an array of ${countOf(value.length, 'item')}`;
+  if (typeof value !== 'object') return 'nothing';
+  return Object.keys(value).length === 0 ? 'an empty object' : `an object with ${memberNames(value)}`;
 }
 
-function writingForField(tool: ToolName, path: string, schema: Record<string, unknown> | null, expected: string): string {
+/** The same for a value of the wrong kind: its kind comes first, also where the value itself is shown. */
+const receivedKind = (value: unknown): string => {
+  const shown = receivedValue(value);
+  return typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && shown.startsWith('"')) ? `${typeWord(typeof value)}, ${shown}` : shown;
+};
+
+/** The parameters that a call gave, for a rule about several of them. */
+const receivedParameters = (args: unknown): string => {
+  const count = isSchemaObject(args) ? Object.keys(args).length : 0;
+  return count === 0 ? 'no parameters' : `the ${count === 1 ? 'parameter' : 'parameters'} ${memberNames(args as object)}`;
+};
+
+/**
+ * Whether a text that is no base64 is the path of a file, by its form: one line that ends in a file name with an ending, below a folder. From a
+ * root on it may hold spaces; without one it may not, nor an address, since a sentence may name a file as well. The first character alone
+ * tells nothing: the base64 of a JPEG begins with /9j/.
+ */
+const isFilePath = (text: string): boolean => text.length <= 4096 && /^[^\r\n]*[\\/][^\r\n\\/]*[^\r\n\\/.]\.[A-Za-z0-9]{1,10}$/.test(text)
+  && (/^(?:~?\/|[A-Za-z]:\\|\\\\)/.test(text) || !/\s|:\/\//.test(text));
+
+/** What came in the place of the content of a file. */
+const receivedFile = (text: string): string =>
+  !isFilePath(text) ? receivedValue(text) : text.length <= SHOWN_TEXT ? `the path ${JSON.stringify(text)}` : `a path of ${text.length} characters`;
+
+/** A step that says more than the rule of its place, or null. */
+function stepAt(tool: ToolName, path: string, schema: Record<string, unknown> | null): string | null {
   const leaf = leafOf(path);
-  if (tool === 'start_run' && leaf === 'pack') {
-    return `在 ${path} 写 list_task_packs 返回的编号`;
-  }
-  if (tool === 'list_task_packs' && leaf === 'kind') {
-    return `在 ${path} 写 "workflow"（或去掉 kind 以列出全部）`;
-  }
-  if (leaf === 'offset') return `在 ${path} 写数字 0（或上一页续读的整数下标）`;
-  if (leaf === 'inputs') return `在 ${path} 给出对象，键为输入槽名，值为引用或外部对象`;
-  if (leaf === 'reference' && typeof schema?.description === 'string' && /reference/i.test(schema.description)) {
-    return `在 ${path} 写符合 REFERENCE_FORMS 的引用字符串（如 upload_file 返回的 src:…）`;
-  }
-  return `在 ${path} 写${expected}`;
+  if (tool === 'start_run' && leaf === 'pack') return `Give at ${path} a pack that list_task_packs returns`;
+  if (leaf === 'offset') return `Give at ${path} the integer 0, or the index where the last page ended`;
+  if (leaf === 'inputs') return `Give at ${path} an object: the name of each input slot with its reference or external object`;
+  if (leaf === 'reference' && typeof schema?.description === 'string' && /reference/i.test(schema.description)) return `Give at ${path} a reference, such as the src:… that upload_file returned`;
+  return null;
 }
 
 function isSchemaObject(value: unknown): value is Record<string, unknown> {
@@ -299,8 +313,9 @@ function stepSchema(node: Record<string, unknown>, token: string, root: Record<s
     if (via) cur = via;
   }
   if (/^\d+$/.test(token)) {
-    if (isSchemaObject(cur.items)) return cur.items;
-    return firstBranch(cur, (branch) => (isSchemaObject(branch.items) ? branch.items : null));
+    const item = isSchemaObject(cur.items) ? cur.items : firstBranch(cur, (branch) => (isSchemaObject(branch.items) ? branch.items : null));
+    // Where nothing is a list, a number is a name like any other.
+    if (item !== null) return item;
   }
   if (isSchemaObject(cur.properties) && token in cur.properties) {
     const prop = (cur.properties as Record<string, unknown>)[token];
@@ -340,95 +355,95 @@ export function pathInInputSchema(schema: Record<string, unknown>, path: string)
   return leaf.length > 0 && !propertyNames(parent).includes(leaf);
 }
 
+/**
+ * What is wrong with a value that has to have one of several forms. Where it was meant as one of them, the only one that takes its kind and its
+ * members, the issues of that form say it at their places. Else the issue stays one of the choice, and the answer names the forms.
+ */
+function meantForm(issue: z.core.$ZodIssue): z.core.$ZodIssue[] {
+  if (issue.code !== 'invalid_union') return [issue];
+  const otherForm = (inner: z.core.$ZodIssue): boolean => inner.path.length === 0
+    && (inner.code === 'invalid_union' ? meantForm(inner)[0] === inner : inner.code === 'invalid_type' || inner.code === 'unrecognized_keys' || inner.code === 'invalid_value');
+  const meant = issue.errors.filter((form) => !form.some(otherForm));
+  return meant.length !== 1 ? [issue] : meant[0]!.flatMap((inner) => meantForm({ ...inner, path: [...issue.path, ...inner.path] }));
+}
+
+/** The forms of a choice, those of a choice within it too. */
+const formsOf = (schema: Record<string, unknown> | null): Record<string, unknown>[] =>
+  (Array.isArray(schema?.anyOf) ? schema.anyOf.filter(isSchemaObject).flatMap((form) => (Array.isArray(form.anyOf) ? formsOf(form) : [form])) : []);
+
+/** Whether the contract takes a value at a place. What else is wrong with the call does not count: only the place and what leads to it are looked at. */
+function takenAt(tool: ToolName, path: string, args: unknown, value: unknown): boolean {
+  const tokens = pointerTokens(path), inList = tokens.map((_, i) => Array.isArray(valueAt(args, pointerOfPath(tokens.slice(0, i)))));
+  const call = tokens.reduceRight<unknown>((inner, token, i) => (inList[i] ? [inner] : { [token]: inner }), value);
+  const place = pointerOfPath(tokens.map((token, i) => (inList[i] ? 0 : token))), parsed = DEFINITIONS.get(tool)!.input.safeParse(call);
+  return parsed.success || !parsed.error.issues.some((issue) => pointerOfPath(issue.path).startsWith(place));
+}
+
+/** The one form that takes a bare text as its only required member, with the text in it: {"reference": "src:…"} for src:…. Null when none does, or several do. */
+function formWith(tool: ToolName, path: string, args: unknown, schema: Record<string, unknown> | null, value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const taking = formsOf(schema).flatMap((form) => {
+    const name = Array.isArray(form.required) && form.required.length === 1 ? String(form.required[0]) : '', member = isSchemaObject(form.properties) ? form.properties[name] : null;
+    // A member that takes any text says nothing about this one. The contract is asked, since the published pattern does not hold all of its rules.
+    return isSchemaObject(member) && typeof member.pattern === 'string' && takenAt(tool, path, args, { [name]: value }) ? [name] : [];
+  });
+  return taking.length === 1 ? `{${JSON.stringify(taking[0])}: ${value.length <= SHOWN_TEXT ? JSON.stringify(value) : '<the same text>'}}` : null;
+}
+
+/** What a place takes, in the words of the rule that refused it. The contracts give a rule its words; a limit and a choice of forms have them here. */
+function ruleWords(path: string, issue: z.core.$ZodIssue, target: Record<string, unknown> | null): string {
+  const place = path || 'The call';
+  // A rule about several members, or one that a pattern cannot say, is a whole sentence.
+  if (issue.code === 'custom') return path === '' ? `${issue.message.slice(0, 1).toUpperCase()}${issue.message.slice(1)}` : `${path}: ${issue.message}`;
+  if (issue.code === 'invalid_union') return `${place} has to be one of these: ${renderShape(target ?? {})}`;
+  if ((issue.code === 'too_big' || issue.code === 'too_small') && (issue.origin === 'string' || issue.origin === 'array')) {
+    const limit = issue.code === 'too_big' ? `at most ${countOf(Number(issue.maximum), issue.origin === 'string' ? 'character' : 'item')}` : `at least ${countOf(Number(issue.minimum), issue.origin === 'string' ? 'character' : 'item')}`;
+    return `${place} has to have ${limit}`;
+  }
+  if (issue.code === 'too_big' || issue.code === 'too_small') return `${place} has to be ${shortExpected(target, issue)}`;
+  // Beside a text of a form a place may take a fixed value, such as null or "team".
+  const fixed = formsOf(target).filter((form) => Object.hasOwn(form, 'const') || form.type === 'null').map((form) => shortExpected(form, issue));
+  return `${place} has to be ${[...fixed, issue.message].join(' or ')}`;
+}
+
 function argumentShape(tool: ToolName, path: string, issue: z.core.$ZodIssue, root: Record<string, unknown>, args: unknown): { message: string; fix: string } {
   const target = locateSubschema(root, path);
   const parent = locateSubschema(root, parentPointer(path));
+  const got = valueAt(args, path);
 
   if (issue.code === 'unrecognized_keys' || (target === null && parent?.additionalProperties === false && leafOf(path) && !propertyNames(parent).includes(leafOf(path)))) {
     const key = leafOf(path);
     const shown = key.length > 100 ? `${key.slice(0, 100)}…` : key;
     const legal = propertyNames(parent);
-    const legalText = legal.length > 0 ? `合法字段见 inputSchema（${legal.join('、')}）` : '合法字段见 inputSchema';
     return {
-      message: `不认识的参数 ${shown}`,
-      fix: thisCallFix(`去掉 ${path}；${legalText}`, ruleRef(tool, '')),
+      message: `There is no parameter “${shown}”${parentPointer(path) === '' ? '' : ` at ${parentPointer(path)}`}${legal.length > 0 ? `. Allowed: ${legal.join(', ')}` : ''}`,
+      fix: `Leave out ${path}`,
     };
   }
 
   if (issue.code === 'invalid_value' || (target !== null && Array.isArray(target.enum))) {
     const allowed = (issue.code === 'invalid_value' ? (issue as { values?: unknown[] }).values : undefined) ?? (target?.enum as unknown[] | undefined) ?? [];
     const labels = allowed.map((v) => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : JSON.stringify(v)));
-    const got = valueAt(args, path);
-    const seen = got === undefined ? '未给出合法枚举值' : formatReceivedValue(got);
-    const optional = isOptionalProperty(root, path);
-    const preferred = labels.includes('workflow') ? 'workflow' : labels[0];
-    const sample = preferred !== undefined ? JSON.stringify(preferred) : expectedSample(target);
-    const omit = optional ? `（或去掉 ${leafOf(path)} 以列出全部）` : '';
-    const writing = tool === 'list_task_packs' && leafOf(path) === 'kind'
-      ? writingForField(tool, path, target, sample)
-      : `在 ${path} 写 ${sample}${omit}`;
     return {
-      message: `${path} 收到的是 ${seen}；允许的取值只有 ${labels.join('、')}`,
-      fix: thisCallFix(writing, ruleRef(tool, path, '.enum')),
-    };
-  }
-
-  const missing = issue.code === 'invalid_type' && receivedWord(issue) === null;
-  if (missing) {
-    const expected = shortExpected(target, issue);
-    return {
-      message: `${path} 是必填的${expected}，这次没有给出`,
-      fix: thisCallFix(writingForField(tool, path, target, expected), ruleRef(tool, path)),
-    };
-  }
-
-  if (target !== null) {
-    const expected = shortExpected(target, issue);
-    const typeMismatch = issue.code === 'invalid_type';
-    const shownExpected =
-      !typeMismatch && typeof target.pattern === 'string' && expected === '字符串'
-        ? '符合模式的字符串'
-        : expected === '对象' || expected === '数组'
-          ? renderExpected(target)
-          : expected;
-    const received = receivedWord(issue) ?? formatReceivedValue(valueAt(args, path));
-    const got = valueAt(args, path);
-    const seenText =
-      typeMismatch || typeof got !== 'string' || got.length === 0 || got.length > 80
-        ? `收到的是${received}`
-        : `收到的是 ${JSON.stringify(got)}`;
-    return {
-      message: `${path} 要的是${shownExpected}，${seenText}`,
-      fix: thisCallFix(writingForField(tool, path, target, expected), ruleRef(tool, path)),
+      message: `${path} ${got === undefined ? 'is missing' : `is ${receivedValue(got)}`}. Allowed: ${labels.join(', ')}`,
+      fix: `Give one of these at ${path}${isOptionalProperty(root, path) ? `, or leave ${leafOf(path)} out` : ''}`,
     };
   }
 
   if (issue.code === 'invalid_type') {
-    const expected = typeWord((issue as { expected?: unknown }).expected);
-    const received = receivedWord(issue) ?? '其他类型';
-    return {
-      message: `${path} 要的是${expected}，收到的是${received}`,
-      fix: thisCallFix(writingForField(tool, path, null, expected), ruleRef(tool, path)),
-    };
+    const expected = shortExpected(target, issue), step = stepAt(tool, path, target) ?? `Give at ${path || 'the top level'} ${expected}`;
+    if (got === undefined) return { message: `${path} is missing. It has to be ${expected}`, fix: step };
+    const shape = target !== null && (expected === 'an object' || expected === 'an array') ? `: ${renderShape(target)}` : '';
+    return { message: `${path || 'The call'} has to be ${expected}${shape}. Received: ${receivedKind(got)}`, fix: step };
   }
 
-  const detail = issue.message.slice(0, 500);
-  return {
-    message: detail,
-    fix: thisCallFix(`按 ${tool} 的 inputSchema 改正 ${path || '参数'}`, ruleRef(tool, path)),
-  };
+  const rule = ruleWords(path, issue, target), form = issue.code === 'invalid_union' ? formWith(tool, path, args, target, got) : null;
+  const received = path === '' ? receivedParameters(got) : target?.contentEncoding === 'base64' && typeof got === 'string' ? receivedFile(got) : receivedValue(got);
+  const step = form !== null ? `Give at ${path} ${form}` : issue.code === 'invalid_format' || issue.code === 'too_small' ? stepAt(tool, path, target) : null;
+  return { message: `${rule}. Received: ${received}`, fix: step ?? rule };
 }
 
-function expectedSample(schema: Record<string, unknown> | null): string {
-  if (schema === null) return '"…"';
-  if (Array.isArray(schema.enum) && schema.enum[0] !== undefined) return JSON.stringify(schema.enum[0]);
-  if (schema.type === 'string') return '"…"';
-  if (schema.type === 'integer' || schema.type === 'number') return '0';
-  if (schema.type === 'boolean') return 'true';
-  return '符合模式的值';
-}
-
-/** One protocol error per zod issue (at most 20); an unknown key points at the key itself. */
+/** One protocol error per zod issue (at most 20): the place, what it takes and what came. An unknown key points at the key itself. */
 export function schemaErrors(tool: ToolName, error: z.ZodError, args: unknown = undefined): ProtocolError[] {
   const root = (PUBLISHED.get(tool)?.inputSchema ?? { type: 'object', additionalProperties: false }) as Record<string, unknown>;
   const out: ProtocolError[] = [];
@@ -436,7 +451,11 @@ export function schemaErrors(tool: ToolName, error: z.ZodError, args: unknown = 
     const pointer = pointerOfPath(path);
     return pointer.length <= MAX_ERROR_POINTER ? pointer : '';
   };
-  for (const issue of error.issues) {
+  const issues = error.issues.flatMap(meantForm);
+  // zod measures a value of the wrong kind as well, such as a text in the place of a list: the limit of the list says nothing about the text.
+  const wrongKind = new Set(issues.flatMap((issue) => (issue.code === 'invalid_type' ? [pointerOfPath(issue.path)] : [])));
+  for (const issue of issues) {
+    if ((issue.code === 'too_big' || issue.code === 'too_small') && wrongKind.has(pointerOfPath(issue.path))) continue;
     if (issue.code === 'unrecognized_keys') {
       for (const key of issue.keys) {
         const path = at([...issue.path, key]);
@@ -460,7 +479,7 @@ function protocolCodeOf(error: unknown): ProtocolCode | null {
 }
 
 export function internalError(trace: string): McpError {
-  return new McpError(ErrorCode.InternalError, `Hub 内部错误，原因已记入管理员日志（追踪 ${trace}）`, { trace });
+  return new McpError(ErrorCode.InternalError, `The Hub failed. The reason is in the administrator's log, trace ${trace}`, { trace });
 }
 
 /**
@@ -470,7 +489,7 @@ export function internalError(trace: string): McpError {
  */
 export function sandboxError(error: SandboxError): ProtocolError {
   const diagnostic = sandboxReadDiagnostic(error);
-  return { code: 'SOURCE_RETRYABLE', message: diagnostic.message, fix: diagnostic.fix };
+  return { code: 'SOURCE_RETRYABLE', message: diagnostic.message, fix: diagnostic.fix, ...englishOf(diagnostic) };
 }
 
 /** A thrown error with a registered protocol code becomes that error answer; anything else is an internal error. */
@@ -492,7 +511,7 @@ function fromThrown(tool: ToolName, error: unknown, call: ToolCall): Answer {
   const thrown = error as { message?: unknown; fix?: unknown };
   const message = typeof thrown.message === 'string' && thrown.message.length > 0 ? thrown.message : PROTOCOL_CODES[code].when;
   const fix = typeof thrown.fix === 'string' && thrown.fix.length > 0 ? thrown.fix : PROTOCOL_CODES[code].fix;
-  return errorAnswer(tool, [{ code, message, fix }]);
+  return errorAnswer(tool, [{ code, message, fix, ...englishOf(error) }]);
 }
 
 // ---------------------------------------------------------------- tools/list
@@ -594,7 +613,7 @@ async function publishedTools(deps: ServerDeps, principal: Principal, note: (rea
 // ---------------------------------------------------------------- handlers
 
 function checkReadCancellation(call: ToolCall): void {
-  if (call.context.signal?.aborted) throw new McpError(ErrorCode.ConnectionClosed, '请求已取消');
+  if (call.context.signal?.aborted) throw new McpError(ErrorCode.ConnectionClosed, 'The request was cancelled');
 }
 
 export function packIdAbsenceError(
@@ -602,51 +621,25 @@ export function packIdAbsenceError(
   absence: NonNullable<Awaited<ReturnType<NonNullable<WorkflowStore['absence']>>>>,
   kind?: import('../../contracts/generated/vocabulary.ts').PackKind | null,
 ): ProtocolError {
-  if (absence === 'unassigned') {
-    return {
-      code: 'SOURCE_NOT_PERMITTED',
-      message: unassignedPackFact(packId, kind ?? 'workflow'),
-      fix: unassignedPackNext(kind ?? 'workflow'),
-      path: '/pack_id',
-    };
-  }
-  if (absence === 'withdrawn') {
-    return {
-      code: 'SOURCE_ABSENT',
-      message: withdrawnPackFact(packId),
-      fix: withdrawnPackNext(),
-      path: '/pack_id',
-    };
-  }
-  if (absence === 'uninstalled') {
-    return {
-      code: 'SOURCE_ABSENT',
-      message: uninstalledPackFact(packId),
-      fix: uninstalledPackNext(),
-      path: '/pack_id',
-    };
-  }
-  return {
-    code: 'SOURCE_ABSENT',
-    message: absentPackFact(packId),
-    fix: absentPackNext(),
-    path: '/pack_id',
-  };
+  return { code: absence === 'unassigned' ? 'SOURCE_NOT_PERMITTED' : 'SOURCE_ABSENT', ...packRefusal(absence === 'disabled' ? 'unknown' : absence, packId, kind ?? 'workflow'), path: '/pack_id' };
 }
 
 const listTaskPacks: Handler = async (deps, call, args) => {
   checkReadCancellation(call);
   const parsed = ListTaskPacksInput.safeParse(args);
   if (!parsed.success) return { answer: errorAnswer('list_task_packs', schemaErrors('list_task_packs', parsed.error, args)) };
-  const summaries = await deps.workflows.summaries(call.principal);
+  const { kind, pack_id: packId, offset = 0 } = parsed.data;
+  // The entry of one pack is read alone. What the member can do names every pack he may use, so it is then read by its names.
+  const summaries = await deps.workflows.summaries(call.principal, packId);
   checkReadCancellation(call);
-  const capabilities = await deps.memberCapabilities(call.principal, undefined, summaries);
+  const capabilities = await deps.memberCapabilities(call.principal, undefined, packId === undefined ? summaries : undefined);
   const available = [...capabilities.workflows, ...capabilities.skills];
   const assigned = [];
   for (const pack of summaries) {
     const personal = pack.space !== undefined && pack.space !== 'team';
     const owner = personal ? await deps.records.principals.get(pack.space!) : null;
-    if (available.some(item => item.ref === `${pack.id}@${pack.version}` &&
+    // By its id, as the right is given: a version published between the two reads takes no entry off the answer.
+    if (available.some(item => item.ref.startsWith(`${pack.id}@`) &&
       (personal ? owner !== null && item.owner === owner.name : item.owner === undefined))) assigned.push(pack);
   }
   checkReadCancellation(call);
@@ -666,7 +659,6 @@ const listTaskPacks: Handler = async (deps, call, args) => {
           : pack,
       )
     : rawPacks;
-  const { kind, pack_id: packId, offset = 0 } = parsed.data;
   const filtered = packs.filter((pack) => (kind === undefined || pack.kind === kind) && (packId === undefined || pack.id === packId));
   if (packId !== undefined && !isBundledSkillId(packId) && filtered.length === 0) {
     const absence = await deps.workflows.absence?.(call.principal, packId) ?? null;
@@ -678,7 +670,7 @@ const listTaskPacks: Handler = async (deps, call, args) => {
   let bookingDocuments;
   if (parsed.data.booking) {
     const { run, workflow } = parsed.data.booking;
-    const visible = assigned.some(pack => pack.id === workflow && pack.kind === 'workflow' && (pack.space ?? 'team') === 'team');
+    const visible = capabilities.workflows.some(item => item.owner === undefined && item.ref.startsWith(`${workflow}@`));
     if (!visible) {
       const error = packIdAbsenceError(workflow, await deps.workflows.absence?.(call.principal, workflow) ?? 'unassigned');
       return { answer: errorAnswer('list_task_packs', [{ ...error, path: '/booking/workflow' }]) };
@@ -690,7 +682,7 @@ const listTaskPacks: Handler = async (deps, call, args) => {
     const detail = await deps.runs.getRun(call.principal, run);
     if (!detail) {
       const stored = await deps.records.store.find({key:'runs.id',value:run,kind:'run',limit:1});
-      if (!stored.items.length) return { answer: errorAnswer('list_task_packs', [{...missingObject(false,`预订运行 ${run}`,'请检查预订编号；编号没有写错时重新预订一次，按那次返回结果里的说明处理'),path:'/booking/run'}]) };
+      if (!stored.items.length) return { answer: errorAnswer('list_task_packs', [{...missingObject(false,`booking run ${run}`,'Check the number. If it is right, book again and follow what that answer says'),path:'/booking/run'}]) };
     }
     if (!detail || detail.run.runner !== call.principal.id) {
       call.context.adminNote(`预订 ${run} 存在，当前账户 ${call.principal.id} 未取得本人持有的运行记录`);
@@ -715,8 +707,8 @@ const listTaskPacks: Handler = async (deps, call, args) => {
   }
   checkReadCancellation(call);
   return {
-    answer: { call_result: 'ok', errors: [], member_capabilities: capabilities, packs: filtered.slice(offset), index, ...(bookingDocuments ? { booking_documents: bookingDocuments } : {}), ...(context !== null ? { context } : {}) },
-    text: { packList: { offset, ...(kind === undefined ? {} : { kind }), ...(packId === undefined ? {} : { packId }), ...(contextUnread ? { contextUnread } : {}) } },
+    answer: { call_result: 'ok', errors: [], member_capabilities: capabilities, packs: filtered.slice(offset), index, ...(bookingDocuments ? { booking_documents: bookingDocuments } : {}), ...(context !== null ? { context } : {}), ...(contextUnread ? { context_unread: true } : {}) },
+    text: { packList: { offset, ...(kind === undefined ? {} : { kind }), ...(packId === undefined ? {} : { packId }) } },
   };
 };
 
@@ -736,7 +728,7 @@ async function upload(deps: ServerDeps, call: ToolCall, args: Record<string, unk
       const prior=result.share?.code?Object.entries(PROTOCOL_CODES).find(([code])=>code===result.share!.code):undefined;
       if(!errors.length&&prior)errors.push({code:prior[0] as ProtocolCode,message:result.share!.message,fix:prior[1].fix});
       return result.ok?{call_result:'ok',errors:[],acceptance:'accepted',memory_share:result}:{...errorAnswer('upload_file',errors.length?errors:[unavailable()]),memory_share:result};
-    }catch(error){if(error instanceof KnowledgeError&&error.code)return errorAnswer('upload_file',[{code:error.code,message:knowledgeMessage(error),fix:error.fix!}]);throw error;}
+    }catch(error){if(error instanceof KnowledgeError&&error.code)return errorAnswer('upload_file',[knowledgeError(error)]);throw error;}
   }
   if(parsed.data.share_entry||parsed.data.withdraw_entry){
     const spaces=deps.knowledge.spaces;if(!spaces)return errorAnswer('upload_file',[unavailable()]);
@@ -745,28 +737,28 @@ async function upload(deps: ServerDeps, call: ToolCall, args: Record<string, unk
       const input=parsed.data.withdraw_entry!,version=await spaces.version(input.root);if(!version||!(await spaces.mayRead(call.principal,version.body.space,input.path)))return errorAnswer('upload_file',[unavailable()]);
       await spaces.withdraw(call.principal,input.entry,version.body.space);
       return {call_result:'ok',errors:[],acceptance:'accepted',withdrawn_reference:`tree:${input.root}${input.path}@${input.entry}`};
-    }catch(error){if(error instanceof KnowledgeError&&error.code)return errorAnswer('upload_file',[{code:error.code,message:knowledgeMessage(error),fix:error.fix!}]);throw error;}
+    }catch(error){if(error instanceof KnowledgeError&&error.code)return errorAnswer('upload_file',[knowledgeError(error)]);throw error;}
   }
   if(parsed.data.personal_entry){
     if(!deps.knowledge.spaces)return errorAnswer('upload_file',[unavailable()]);
     try{return {call_result:'ok',errors:[],acceptance:'accepted',personal_entry:await deps.knowledge.spaces.write(call.principal,parsed.data.personal_entry,call.context.sessionId,undefined,await call.context.client?.()??null)}}
-    catch(error){if(error instanceof KnowledgeError&&error.code)return errorAnswer('upload_file',[{code:error.code,message:knowledgeMessage(error),fix:error.fix!}]);throw error;}
+    catch(error){if(error instanceof KnowledgeError&&error.code)return errorAnswer('upload_file',[knowledgeError(error)]);throw error;}
   }
   const { file_path: text, media_type: given, name } = parsed.data;
   if(parsed.data.space==='personal'&&!deps.knowledge.spaces)return errorAnswer('upload_file',[unavailable()]);
-  if(text===undefined)return errorAnswer('upload_file',[violation('upload_file','/file_path','缺少文件内容')]);
+  if(text===undefined)return errorAnswer('upload_file',[violation('upload_file','/file_path','/file_path is missing: it holds the content of the file','Give the file at /file_path')]);
   const limit = Math.min(deps.config.limits.maxUploadBytes, MAX_UPLOAD_BYTES);
   const size = base64Size(text);
   if (size > limit) {
-    return errorAnswer('upload_file', [violation('upload_file', '/file_path', `文件 ${size} 字节，超过上限 ${limit} 字节；不会截断保存`, '上传更小的文件；上限由管理员配置')]);
+    return errorAnswer('upload_file', [violation('upload_file', '/file_path', `The file has ${size} bytes, and the limit is ${limit}. Nothing was stored`, 'Upload a smaller file. An administrator sets the limit')]);
   }
   const bytes = decodeBase64Strict(text);
   if (bytes === null) {
-    return errorAnswer('upload_file', [violation('upload_file', '/file_path', 'file_path 不是规范的 base64（填充位不为零，或有多余的填充）', '按 RFC 4648 重新编码文件的字节：带填充，不换行')]);
+    return errorAnswer('upload_file', [violation('upload_file', '/file_path', '/file_path is no canonical base64: its padding bits are not zero, or it has too much padding', 'Encode the bytes of the file by RFC 4648, with padding and without line breaks')]);
   }
-  if (given !== undefined && !isMediaType(given)) return errorAnswer('upload_file', [violation('upload_file', '/media_type', '媒体类型的写法不对，例如 text/markdown')]);
+  if (given !== undefined && !isMediaType(given)) return errorAnswer('upload_file', [violation('upload_file', '/media_type', `/media_type is ${receivedValue(given)}, which is no media type`, 'Give a media type such as text/markdown, or leave media_type out')]);
   if (name !== undefined && (!NAME.test(name) || !name.isWellFormed())) {
-    return errorAnswer('upload_file', [violation('upload_file', '/name', '文件名是 1 到 300 个字符，不含控制字符')]);
+    return errorAnswer('upload_file', [violation('upload_file', '/name', `/name has to be 1 to 300 characters without control characters. Received: ${receivedValue(name)}`, 'Give a shorter name, or leave name out')]);
   }
   let mediaType = mediaTypeFor(bytes, given, name);
   const authoritative = mediaTypeIsAuthoritative(given, name);
@@ -776,7 +768,7 @@ async function upload(deps: ServerDeps, call: ToolCall, args: Record<string, unk
   try {
     structure = await structureOf(deps.parsers, bytes, mediaType, (error) => {
       suggestMediaType = mediaType !== 'text/plain' && !(error instanceof ParseLimitError) && (error instanceof ParseSyntaxError || error instanceof ParseEncodingError);
-      refusal = { code: error.code, message: `${error.parser}：${error.message}`, fix: error.fix };
+      refusal = { code: error.code, message: `${error.parser}：${error.message}`, fix: error.fix, ...englishOf(error, `${error.parser}: `) };
     });
   } catch (error) {
     call.context.adminNote(`structure summary failed: ${describeError(error)}`);
@@ -784,11 +776,11 @@ async function upload(deps: ServerDeps, call: ToolCall, args: Record<string, unk
   }
   if (refusal && authoritative) return errorAnswer('upload_file', [refusal]);
   if (refusal) {
-    const rejected = refusal as ProtocolError;
+    const rejected = forModel(refusal as ProtocolError);
     const guessed = mediaType;
     const fallback = await structureOf(deps.parsers, bytes, 'text/plain');
     if (fallback !== null) { mediaType = 'text/plain'; structure = fallback; }
-    structure = { ...(structure ?? {}), media_type_guessed: true, guessed_media_type: guessed, guessed_refusal: rejected, note: `媒体类型由字节猜测，猜测格式未通过核验，文件仍原样保存；${rejected.message}；修正：${rejected.fix}${suggestMediaType ? '；若类型猜测有误，请用 media_type 明确指定实际格式后重传' : ''}` };
+    structure = { ...(structure ?? {}), media_type_guessed: true, guessed_media_type: guessed, guessed_refusal: rejected, note: `The media type was guessed from the bytes, and the file could not be read as ${guessed}: ${rejected.message}. The file is stored as it is.${suggestMediaType ? ' If the guess is wrong, upload it again and name the type in media_type.' : ''}` };
   }
   let artifact;
   try {
@@ -807,10 +799,10 @@ async function upload(deps: ServerDeps, call: ToolCall, args: Record<string, unk
       name: name ?? null,
     });
   } catch (error) {
-    if(error instanceof KnowledgeError&&error.code)return errorAnswer('upload_file',[{code:error.code,message:knowledgeMessage(error),fix:error.fix!}]);
+    if(error instanceof KnowledgeError&&error.code)return errorAnswer('upload_file',[knowledgeError(error)]);
     if (error instanceof RecordsError && error.code === 'CREDENTIAL_IN_UPLOAD') {
       const detail = error.detail as { sha256?: unknown };
-      return errorAnswer('upload_file', [{ code: 'CREDENTIAL_IN_UPLOAD', message: error.message, fix: error.fix ?? PROTOCOL_CODES.CREDENTIAL_IN_UPLOAD.fix }], {
+      return errorAnswer('upload_file', [{ code: 'CREDENTIAL_IN_UPLOAD', message: error.message, fix: error.fix ?? PROTOCOL_CODES.CREDENTIAL_IN_UPLOAD.fix, ...englishOf(error) }], {
         ...(typeof detail.sha256 === 'string' ? { sha256: detail.sha256 } : {}),
         size: bytes.length,
       });
@@ -848,15 +840,15 @@ const startRun: Handler = async (deps, call, args) => {
   if (deps.runsDetail !== undefined) {
     const detail = await deps.runsDetail.startRunDetailed(call.principal, parsed.data, call.context);
     const record = recordReference(detail.runRecord);
-    answer = { ...detail.answer, ...(record === null ? {} : { record }) } as Answer;
+    answer = {
+      ...detail.answer, ...(record === null ? {} : { record }),
+      ...(detail.answer.call_result !== 'ok' ? {} : { source_context: { unavailable: detail.unavailable ?? [], gaps: detail.gaps ?? [] }, ...(detail.notices === undefined ? {} : { done: detail.notices }) }),
+    } as Answer;
     const named = (answer.result as { reference?: unknown } | undefined)?.reference;
     text = {
       record,
       // Only the result the answer names: its counts and its problems must be of one result.
       production: detail.production !== null && detail.production.reference === named ? detail.production.result : null,
-      unavailable: detail.unavailable ?? [],
-      gaps: detail.gaps ?? [],
-      ...(detail.notices === undefined ? {} : { done: detail.notices }),
     };
   } else {
     answer = (await deps.runs.startRun(call.principal, parsed.data, call.context)) as Answer;
@@ -865,9 +857,9 @@ const startRun: Handler = async (deps, call, args) => {
   if (typeof run === 'string' && RunId.safeParse(run).success) call.state.runId = run;
   if (answer.call_result === 'ok') {
     // What the version the run locked lacks (its manual) and what the member set for it: said in the answer, never part of the run.
-    if (text.done === undefined) {
+    if (answer.done === undefined) {
       const notices = await versionNotices(deps, call.principal, answer.run as { product?: string; root?: string } | undefined, call.context.adminNote);
-      if (notices.length > 0) text = { ...text, notices };
+      if (notices.length > 0) answer = { ...answer, notices };
     }
     try {
       const accepted = await step('list-packs', () => acceptedBy(deps, call.principal, answer));
@@ -950,29 +942,63 @@ async function storedResult(deps: ServerDeps, call: ToolCall, answer: Answer): P
     if(attempt===1)await new Promise(resolve=>setTimeout(resolve,50));
   }
   const next=new Date((deps.now?.()??new Date()).getTime()+1000).toISOString();
-  if(Array.isArray(answer.errors))answer.errors=[...answer.errors,{code:'SOURCE_RETRYABLE',message:`缺少已存结果的记录引用（提交 ${result.submission}）；两次查询均未取到，下一次重读时间 ${next}`,fix:`到控制台 /console/runs/${result.run} 按提交 ${result.submission} 查看结果；仍缺时请管理员检查结果记录与索引，恢复后重新提交同一提交读取当前结果`,path:'/result'}];
+  if(Array.isArray(answer.errors))answer.errors=[...answer.errors,{code:'SOURCE_RETRYABLE',message:`The result is stored, and its record could not be found in two tries (submission ${result.submission}). It can be read again from ${next} on`,fix:'Send the same submission again: it returns the stored result. If the record is still missing, an administrator checks the result records',path:'/result'}];
   return null;
 }
 
-const READ_FIX = '读引用和读子树分两次调用；翻下一页只给 reference 和 cursor';
-const CURSOR_FIX = '照抄上一页末尾给出的 cursor，和它的引用一起给；从头读就不给 cursor';
+const READ_FIX = 'Read a reference and a subtree in two calls. For the next page give reference and cursor only';
+const CURSOR_FIX = 'Copy the cursor that the page before gave, and give it with the same reference. To read from the start, leave cursor out';
 
-/** The passages of the caller's own and the general knowledge bases that hold the words; a failure is a warning, never a silent miss. */
-async function searchBases(deps: ServerDeps, call: ToolCall, words: string, scope: KnowledgeSearchScope): Promise<{ matches: NonNullable<Awaited<ReturnType<NonNullable<ServerDeps['knowledge']['flows']>['search']>>>['matches']; warnings: ProtocolError[] }> {
+/** The passages of the caller's own and the general knowledge bases that hold the words, without a total where none was searched; a failure is a warning, never a silent miss. */
+async function searchBases(deps: ServerDeps, call: ToolCall, words: string, scope: KnowledgeSearchScope): Promise<Omit<FlowSearchResult, 'total'> & { total?: number }> {
   const flows = deps.knowledge.flows;
-  if (flows === undefined) return { matches: [], warnings: [] };
+  if (flows === undefined || scope === 'shared') return { matches: [], warnings: [] };
   try {
     return await flows.search(call.principal, words, scope);
   } catch (error) {
     call.context.adminNote(`the knowledge bases were not searched: ${describeError(error)}`.slice(0, 1000));
-    return { matches: [], warnings: [{ code: 'SOURCE_UNAVAILABLE', path: '/', message: '自建知识库这次没能检索；未检索该范围', fix: '稍后从第一页重试；仍不可用时请管理员检查记录' }] };
+    return { matches: [], warnings: [{ code: 'SOURCE_UNAVAILABLE', path: '/', message: 'The knowledge bases of the account could not be searched, so nothing of them is listed', fix: 'Search again from the first page. If it fails again, an administrator checks the call log' }] };
   }
 }
+
+/** The most warnings an answer carries (contracts GetNodesOutput). */
+const MAX_WARNINGS = 100;
+const atMost = (rows: ProtocolError[]): ProtocolError[] => (rows.length <= MAX_WARNINGS ? rows : [...rows.slice(0, MAX_WARNINGS - 1), { code: 'SOURCE_UNAVAILABLE', message: `${rows.length - MAX_WARNINGS + 1} more warnings are not listed here` }]);
+
+/**
+ * The paths of a call that gave nothing, each thing that is missing or withheld once and with the paths it concerns. `absent` says that a level
+ * is not there; a path that was not looked at is never said to be absent (D05 R[3], A05 R[0]).
+ */
+function missedPaths(missed: readonly MissedPath[], asked: readonly string[], absent: (level: string) => Pick<ProtocolError, 'message' | 'fix'>): ProtocolError[] {
+  const things = new Map<string, MissedPath[]>();
+  for (const row of missed) things.set(`${row.code} ${row.level}`, [...(things.get(`${row.code} ${row.level}`) ?? []), row]);
+  return [...things.values()].map((rows) => {
+    const { code, level, path } = rows[0]!, at = asked.indexOf(path), place = rows.length === 1 && at >= 0 ? `/paths/${at}` : '/paths';
+    const below = rows.length === 1 && path === level ? '' : `, and so nothing at ${rows.map((row) => said(row.path)).join(', ')}`;
+    if (code === 'SOURCE_ABSENT') { const { message, fix } = absent(level); return { code, message: message + below, ...(fix === undefined ? {} : { fix }), path: place }; }
+    if (code === 'SOURCE_NOT_PERMITTED') return { ...missingObject(true, `knowledge path ${said(level)}`, 'Ask an administrator to assign your account a workflow or a skill that is bound to this product line'), path: place };
+    return { ...unavailable(), path: place };
+  });
+}
+
+/** What has no such level: the version of a space that the root is, which a run may have locked long ago, or what there is of a build. Its manual may not be published, so it is not said to have one. */
+async function knowledgeOf(deps: ServerDeps, root: string): Promise<string> {
+  const space = (await deps.knowledge.spaces?.version(root))?.body.space;
+  if (space !== undefined) return `This version of ${placesOf(space === 'team' ? 'team' : 'personal')}`;
+  const build = (await deps.knowledge.rootInfo(root).catch(() => [])).find((info) => info.build !== null)?.build;
+  return build ? `What the Hub holds of the manual and the command tree of version ${build.name || build.line}` : 'The knowledge';
+}
+
+/** Whether the account keeps its personal knowledge on its own devices only: the Hub has none of it then, which is not the same as there being none. */
+const keptOnDevices = async (deps: ServerDeps, call: ToolCall): Promise<boolean> => (await deps.records.personalPayloads?.mode(call.principal.id)) === SyncModeSchema.enum.local;
+const ON_ITS_DEVICES = 'This account keeps its personal knowledge on its own devices only, and the Hub has no copy of it';
+const onItsDevices = (what: string): ProtocolError => ({ code: 'SOURCE_UNAVAILABLE', message: `${what} ${ON_ITS_DEVICES}` });
 
 const getNodes: Handler = async (deps, call, args) => {
   const parsed = GetNodesInput.safeParse(args);
   if (!parsed.success) return { answer: errorAnswer('get_nodes', schemaErrors('get_nodes', parsed.error, args)) };
-  const input = parsed.data;
+  // An empty list of paths is no list (a model may fill an optional array with []).
+  const input = parsed.data.paths?.length === 0 ? { ...parsed.data, paths: undefined } : parsed.data;
   if (input.observability !== undefined) {
     const query = input.observability;
     if ('trace' in query) {
@@ -986,7 +1012,7 @@ const getNodes: Handler = async (deps, call, args) => {
       decodeCursor(cursor);
     } catch (error) {
       if (!(error instanceof RecordsError)) throw error;
-      return { answer: errorAnswer('get_nodes', [violation('get_nodes', '/observability/calls/cursor', '继续令牌无效', '从第一页重新读取')]) };
+      return { answer: errorAnswer('get_nodes', [violation('get_nodes', '/observability/calls/cursor', '/observability/calls/cursor is no cursor of this list', 'Read again from the first page')]) };
     }
     // The input takes any UTC instant the schema accepts (with or without a fraction of a second); the call log reads the one stored form.
     const instant = (value: string | undefined): string | undefined => (value === undefined ? undefined : new Date(value).toISOString());
@@ -997,13 +1023,16 @@ const getNodes: Handler = async (deps, call, args) => {
   }
   if(input.memory){
     if(!deps.knowledge.memory)return {answer:errorAnswer('get_nodes',[unavailable()])};
-    try{return {answer:{call_result:'ok',errors:[],...await deps.knowledge.memory.query(call.principal,input.memory)}};}
-    catch(error){if(error instanceof KnowledgeError&&error.code)return {answer:errorAnswer('get_nodes',[{code:error.code,message:knowledgeMessage(error),fix:error.fix!}])};throw error;}
+    try{
+      const found=await deps.knowledge.memory.query(call.principal,input.memory),own=input.memory.document===undefined&&(input.memory.scope==='personal'||input.memory.scope==='all');
+      return {answer:{call_result:'ok',errors:[],...found,...(own&&await keptOnDevices(deps,call)?{warnings:[onItsDevices('The personal memory was not listed.')]}:{})}};
+    }
+    catch(error){if(error instanceof KnowledgeError&&error.code)return {answer:errorAnswer('get_nodes',[knowledgeError(error)])};throw error;}
   }
   const note = call.context.adminNote;
   if(input.call_query!==undefined){
     const mixed=(['pack','pack_space','file','space','search','scope','run','root','paths','depth','reference','cursor'] as const).find(key=>input[key]!==undefined);
-    if(mixed)return {answer:errorAnswer('get_nodes',[violation('get_nodes',`/${mixed}`,'查询调用状态时只给 call_query','把调用状态查询与读取内容分开')])};
+    if(mixed)return {answer:errorAnswer('get_nodes',[violation('get_nodes',`/${mixed}`,`call_query stands alone, and /${mixed} was given with it`,'Ask for the state of a call and read content in two calls')])};
     const tool=input.call_query.start_run!==undefined?'start_run':'get_nodes';
     // Hash the original argument object, not a schema-transformed copy (for example a JSON __proto__ member).
     const rawQuery=args.call_query as Record<string,unknown>;
@@ -1014,17 +1043,17 @@ const getNodes: Handler = async (deps, call, args) => {
       if(cached){
         const restored=await recoverRead(deps,call.principal,original,cached.answer,trace,cached.at);
         if(restored){const {trace:_trace,...answer}=restored;const originalInput=GetNodesInput.safeParse(original);return {answer,text:{cursor:originalInput.success&&originalInput.data.cursor?originalInput.data.cursor:null}};}
-        status.missing='暂存的原回答未能按当前权限或来源状态检查';status.next_action='请管理员检查来源、权限和凭据状态；也可按当前权限重读原引用或路径';
+        status.missing='The answer was kept, and it may not be given again: a right or a source has changed since';status.next_action='Read the same reference or path again';
       }
     }
     return {answer:{call_result:'ok',errors:[],call_status:status}};
   }
   if(input.pack!==undefined){
-    if(input.run!==undefined||input.search!==undefined||input.reference!==undefined||input.root!==undefined||input.paths!==undefined||input.depth!==undefined||input.space!==undefined||input.scope!==undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/pack','读取工作流或通用 skill 文件时只给 pack、pack_space、file 与 cursor')])};
+    if(input.run!==undefined||input.search!==undefined||input.reference!==undefined||input.root!==undefined||input.paths!==undefined||input.depth!==undefined||input.space!==undefined||input.scope!==undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/pack','With pack only pack_space, file and cursor may be given','Read a pack file and other content in two calls')])};
     const space=input.pack_space??'team';
     const bundled = space === 'team' ? findBundledSkill(input.pack) : null;
     if (bundled !== null) {
-      if (input.cursor !== undefined) return { answer: errorAnswer('get_nodes', [violation('get_nodes', '/cursor', '内置 skill 文件一次读完')]) };
+      if (input.cursor !== undefined) return { answer: errorAnswer('get_nodes', [violation('get_nodes', '/cursor', 'A bundled skill file has one page', 'Leave cursor out')]) };
       const skill_file = bundled.readFile(input.file);
       return skill_file === null
         ? { answer: errorAnswer('get_nodes', [unavailable()]) }
@@ -1041,20 +1070,15 @@ const getNodes: Handler = async (deps, call, args) => {
     }
     return readReference(deps,call,'src:'+file.sha256,undefined,input.cursor??null);
   }
-  if(input.pack_space!==undefined||input.file!==undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/pack','pack_space 与 file 需要 pack')])};
+  if(input.pack_space!==undefined||input.file!==undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/pack','/pack is missing: pack_space and file belong to a pack','Give the pack, or leave pack_space and file out')])};
   if(input.run!==undefined)call.state.runId=input.run;
-  if(input.scope!==undefined&&input.search===undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/scope','搜索范围只与 search 一起使用')])};
+  if(input.scope!==undefined&&input.search===undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/scope','scope belongs to a search, and /search is missing','Give search, or leave scope out')])};
   if(input.search!==undefined){
-    if(input.run!==undefined)return {answer:errorAnswer('get_nodes',[{code:'SPACE_SEARCH_IN_RUN',message:PROTOCOL_CODES.SPACE_SEARCH_IN_RUN.when,fix:PROTOCOL_CODES.SPACE_SEARCH_IN_RUN.fix}])};
-    if(input.reference!==undefined||input.root!==undefined||input.paths!==undefined||input.depth!==undefined||input.space!==undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/search','搜索只接受 search、scope 与 cursor')])};
+    if(input.run!==undefined)return {answer:errorAnswer('get_nodes',[registered('SPACE_SEARCH_IN_RUN')])};
+    if(input.reference!==undefined||input.root!==undefined||input.depth!==undefined||input.space!==undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/search','With search only scope, paths and cursor may be given','Search and read in two calls')])};
     if(!deps.knowledge.spaces)return {answer:errorAnswer('get_nodes',[unavailable()])};
-    try{
-      const found=await deps.knowledge.spaces.search(call.principal,input.search,input.scope??'all',input.cursor??null);
-      // The knowledge bases the caller built or may use are searched beside the spaces, on the first page: their passages first.
-      const own=input.cursor===undefined||input.cursor===''?await searchBases(deps,call,input.search,input.scope??'all'):{matches:[],warnings:[]};
-      const warnings=[...(found.warnings??[]),...own.warnings].slice(0,100);
-      return {answer:{call_result:'ok',errors:[],...found,matches:[...own.matches,...found.matches],...(warnings.length?{warnings}:{})},text:{searchQuery:{search:input.search,scope:input.scope??'all'}}}}
-    catch(error){if(error instanceof KnowledgeError&&error.code)return {answer:errorAnswer('get_nodes',[{code:error.code,message:knowledgeMessage(error),fix:error.fix!}])};throw error;}
+    try{return await searchSpaces(deps,call,deps.knowledge.spaces,input.search,input.scope??'all',input.paths,input.cursor||null);}
+    catch(error){if(error instanceof KnowledgeError&&error.code)return {answer:errorAnswer('get_nodes',[knowledgeError(error)])};throw error;}
   }
   // An empty cursor is no cursor (a model may fill an optional string with ''), for a reference as for a subtree.
   const cursor = input.cursor === undefined || input.cursor === '' ? null : input.cursor;
@@ -1072,21 +1096,21 @@ const getNodes: Handler = async (deps, call, args) => {
     const existence = await recordExistence(deps.records.store, call.principal.id, found.items[0] ?? null);
     if (existence === 'neutral') return unavailable();
     const exists = existence === 'exists';
-    return missingObject(exists, `运行 ${run}`, exists ? '读你自己的运行，或请这个运行的运行者分享给你' : '检查运行号；运行号来自 start_run 的回答');
+    return missingObject(exists, `run ${run}`, exists ? 'Read a run of your own, or ask its runner to share it' : 'Check the run number: start_run returns it');
   };
   if (input.reference !== undefined) {
     // A cursor goes with the reference it pages (TextContext.cursor); a subtree read never mixes in.
     const mixed = (['root', 'paths', 'depth', 'space'] as const).filter((key) => input[key] !== undefined);
-    if (mixed.length > 0) return { answer: errorAnswer('get_nodes', [violation('get_nodes', `/${mixed[0]}`, '按引用读取时不再给 root、paths 或 depth', READ_FIX)]) };
+    if (mixed.length > 0) return { answer: errorAnswer('get_nodes', [violation('get_nodes', `/${mixed[0]}`, `reference was given, and /${mixed[0]} cannot go with it`, READ_FIX)]) };
     if (input.run !== undefined && (await runDetail(input.run)) === null) return { answer: errorAnswer('get_nodes', [await runMissing(input.run)]) };
     return readReference(deps, call, input.reference, input.run, cursor);
   }
   let root = input.root;
   if(root===undefined&&input.run===undefined&&input.reference===undefined&&deps.knowledge.spaces){
     const space=input.space??call.principal.id;
-    if(space===call.principal.id&&await deps.records.personalPayloads?.mode(call.principal.id)===SyncModeSchema.enum.local){
+    if(space===call.principal.id&&await keptOnDevices(deps,call)){
       if(cursor)return {answer:errorAnswer('get_nodes',[unavailable()])};
-      return {answer:{call_result:'ok',errors:[],nodes:[],coverage:{complete:true,examined:0,total:0},next:null}};
+      return {answer:{call_result:'ok',errors:[],nodes:[],coverage:{complete:false,examined:0},warnings:[onItsDevices('Nothing was read.')],next:null}};
     }
     const visible=await deps.knowledge.spaces.paths(call.principal,space);
     if(!visible.length)return {answer:errorAnswer('get_nodes',[unavailable()])};
@@ -1099,7 +1123,7 @@ const getNodes: Handler = async (deps, call, args) => {
     if (detail === null) return { answer: errorAnswer('get_nodes', [await runMissing(input.run)]) };
     if(input.space!==undefined&&root===undefined&&deps.knowledge.spaces){
       const locks=detail.run.knowledge_spaces;
-      if(input.space===call.principal.id&&locks?.owner===call.principal.id&&locks.personal===null&&!cursor)return {answer:{call_result:'ok',errors:[],nodes:[],coverage:{complete:true,examined:0,total:0},next:null}};
+      if(input.space===call.principal.id&&locks?.owner===call.principal.id&&locks.personal===null&&!cursor)return {answer:{call_result:'ok',errors:[],nodes:[],coverage:{complete:false,examined:0},warnings:[{code:'SOURCE_UNAVAILABLE',message:'Nothing was read. This run has no personal knowledge: the account kept it on its own devices only when the run started'}],next:null}};
       root=input.space==='team'?locks?.team:input.space===locks?.owner?locks.personal??undefined:(await deps.knowledge.spaces.current(input.space))?.root;
       if(!root)return {answer:errorAnswer('get_nodes',[unavailable()])};
     }
@@ -1107,11 +1131,11 @@ const getNodes: Handler = async (deps, call, args) => {
     if(root===detail.run.root){composition=null;const ids=detail.run.target_basis.flatMap(claim=>{const data=claim.statement.data;return data&&data.root===root&&typeof data.composition==='string'?[data.composition]:[];});if(new Set(ids).size===1)composition=ids[0];}
     if (root === undefined) {
       note(`run ${input.run} locked no knowledge root`);
-      return { answer: errorAnswer('get_nodes', [violation('get_nodes', '/run', '这次运行没有锁定知识根', '给出要读取的 root，或用 reference 读取已绑定的来源')]) };
+      return { answer: errorAnswer('get_nodes', [violation('get_nodes', '/run', `The run ${input.run} locked no knowledge root`, 'Give the root to read, or read a source of the run by its reference')]) };
     }
   }
   if (root === undefined) {
-    return { answer: errorAnswer('get_nodes', [violation('get_nodes', '', '要给出 run、root 或 reference 之一', '给出 start_run 返回的 run，或一个知识根，或一个引用')]) };
+    return { answer: errorAnswer('get_nodes', [violation('get_nodes', '', 'One of run, root or reference is needed, and none was given', 'Give the run that start_run returned, a knowledge root, or a reference')]) };
   }
   let page;
   if(input.space!==undefined&&deps.knowledge.spaces&&(await deps.knowledge.spaces.version(root))?.body.space!==input.space)return {answer:errorAnswer('get_nodes',[unavailable()])};
@@ -1122,39 +1146,77 @@ const getNodes: Handler = async (deps, call, args) => {
     } catch(error) {
       if(error instanceof IntegrityError) {
         note(`knowledge original integrity failed: ${describeError(error)}`);
-        return {answer:errorAnswer('get_nodes',[{code:'SOURCE_INTEGRITY_UNPROVEN',message:'缺少经摘要核验的知识原件；请管理员从备份恢复后重读',fix:PROTOCOL_CODES.SOURCE_INTEGRITY_UNPROVEN.fix}])};
+        return {answer:errorAnswer('get_nodes',[registered('SOURCE_INTEGRITY_UNPROVEN')])};
       }
       if(error instanceof KnowledgeError && error.code!==null) {
-        return {answer:errorAnswer('get_nodes',[{code:error.code,message:knowledgeMessage(error),fix:error.fix!,...(typeof error.detail.path==='string'?{path:error.detail.path}:cursor?{path:'/cursor'}:{})}])};
+        return {answer:errorAnswer('get_nodes',[{...knowledgeError(error),...(typeof error.detail.path==='string'?{path:error.detail.path}:cursor?{path:'/cursor'}:{})}])};
       }
       note(`knowledge reader attempt ${attempt+1} failed: ${describeError(error)}`);
       if(attempt===2) {
         const next=new Date((deps.now?.()??new Date()).getTime()+1000).toISOString();
-        return {answer:errorAnswer('get_nodes',[{code:'SOURCE_RETRYABLE',message:`缺少这次知识页的读取结果；下一次重读时间 ${next}，保持原查询重读`,fix:PROTOCOL_CODES.SOURCE_RETRYABLE.fix}])};
+        return {answer:errorAnswer('get_nodes',[{code:'SOURCE_RETRYABLE',message:`The knowledge could not be read in three tries. It can be read again from ${next} on`,fix:'Send the same call again. If it fails again, an administrator has to restore the read'}])};
       }
       await new Promise(resolve=>setTimeout(resolve,10*(attempt+1)));
     }
   }
   if (page === null) {
-    note(`knowledge root ${root} (paths ${clipNote(JSON.stringify(input.paths ?? ['/']), 300)}) is absent or not readable by ${call.principal.id}`);
     // Without a tree reader that can tell, the answer stays neutral; a probe is never a reason for an internal error.
     const probe = typeof deps.knowledge.treeReader === 'function' ? deps.knowledge.treeReader().rootExists : undefined;
     const exists = probe ? await Promise.resolve(probe(root)).catch(() => null) : null;
-    return { answer: errorAnswer('get_nodes', [exists === null ? unavailable() : missingObject(exists, `知识树根 ${root}`, exists ? ROOT_FORBIDDEN_FIX : ROOT_ABSENT_FIX)]) };
+    // A path of such a root may be a name in somebody's own space: the log does not show it, as it does not show the arguments of the call (call-diagnostics.ts).
+    note(`knowledge root ${root}${exists === null ? '' : ` (paths ${clipNote(JSON.stringify(input.paths ?? ['/']), 300)})`} is absent or not readable by ${call.principal.id}`);
+    return { answer: errorAnswer('get_nodes', [exists === null ? unavailable() : missingObject(exists, `knowledge tree root ${root}`, exists ? 'Ask an administrator to assign your account a workflow or a skill that is bound to this product line. Or read a root that a run of your account locks' : 'Check the knowledge root. It comes from a run or from get_nodes')]) };
   }
-  let nodeVersion: string | undefined;
-  if (input.space === undefined && (page.nodes.length === 0 || page.coverage.note?.includes('不存在'))) {
-    const infos = await deps.knowledge.rootInfo(root).catch(() => []);
-    const build = infos.find((info) => info.build !== null)?.build;
-    if (build) nodeVersion = build.name || build.line;
-  }
+  const missed = page.missed ?? [], knowledge = missed.some((row) => row.code === 'SOURCE_ABSENT') ? await knowledgeOf(deps, root) : '';
+  const warnings = missedPaths(missed, input.paths ?? [], (level) => ({ message: `${knowledge} has no ${said(level)}` }));
+  const neutral = missed.filter((row) => row.code === 'SOURCE_UNAVAILABLE').length;
+  if (neutral > 0) note(`${neutral} of the paths of the knowledge root ${root} are not there, not shared with ${call.principal.id}, or not given by the run`);
+  // Nothing of what was asked for may be read by this account, or in this run: that is a refusal, and no empty answer.
+  if (cursor === null && page.nodes.length === 0 && page.next === null && missed.length > 0 && missed.every((row) => row.code !== 'SOURCE_ABSENT')) return { answer: errorAnswer('get_nodes', atMost(warnings)) };
   // What the reader's own knowledge bases add to this version: read with his permission, on the first page that holds the top.
   const supplements = cursor === null && page.nodes.length > 0 && (input.paths ?? ['/']).includes('/') ? await supplementsOf(deps, call.principal, root, call.context.adminNote) : [];
   return {
-    answer: { call_result: 'ok', errors: [], root, nodes: page.nodes, coverage: page.coverage, next: page.next, ...(supplements.length > 0 ? { supplements } : {}) },
-    ...(nodeVersion ? { text: { nodeContext: { version: nodeVersion } } } : {}),
+    answer: { call_result: 'ok', errors: [], root, nodes: page.nodes, coverage: page.coverage, next: page.next, ...(warnings.length > 0 ? { warnings: atMost(warnings) } : {}), ...(supplements.length > 0 ? { supplements } : {}) },
   };
 };
+
+const NO_LINE = 'This account may read no version line';
+
+/** get_nodes with search: the leads, how many there are in all and in each part that was searched, and what was not searched. */
+async function searchSpaces(deps: ServerDeps, call: ToolCall, spaces: NonNullable<ServerDeps['knowledge']['spaces']>, search: string, scope: KnowledgeSearchScope, paths: readonly string[] | undefined, cursor: string | null): Promise<Reply> {
+  // The knowledge bases the caller built or may use are searched beside the spaces, on the first page: their passages first. No path leads to them.
+  const bases = cursor === null && paths === undefined ? await searchBases(deps, call, search, scope) : { matches: [], warnings: [] };
+  const passages = bases.total ?? 0, cut = passages > bases.matches.length;
+  const found = await spaces.search(call.principal, search, scope, cursor, undefined, paths, cut || bases.warnings.length > 0);
+  const onDevices = (scope === 'personal' || scope === 'all') && await keptOnDevices(deps, call);
+  // A path in a version line is not one of the personal space.
+  const elsewhere = onDevices && (paths === undefined || paths.some((path) => !found.lines?.some((line) => withinSpacePath(path, line))));
+  const lines = found.lines === null ? '' : found.lines.length === 0 ? `. ${NO_LINE}` : `. The version lines that this account may read: ${found.lines.map(said).join(', ')}`;
+  // Where the personal space alone was asked for and is not at the Hub, no path was looked for.
+  const missed = missedPaths(elsewhere && scope === 'personal' ? [] : found.missed, paths ?? [], (level) => ({
+    message: `There is no ${said(level)} in ${placesOf(scope, onDevices)}`,
+    fix: `Give paths that are there${lines}`,
+  }));
+  if (missed.length > 0 && found.searched.length === 0 && found.warnings === undefined && !elsewhere) return { answer: errorAnswer('get_nodes', atMost(missed)) };
+  const unsearched = [...(elsewhere ? [onItsDevices('The personal space was not searched.')] : []), ...(found.warnings ?? []), ...bases.warnings], warnings = [...missed, ...unsearched];
+  const wordless = knowledgeTokens(search).length === 0, nowhere = found.searched.length === 0 && bases.matches.length === 0 && (wordless || unsearched.length > 0);
+  const gone = new Set(found.missed.map((row) => row.path));
+  const notes = [
+    ...(wordless ? ['The spaces were not searched: the words have no letter and no digit'] : found.searched.length > 0 ? [searchedNote(found.searched, call.principal.id, bases.total)] : []),
+    ...(found.lines?.length === 0 && (paths === undefined || paths.includes('/')) ? [`${NO_LINE}, so none was searched`] : []),
+    ...(passages > 0 ? [`The passages of the knowledge bases stand first${cut ? `, and only the best ${bases.matches.length} are listed` : ''}`] : []),
+    ...(cursor !== null && found.open ? ['The first page says what is left out of the knowledge bases of the account'] : []),
+    ...(paths === undefined ? [] : ['The knowledge bases of the account were not searched: no path leads to them']),
+  ];
+  return {
+    answer: {
+      call_result: 'ok', errors: [], matches: [...bases.matches, ...found.matches], next: found.next,
+      coverage: { complete: found.next === null && warnings.length === 0 && !found.open && !wordless, examined: found.examined, ...(unsearched.length > 0 || wordless || (cursor !== null && found.open) ? {} : { total: found.total }), ...(notes.length > 0 ? { note: notes.join('. ') } : {}) },
+      ...(warnings.length > 0 ? { warnings: atMost(warnings) } : {}),
+    },
+    text: { searchQuery: { search, scope, ...(paths === undefined ? {} : { paths: paths.filter((path) => !gone.has(path)) }), entries: found.total, passages, nowhere } },
+  };
+}
 
 /**
  * get_nodes with a reference: the content by read tier (D06 F[3]); the reader's permission is checked again on every read.
@@ -1168,7 +1230,7 @@ async function readReference(deps: ServerDeps, call: ToolCall, reference: string
     parsed = parseReference(reference);
   } catch (error) {
     if (!(error instanceof ReferenceSyntaxError)) throw error;
-    return { answer: errorAnswer('get_nodes', [{ code: 'REFERENCE_UNRESOLVED', message: `引用格式不对：${error.message}`, fix: PROTOCOL_CODES.REFERENCE_UNRESOLVED.fix }]) };
+    return { answer: errorAnswer('get_nodes', [{ code: 'REFERENCE_UNRESOLVED', message: `引用格式不对：${error.message}`, fix: PROTOCOL_CODES.REFERENCE_UNRESOLVED.fix, ...englishOf(error, 'The reference does not have the right form: ') }]) };
   }
   let contributionNote:string|null=null;
   if(parsed.scheme==='rec'){
@@ -1200,7 +1262,7 @@ async function readReference(deps: ServerDeps, call: ToolCall, reference: string
   })); } finally { documents.dispose?.(); }
   if (!result.resolved) {
     if (result.code === 'SOURCE_UNAVAILABLE' && !result.parser_missing) return { answer: errorAnswer('get_nodes', [unavailable()]) };
-    return { answer: errorAnswer('get_nodes', [{ code: result.code, message: result.message, fix: result.fix }]) };
+    return { answer: errorAnswer('get_nodes', [{ code: result.code, message: result.message, fix: result.fix, ...englishOf(result) }]) };
   }
   if (cursor !== null) {
     const problem = pageCursorProblem(result.reference, cursor);
@@ -1212,17 +1274,14 @@ async function readReference(deps: ServerDeps, call: ToolCall, reference: string
   const spaceVersion=parsed.scheme==='tree'&&parsed.entry&&deps.knowledge.spaces?await deps.knowledge.spaces.version(parsed.root):null;
   const spaceEntry=spaceVersion&&parsed.scheme==='tree'&&parsed.entry?await deps.knowledge.spaces!.entry(call.principal,parsed.root,parsed.path,parsed.entry):null;
   if(spaceVersion&&parsed.scheme==='tree'&&!spaceEntry&&!spaceVersion.body.products.some(m=>parsed.path===m.path||parsed.path.startsWith(m.path+'/')))return {answer:errorAnswer('get_nodes',[unavailable()])};
-  const spaceNote=spaceEntry?'状态 '+labelOf('knowledge_entry_status',spaceEntry.row.status)+(spaceEntry.grounds_withdrawn.length||spaceEntry.grounds_withdrawn_hidden_count?'；'+labelOf('validity_status','grounds_withdrawn'):'')+(spaceEntry.grounds_withdrawn_hidden_count?`；另有 ${spaceEntry.grounds_withdrawn_hidden_count} 项依据不可读取`:'')+(spaceEntry.body.grounds.length?'；已逐条检查引文与路径':'；未提供依据，内容未核验'):null;
+  const notRead=(count:number|undefined):string=>count?`. ${count} more grounds cannot be read by this account`:'';
+  const spaceNote=spaceEntry?`This entry is ${spaceEntry.row.status}`+(spaceEntry.grounds_withdrawn.length||spaceEntry.grounds_withdrawn_hidden_count?', and its grounds were withdrawn':'')+notRead(spaceEntry.grounds_withdrawn_hidden_count)+(spaceEntry.body.grounds.length?'. Its quotations and paths were checked':'. It names no grounds, so nothing of it was checked'):null;
   const recordView=parsed.scheme==='rec'?await deps.records.store.get(parsed.record):null;
   const resultView=recordView?.kind==='validation_result'&&deps.runs.resultState?await deps.runs.resultState(call.principal,recordView.body as import('../../contracts/src/validation.ts').ValidationResult):null;
-  // A stored result is read by its reference alone, without the run: its words are those of the workflow of the run it belongs to
-  // (one lookup of the run record; the reader can read the result, and the word is the workflow's own, not data of the run).
-  const resultRun=recordView?.kind==='validation_result'?(recordView.body as { run?: unknown }).run:undefined;
-  const runRecord=typeof resultRun==='string'&&RunId.safeParse(resultRun).success&&deps.records?.store?await deps.records.store.find<{ pack_digest?: unknown; pack_space?: string }>({ key: 'runs.id', value: resultRun, kind: 'run', limit: 1 }).catch(()=>null):null;
-  const frozen=runRecord?.items[0]?.body;
-  const itemLabel=frozen!==undefined&&isSha256(frozen.pack_digest)?await itemLabelOf(deps,{ pack_digest: frozen.pack_digest, pack_space: frozen.pack_space },note):undefined;
-  const groundsNote=resultView?.grounds_withdrawn?.length||resultView?.grounds_withdrawn_hidden_count?labelOf('validity_status','grounds_withdrawn')+(resultView?.grounds_withdrawn_hidden_count?`；另有 ${resultView.grounds_withdrawn_hidden_count} 项依据不可读取`:''):null;
-  const derivedNote=[groundsNote,result.note,contributionNote,spaceNote,feedingState?.validity==='invalid'?'喂入根据已失效；撤回及来源修订记录：'+feedingState.retractions.join('、'):null].filter(Boolean).join('；');
+  const groundsNote=resultView?.grounds_withdrawn?.length||resultView?.grounds_withdrawn_hidden_count?`The grounds of this result were withdrawn${notRead(resultView?.grounds_withdrawn_hidden_count)}`:null;
+  const feedingNote=feedingState?.validity==='invalid'?`What this record rests on no longer holds. The records of the withdrawal: ${feedingState.retractions.join(', ')}`:null;
+  const notes=[groundsNote,result.note,contributionNote,spaceNote,feedingNote].filter((note):note is string=>Boolean(note));
+  const derivedNote=notes.length>1?notes.map(said).join('. '):notes[0];
   const content = {
     reference: result.reference,
     read_tier: result.readTier,
@@ -1232,7 +1291,7 @@ async function readReference(deps: ServerDeps, call: ToolCall, reference: string
     ...(result.summary!==null||feedingState||spaceEntry||groundsNote?{structure:{...result.summary,...(groundsNote?{grounds_withdrawn:resultView?.grounds_withdrawn,...(resultView?.grounds_withdrawn_hidden_count?{grounds_withdrawn_hidden_count:resultView.grounds_withdrawn_hidden_count}:{})}:{}),...(feedingState?{feeding_state:feedingState}:{}),...(spaceEntry?{entry_status:spaceEntry.row.status,grounds:spaceEntry.body.grounds,grounds_withdrawn:spaceEntry.grounds_withdrawn,...(spaceEntry.grounds_withdrawn_hidden_count?{grounds_withdrawn_hidden_count:spaceEntry.grounds_withdrawn_hidden_count}:{}),data:spaceEntry.body.content.data,applicability:spaceEntry.body.content.applicability,...(spaceEntry.cited_count!==null?{cited_count:spaceEntry.cited_count}:{})}:{})}}:{}),
     ...(derivedNote?{note:derivedNote}:{}),
   };
-  return { answer: { call_result: 'ok', errors: [], content,...(feedingReceipt?{feeding_objects:feedingReceipt.objects,feeding_pending:feedingReceipt.pending}:{}) }, text: { cursor, ...(itemLabel===undefined?{}:{ itemLabel }) } };
+  return { answer: { call_result: 'ok', errors: [], content,...(feedingReceipt?{feeding_objects:feedingReceipt.objects,feeding_pending:feedingReceipt.pending}:{}) }, text: { cursor } };
 }
 
 const HANDLERS: Record<ToolName, { run: Handler; cancellableRead: boolean }> = {
@@ -1262,7 +1321,7 @@ export interface ToolResult {
 /** Runs one tool call and returns the MCP result; an answer that violates the output schema throws an internal error instead. */
 export async function callTool(deps: ServerDeps, call: ToolCall, name: string, args: Record<string, unknown> | undefined): Promise<ToolResult> {
   if (!DEFINITIONS.has(name) || !isToolName(name)) return callToolWithPermissions(deps,call,name,args);
-  try { return await withRequestPermissions(deps.records?.artifacts,call.principal,()=>callToolWithPermissions(deps,call,name,args)); }
+  try { return await checkTreesOnce(()=>withRequestPermissions(deps.records?.artifacts,call.principal,()=>callToolWithPermissions(deps,call,name,args))); }
   catch (error) {
     if (error instanceof McpError) throw error;
     call.state.callResult = 'error';
@@ -1271,11 +1330,32 @@ export async function callTool(deps: ServerDeps, call: ToolCall, name: string, a
   }
 }
 
+/**
+ * The answer for a program: both languages, with the English of every error as the text says it. A submit_result has the statuses of the
+ * items in the place of the whole result, which is megabytes for a run of many items, would go out twice in each answer (here and in the
+ * text for model reference) and stays readable as the record the answer names.
+ */
+function forProgram<T extends { errors: ProtocolError[] }>(call: ToolCall, definition: ToolDefinition, both: T, english: readonly ProtocolError[]): T {
+  const answer = { ...both, errors: both.errors.map((error, i) => {
+    const { message, fix, recommendation_warrant } = english[i]!;
+    return { ...error, english: { message, ...(fix === undefined ? {} : { fix }) }, ...(recommendation_warrant === undefined ? {} : { recommendation_warrant }) };
+  }) };
+  const { result: whole, ...rest } = answer as T & { result?: ValidationResult };
+  if (definition.name !== 'submit_result' || whole === undefined) return answer;
+  // The record is written by now: whatever goes wrong here, the caller still gets an answer, the whole one.
+  let statuses: ReturnType<typeof itemStatusesOf>;
+  try { statuses = itemStatusesOf(whole, inEnglish); } catch (error) { call.context.adminNote(`the item statuses of a submit_result answer could not be taken from its result; the whole result was sent: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500)); return answer; }
+  const minimal = definition.output.safeParse({ ...rest, item_statuses: statuses });
+  if (minimal.success) return minimal.data as T;
+  call.context.adminNote(`the minimal answer of submit_result does not conform to its output schema; the whole result was sent: ${minimal.error.issues.slice(0, 5).map((issue) => `${pointerOfPath(issue.path) || '/'} ${issue.message}`).join('; ')}`);
+  return answer;
+}
+
 async function callToolWithPermissions(deps: ServerDeps, call: ToolCall, name: string, args: Record<string, unknown> | undefined): Promise<ToolResult> {
   const definition = DEFINITIONS.get(name);
   if (definition === undefined || !isToolName(name)) {
     call.state.callResult = 'error';
-    throw new McpError(ErrorCode.InvalidParams, `没有这个工具：${name.slice(0, 100)}`);
+    throw new McpError(ErrorCode.InvalidParams, `There is no tool “${name.slice(0, 100)}”`);
   }
   let reply: Reply;
   try {
@@ -1295,22 +1375,21 @@ async function callToolWithPermissions(deps: ServerDeps, call: ToolCall, name: s
     call.context.adminNote(`the answer of ${name} does not conform to its output schema and was not sent: ${issues.join('; ')}`);
     throw internalError(call.context.traceId);
   }
-  let value = checked.data as Answer & { call_result: CallResult; errors: ProtocolError[]; acceptance?: Acceptance };
-  call.state.callResult = value.call_result;
-  call.state.acceptance = value.acceptance ?? null;
-  call.state.errorCode = value.call_result === 'error' ? (value.errors[0]?.code ?? null) : null;
-  const role: CallerRole = call.principal.role === 'admin' ? 'admin' : 'user';
-  const accountName = call.principal.name;
-  if (role === 'admin' && Array.isArray(value.errors) && value.errors.length > 0) {
-    value = {
-      ...value,
-      errors: value.errors.map((error) => {
-        const fix = fixByRole(error.code, 'admin', error.fix, accountName);
-        return fix === undefined ? error : { ...error, fix };
-      }),
-    };
+  type Told = Answer & { call_result: CallResult; errors: ProtocolError[]; acceptance?: Acceptance };
+  // The answer as it was stored and thrown, each Chinese text with its English beside it where it has one, and the same as a model reads it.
+  const both = checked.data as Told;
+  let value = forModel(both);
+  call.state.callResult = both.call_result;
+  call.state.acceptance = both.acceptance ?? null;
+  call.state.errorCode = both.call_result === 'error' ? (both.errors[0]?.code ?? null) : null;
+  const admin = call.principal.role === 'admin';
+  if (value.errors.length > 0) {
+    value = { ...value, errors: value.errors.map((error) => {
+      const fix = (admin ? adminFix(error) : undefined) ?? error.fix ?? PROTOCOL_CODES[error.code as ProtocolCode]?.english.fix;
+      return fix === undefined ? error : { ...error, fix };
+    }) };
   }
-  if (value.call_result === 'error' && Array.isArray(value.errors) && value.errors.length > 0) {
+  if (value.call_result === 'error') {
     const published = PUBLISHED.get(name);
     if (published !== undefined) {
       try {
@@ -1332,34 +1411,21 @@ async function callToolWithPermissions(deps: ServerDeps, call: ToolCall, name: s
       }
     }
   }
-  // What the run's workflow calls its items: from the run the call names, else from the run a stored result belongs to (readReference).
-  const itemLabel = reply.text?.itemLabel ?? (feedRun ? await itemLabelOf(deps, feedRun, call.context.adminNote) : undefined);
-  const context: TextContext = { ...reply.text, paging: PAGING, items: feedRun?.items, ...(itemLabel === undefined ? {} : { itemLabel }), caller: { role, name: accountName } };
+  const context: TextContext = { ...forModel(reply.text), items: feedRun?.items, caller: { role: admin ? 'admin' : 'user' } };
   let text: string;
   try {
     text = toolText(name, value, context);
   } catch (error) {
-    // A valid answer (a run or a result may already be stored) is never lost to its text: a minimal one, the reason noted.
+    // A valid answer (a run or a result may already be stored) is never lost to its text: a fixed one, the reason noted.
     call.context.adminNote(`the text of the ${name} answer could not be laid out: ${describeError(error)}`);
-    text = fallbackText(name, value, context);
+    text = FALLBACK_TEXT;
   }
-  // A caller that preferred a minimal return gets the statuses of the items in the place of the whole result: the result of a
-  // run of many items is megabytes, went out twice in each answer (here and in the text for model reference) and stays
-  // readable as the record the answer names. The text above was laid out from the whole result.
-  const whole = (value as { result?: ValidationResult }).result;
-  if (name === 'submit_result' && call.context.returnMinimal === true && whole !== undefined) {
-    const { result: _whole, ...rest } = value as typeof value & { result?: ValidationResult };
-    // The record is written by now: whatever goes wrong here, the caller still gets an answer, the whole one.
-    let statuses: ReturnType<typeof itemStatusesOf> | null = null;
-    try { statuses = itemStatusesOf(whole); } catch (error) { call.context.adminNote(`the item statuses of a submit_result answer could not be taken from its result; the whole result was sent: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500)); }
-    const minimal = statuses === null ? null : definition.output.safeParse({ ...rest, item_statuses: statuses });
-    if (minimal?.success) value = minimal.data as typeof value;
-    else if (minimal) call.context.adminNote(`the minimal answer of submit_result does not conform to its output schema; the whole result was sent: ${minimal.error.issues.slice(0, 5).map((issue) => `${pointerOfPath(issue.path) || '/'} ${issue.message}`).join('; ')}`);
-  }
+  if (call.context.returnMinimal === true) value = forProgram(call, definition, both, value.errors);
   return {
     content: [
       { type: 'text', text },
-      { type: 'text', text: modelReferencesText(value, context) },
+      // The packs' own tools read the answer of a hand-in from this block, whole.
+      { type: 'text', text: modelReferencesText(value, context, name === 'submit_result' ? '' : text) },
     ],
     structuredContent: value,
     isError: value.call_result === 'error',

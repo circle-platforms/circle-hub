@@ -7,7 +7,7 @@ import { SpaceEntryOrigin } from './spaces.ts';
 import {PROTOCOL_CODES} from '../generated/protocol.ts';
 import { referenceUriOf, TreePath } from './reference.ts';
 
-export const KnowledgeShareInput = SpaceEntryOrigin.omit({ space: true }).extend({team_path:TreePath.optional()});
+export const KnowledgeShareInput = SpaceEntryOrigin.omit({ space: true }).extend({path:TreePath.describe('Tree path of the entry, as the Hub wrote it'),team_path:TreePath.describe('Tree path of the team directory').optional()});
 /**
  * A single-item share (sync capability share-single-item, owner ruling 1 on issue 141): the entry revision and its own
  * sources arrived in one request without a server copy of the personal space. `team_mark` is the account holder's

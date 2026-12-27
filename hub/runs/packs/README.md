@@ -175,15 +175,18 @@ artifact under verification, W02 F[7]), `publish.author_samples_only`.
 7. **Extraction**: `<extractDir>/<digest>`, directories 0500 and files 0400, `pack.json` written as the canonical manifest
    (its SHA-256 is the digest). A tree is written under `.tmp-<digest>-<random>` and renamed into place; a rename onto an
    existing tree (ENOTEMPTY, EEXIST, or EACCES on macOS for a read-only directory) means another writer won, and that tree is
-   verified instead. Every use verifies every file (size, SHA-256, mode, one link, nothing extra, no links); a tree that does
+   verified instead. Every use verifies every file (size, SHA-256, mode, one link, nothing extra, no links), within one call of
+   a tool the first use of each tree (`checkTreesOnce`); a tree that does
    not match is moved to `.quarantine/` (kept for inspection), reported to `onTamper` and rebuilt from the verified objects.
    One build per digest at a time in a process.
 8. **Ports.** Every call re-reads the account (absent or disabled: null or empty; the role stored now, not the one in the
    Principal). `WorkflowStore.forUser` lets enabled administrators use every published, non-withdrawn team workflow pack
    without an assignment (R01 R[1]), while other callers need an assignment and personal-space packs keep their owner or
    explicitly shared audience; absent, unassigned, withdrawn, unknown, malformed and other kinds give the same `null`.
-   `summaries` lists the newest usable version of every usable workflow pack; `products` are the names of the bound lines,
-   `repair_rounds` the most rounds any repair row allows.
+   `summaries` lists the newest usable version of every usable workflow pack and every installed skill, with a `pack` the
+   entries of that id alone; `products` are the names of the bound lines, `repair_rounds` the most rounds any repair row allows.
+   Whether a skill is installed is in its own installation record: `installedVersions`, `canUse` and `usable` open no file and
+   say nothing of the files. `installedSkills` and `open` give a version to use, with every file checked (item 7).
    `PacksPort` shows workflow and system packs by reference and product packs only while active; `readableProducts` is the
    lines bound by the assigned workflow packs (`product.id`, else every active product pack offering every required catalog),
    and every active line for admins. `PackCatalogPort` lists for a user the newest usable version of each assigned workflow

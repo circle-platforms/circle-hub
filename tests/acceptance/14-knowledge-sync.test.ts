@@ -14,7 +14,7 @@ let consoleClient: ConsoleClient;
 
 before(async () => {
   postgres = await startPostgres();
-  bed = await openBed({ postgres, syncTwoName: true, syncOneName: false });
+  bed = await openBed({ postgres, syncOneName: false, plm: false });
   consoleClient = await openConsole(bed.hub, bed.hub.admin.token);
 });
 after(async () => {
@@ -23,19 +23,8 @@ after(async () => {
 });
 
 describe('scenario 14: knowledge sync, idempotence, incrementality, and root diff', () => {
-  let initialRoot: string;
-
-  test('the shared bed explicitly deploys empty applicability vocabularies before its real product sync', async () => {
-    const snapshot=await bed.hub.records.variables.snapshot();
-    for(const name of ['FAMX_COMPONENTS','FAMX_LICENSES','FAMX_DEPLOYMENT_FORMS']){
-      assert.ok(snapshot.has(name),name);
-      const resolved=await bed.hub.records.variables.resolveVariables({value:'${var:'+name+'}'},'synthetic-applicability',snapshot);
-      assert.deepEqual(resolved.value,{value:[]});
-    }
-    assert.equal(bed.syncs.two?.error,null);
-  });
-
-  test('initial sync produced roots for both name families', () => {
+  test('the first sync gives roots for both name families, a rerun produces nothing, and one build added to the site produces only that build', async () => {
+    // The first sync: the one of the bed.
     const sync = bed.syncs.two;
     assert.ok(sync);
     assert.equal(sync.error, null);
@@ -43,15 +32,14 @@ describe('scenario 14: knowledge sync, idempotence, incrementality, and root dif
 
     const produced = sync.builds.find((b) => b.outcome === 'produced');
     assert.ok(produced && produced.root, JSON.stringify({counts:sync.counts,builds:sync.builds.map(({name,outcome,reason,root})=>({name,outcome,reason,root}))},null,2));
-    initialRoot = produced.root;
+    const initialRoot = produced.root;
 
     // Both name families present in build reports (e.g. Rel_FAMX_... and Rel_FAMY_...)
     const names = sync.builds.map((b) => b.name);
     assert.ok(names.some((n) => n.includes('FAMX')), 'FAMX family in builds');
     assert.ok(names.some((n) => n.includes('FAMY')), 'FAMY family in builds');
-  });
 
-  test('a rerun is idempotent: nothing produced again, pointers unchanged', async () => {
+    // The same again: nothing is produced, the pointers stay.
     const rerun = await bed.hub.knowledgeSync(bed.product.line);
     assert.equal(rerun.error, null);
     assert.equal(rerun.counts.produced, 0, 'idempotent rerun produces 0 new roots');
@@ -63,9 +51,8 @@ describe('scenario 14: knowledge sync, idempotence, incrementality, and root dif
         assert.match(build.reason, /已有根/);
       }
     }
-  });
 
-  test('incremental sync: adding one build to site produces only that build', async () => {
+    // One build more on the site.
     const newBuildName = 'Rel_FAMX_10_6_1_99';
     const siteBase = bed.site.SITE_BASE;
     const newTreeXml = bed.site.tree().replace('interval', 'new_metric');

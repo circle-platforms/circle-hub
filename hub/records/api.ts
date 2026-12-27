@@ -16,7 +16,7 @@ export {INITIAL_PERSONAL_EPOCH,disclosedExistence,personalOwnerOf,recordExistenc
 export {MAX_GENERATED_INPUTS,RECORD_COPY_ENVELOPE_BYTES,ordinaryUploaderOf} from './artifacts.ts';
 import type {PgPersonalSync} from './personal-sync.ts';
 import type {PgPersonalPayloads} from './personal-payloads.ts';
-export type { SpaceIndexScope, SpaceIndexState, SpaceSearchDocument, SpaceSearchIndex, SpaceSearchRow } from './space-index.ts';
+export type { SpaceIndexScope, SpaceIndexState, SpaceSearchDocument, SpaceSearchIndex, SpaceSearchPage, SpaceSearchRow, SpaceSearchScope } from './space-index.ts';
 export { PRODUCT_QUOTA_PREFIX, pathKey } from './space-index.ts';
 export type { MemberAssetHandover, MemberHandover, MemberHandoverItem, MemberLeaseHandover, MemberDeletionPreview } from './member-deletions.ts';
 export {withReadScope,retireReadScope,readScopeValue,scopedRecordStore,memoReadPort,memoReadValue,memoReadCall} from './read-scope.ts';
@@ -386,9 +386,9 @@ export interface RecordStore {
   /**
    * The records of `kind` indexed under `key` with one of `values` that carry no index entry under `lacking`, verified, in
    * insertion order. The index entries decide which are read: a caller marks at writing the records a listing never needs,
-   * and one stored without the mark is read and looked at, so the answer does not depend on the mark being complete.
+   * and one stored without the mark is read and looked at, so the answer does not depend on the mark being complete. `limit`: the oldest so many.
    */
-  findLacking?<B = unknown>(query: { kind: RecordKind; key: string; values: readonly string[]; lacking: string }, tx?: Transaction): Promise<StoredRecord<B>[]>;
+  findLacking?<B = unknown>(query: { kind: RecordKind; key: string; values: readonly string[]; lacking: string; limit?: number }, tx?: Transaction): Promise<StoredRecord<B>[]>;
   /** Oldest matching record per index value, verified, in one query; equivalent to find({limit:1}) per value. */
   findFirstMany<B = unknown>(query: { key: string; values: readonly string[]; kind?: RecordKind ;}, tx?: Transaction): Promise<Map<string, StoredRecord<B>>>;
   /** The digests find would answer, page for page and with the same cursor, in a query that reads no record body. */
@@ -397,6 +397,12 @@ export interface RecordStore {
   findDigestsBatch?(queries: readonly FindQuery[], tx?: Transaction): Promise<Page<string>[]>;
   /** The digests findFirstMany would answer, in one query that reads no record body. */
   firstDigests(query: { key: string; values: readonly string[]; kind?: RecordKind ;}, tx?: Transaction): Promise<Map<string, string>>;
+  /**
+   * The distinct values that records of `kind` are indexed under at `key`, in no order, in one query that reads no record body. `values` asks for
+   * those among them only, `beside` for those of records that carry this entry as well. The index is derived: it says what to look at, and a verified
+   * read decides.
+   */
+  indexValues(query: { kind: RecordKind; key: string; values?: readonly string[]; beside?: IndexEntry }, tx?: Transaction): Promise<string[]>;
   /** Bounded index scan retaining each matching value and the record's append position. */
   findIndexed?<B = unknown>(query: IndexedQuery, tx?: Transaction): Promise<{ items: IndexedRecord<B>[]; next: IndexedCursor | null }>;
   /** The newest append position and the transactions open as this snapshot saw them. Read on its own: it takes a transaction id. */

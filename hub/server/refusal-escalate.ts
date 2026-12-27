@@ -1,12 +1,7 @@
 import type { z } from 'zod';
 import type { ProtocolError } from '../../contracts/src/common.ts';
 import type { CallLog } from '../records/api.ts';
-import {
-  callErrorCategoryOf,
-  errorPresentationOf,
-  isPackScopedCode,
-  type CallErrorCategory,
-} from './error-reasons.ts';
+import { callErrorCategoryOf, isPackScopedCode, type CallErrorCategory } from './error-reasons.ts';
 
 export { isPackScopedCode } from './error-reasons.ts';
 
@@ -39,7 +34,7 @@ export function escalationIdentityOf(
 ): EscalationIdentity | null {
   const category = callErrorCategoryOf(errorCode);
   if (category === null) return null;
-  if (category === '参数无效') {
+  if (category === 'invalid_parameters') {
     if (typeof parts.path === 'string' && parts.path.length > 0) return { path: parts.path };
     return null;
   }
@@ -73,11 +68,7 @@ export interface EscalationParts {
 
 export function countsTowardEscalation(code: string | null | undefined): boolean {
   if (typeof code !== 'string' || code.length === 0) return false;
-  if (SKIP_CODES.has(code)) return false;
-  const presentation = errorPresentationOf(code);
-  if (presentation.kind === 'unavailable') return false;
-  if (callErrorCategoryOf(code) === null) return false;
-  return true;
+  return !SKIP_CODES.has(code) && callErrorCategoryOf(code) !== null;
 }
 
 export function escalationTier(occurrence: number): EscalationTier {
@@ -87,22 +78,21 @@ export function escalationTier(occurrence: number): EscalationTier {
 }
 
 export function countLabelOf(occurrence: number): string {
-  return `这是一小时内第 ${occurrence} 次同样的错误`;
+  return `The same error has come ${occurrence} times within an hour`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function stringPlaceholder(schema: Record<string, unknown>): string {
-  if (schema.contentEncoding === 'base64' || (typeof schema.pattern === 'string' && schema.pattern.includes('A-Za-z0-9+/'))) {
-    return 'YQ==';
-  }
+/** A text that can stand for the one the caller has to give; undefined where none can: the content of a file has no placeholder. */
+function stringPlaceholder(schema: Record<string, unknown>): string | undefined {
+  if (schema.contentEncoding === 'base64') return undefined;
   if (typeof schema.pattern === 'string') {
     if (schema.pattern.includes('run_')) return 'run_01h2x3y4z5a6b7c8d9e0f1g2h3';
     if (/\[0-9a-f\]\{64\}/.test(schema.pattern)) return 'a'.repeat(64);
   }
-  return '<取值>';
+  return '<value>';
 }
 
 export function candidateFromInputSchema(schema: unknown, visibleValues?: ReadonlyMap<string, unknown>): unknown {
@@ -208,7 +198,8 @@ export function checkedExampleFromInputSchema(
       rest.push(candidate);
     }
   }
-  const tried: unknown[] = [...preferredPlaceholders, ...preferred, base, ...rest];
+  // A call without any of the parameters that the caller gave does something else, so it is no example of the call he meant.
+  const tried: unknown[] = [...preferredPlaceholders, ...preferred, base, ...(hints.size > 0 ? [] : rest)];
   for (const candidate of tried) {
     if (candidate === undefined) continue;
     if (examplePassesInput(candidate, input)) return JSON.stringify(candidate);
@@ -224,19 +215,18 @@ export function checkedPackDeclaredExample(declared: unknown, input: z.ZodType):
 export function categoryCloseOf(category: CallErrorCategory | null, retryAfterSeconds?: number): string | null {
   if (category === null) return null;
   switch (category) {
-    case '参数无效':
-      return '照原样重试不会成功。请按上面的输入格式示例检查并替换占位值；改后仍被拒绝，就停止重试，把这条错误原样报告给用户';
-    case '无权限':
-      return '请按这次拒绝给出的具体授权出口处理；未给出对象和授权方式时，请维护者补齐，停止重复同一请求';
-    case '不存在':
-      return '请用本次返回的可读名称和列表覆盖范围检查对象；仍未找到时停止重试并报告用户';
-    case '已被占用':
-      return '请检查这次返回的具体冲突对象和处置方式；缺少时请维护者补齐，不凭类别改订其他对象';
-    case '暂时不可用': {
+    case 'invalid_parameters':
+      return 'The same call will fail again. If a changed call is refused too, stop and report this error to the user';
+    case 'permission_denied':
+      return 'The same call will fail again until the right is given. Stop and report it to the user';
+    case 'not_found':
+      return 'The same call will fail again. Check the name or the number. If it is right, stop and report to the user that the object was not found';
+    case 'occupied':
+      return 'Repeating the call does not free it. Report to the user what holds it';
+    case 'temporarily_unavailable':
       return typeof retryAfterSeconds === 'number' && retryAfterSeconds > 0
-        ? `请等待 ${retryAfterSeconds} 秒后原样重试一次；仍不可用，就停止重试并报告用户`
-        : '本次未给出重试时刻；请按已披露故障检查，缺少具体下一步时请维护者补齐';
-    }
+        ? `Wait ${retryAfterSeconds} seconds and repeat the call once. If it fails again, stop and report it to the user`
+        : 'It is not known when a repeat can succeed. Stop and report it to the user';
   }
 }
 
@@ -254,9 +244,9 @@ export function buildEscalation(options: {
     return { occurrence, tier, countLabel, exampleJson: null, categoryClose: null, fixSuffix: null };
   }
   const sentences: string[] = [countLabel];
-  if (exampleJson !== null) sentences.push(`经输入格式核验的示例（需替换占位值）：${exampleJson}`);
+  if (exampleJson !== null) sentences.push(`A call of the right form, with placeholders: ${exampleJson}`);
   let categoryClose: string | null = null;
-  if (tier >= 3 && !(options.category === '参数无效' && exampleJson === null)) {
+  if (tier >= 3 && !(options.category === 'invalid_parameters' && exampleJson === null)) {
     categoryClose = categoryCloseOf(options.category ?? null, options.retryAfterSeconds);
     if (categoryClose !== null) sentences.push(categoryClose);
   }
@@ -266,42 +256,16 @@ export function buildEscalation(options: {
     countLabel,
     exampleJson,
     categoryClose,
-    fixSuffix: sentences.join('。'),
+    fixSuffix: `${sentences.join('. ')}.`,
   };
 }
 
-export function categoryOfCallError(code: string): CallErrorCategory | null {
-  return callErrorCategoryOf(code);
-}
-
-function asSentence(text: string): string {
-  const trimmed = text.trim();
-  if (trimmed.length === 0) return '';
-  return /[。！？]$/.test(trimmed) ? trimmed : `${trimmed}。`;
-}
-
-export function factOfCallError(message: string, _category: CallErrorCategory): string { return message; }
-
-export function formatCategoryCallError(options: {
-  category: CallErrorCategory;
-  message: string;
-  fix: string | null | undefined;
-}): string {
-  const fact = asSentence(factOfCallError(options.message, options.category));
-  const next = asSentence(
-    typeof options.fix === 'string' && options.fix.trim().length > 0
-      ? options.fix
-      : '缺少本次拒绝的具体下一步，请维护者补齐后按原请求检查',
-  );
-  return `${options.category}：${fact}${next}`;
-}
-
-
 export function withEscalatedFix(error: ProtocolError, parts: EscalationParts): ProtocolError {
   if (parts.fixSuffix === null || isEscalatedError(error)) return error;
-  const base = typeof error.fix === 'string' && error.fix.length > 0 ? error.fix : '缺少本次拒绝的具体下一步，请维护者补齐后按原请求检查';
-  const head = /[。！？]$/.test(base.trim()) ? base.trim() : `${base.trim()}。`;
-  return { ...error, recommendation_warrant: REFUSAL_ESCALATION_WARRANT, fix: `${head}${parts.fixSuffix}。` };
+  // A step that the error states already is not told a second time.
+  const step = error.fix?.trim() ?? '', base = error.message.includes(step) ? '' : step;
+  const head = base === '' || /[.!?…”]$/.test(base) ? base : `${base}.`;
+  return { ...error, recommendation_warrant: REFUSAL_ESCALATION_WARRANT, fix: `${head} ${parts.fixSuffix}`.trim() };
 }
 
 export async function occurrenceOf(options: {
@@ -381,10 +345,6 @@ export async function escalateProtocolErrors(options: {
       continue;
     }
     const category = callErrorCategoryOf(error.code);
-    if (category === null || errorPresentationOf(error.code).kind === 'unavailable') {
-      out.push(error);
-      continue;
-    }
     const rawExample = isPackScopedCode(error.code)
       ? checkedPackDeclaredExample(options.packDeclaredExample, options.input)
       : schemaExample;

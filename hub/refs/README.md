@@ -202,7 +202,9 @@ onDiagnostic? }`. It never rejects for anything a reference or a stored source c
   package verifies its own digests and returns the warranting source fragments as `grounds` (B01 R[5]); grounds that are
   not canonical references are dropped and reported. With the optional `hasRoot(root, reader)`, a path or pinned entry
   missing from a root the reader may see is `REFERENCE_UNRESOLVED` (知识树里没有这个路径), like a src selector that
-  locates nothing; a root the reader may not see stays `SOURCE_UNAVAILABLE`.
+  locates nothing; a root the reader may not see stays `SOURCE_UNAVAILABLE`. The optional `withheld(root, path, reader)`
+  tells a path that was not looked up for this reader from one that is not there: `SOURCE_NOT_PERMITTED` where the answer may
+  say that it exists, else `SOURCE_UNAVAILABLE`.
 - **rec**: `RecordReader.read(digest, reader)`; the digest is recomputed (`recordDigest`: SHA-256 of the RFC 8785 JSON of
   `{kind, schema, provenance, created_at, body}`), the JSON Pointer is followed into the body, and the validity of the
   nearest enclosing object that has one (a claim) is returned (B03 R[0]).
@@ -237,19 +239,21 @@ onDiagnostic? }`. It never rejects for anything a reference or a stored source c
   waiting to parse. A timed-out parse is not inserted if it subsequently completes. The sandbox's separate per-call
   timeout and input/output limits still apply.
 - **Skill parser limits**: every parse and locate call of a skill parser runs in the pack sandbox with
-  `PARSE_SANDBOX_LIMITS` (`skills.ts`): 30 s of wall time, 96 MiB of input and 64 MiB of output, and the sandbox's
-  default memory (256 MB, plus its 192 MB headroom for Node itself). The time limit was 5 s until the owner raised it
+  `PARSE_SANDBOX_LIMITS` (`skills.ts`): 30 s of wall time, 1,024 MB of memory, 96 MiB of input and 64 MiB of output. The
+  sandbox adds 192 MB of headroom for Node itself to the memory. The time limit was 5 s until the owner raised it
   on 2026-10-29 (#86): a 2 MB document had taken up to 4.2 s on a busy macOS runner, so a slower machine than the one a
   document was tried on could refuse it. It is a backstop for a parser that does not finish, not a size control.
-  What stops a large document is memory. In a measurement on the Ubuntu runner under Linux isolation, a macOS-15
-  runner and a development Mac (#86), each skill's synthetic documents of 2 to 16 MiB either parsed within 2.1 s or
-  were stopped within 4.3 s: by the memory limit from 2 to 8.5 MB depending on their shape, or by the parser's own
-  `maxSelectorChars`. The skills declare `maxBytes` of 16 MiB (`docx-format`: 64 MiB, the most a skill may declare), which
-  these shapes therefore do not reach.
-  Neither the parse memory nor `maxBytes` was changed for that (2026-10-29). The Hub's own document cache budget above
-  would refuse most such documents anyway: the resource test's two XML shapes retain an estimated 35 and 54 times their
+  The memory is that of the checks of a run (`CHECK_SANDBOX`). Until 2026-12-25 it was the sandbox's default of 256 MB,
+  448 MB with the headroom. The largest workbook that a compile can make was refused there: 200 test cases with 9,400 rows
+  and 8.2 MB need about 540 MB of resident memory with `workbook-format` 1.0.28. One of 73 test cases with 6.7 MB was read.
+  What stops a large document is memory. In a measurement at the default of 256 MB on the Ubuntu runner under Linux
+  isolation, a macOS-15 runner and a development Mac (#86), each skill's synthetic documents of 2 to 16 MiB either parsed
+  within 2.1 s or were stopped within 4.3 s: by the memory limit from 2 to 8.5 MB depending on their shape, or by the
+  parser's own `maxSelectorChars`. The skills declare `maxBytes` of 16 MiB (`docx-format`: 64 MiB, the most a skill may
+  declare), which these shapes did not reach. `maxBytes` was not changed for that (2026-10-29). The Hub's own document
+  cache budget above would refuse most such documents anyway: the resource test's two XML shapes retain an estimated 35 and 54 times their
   input, so the budget ends at about 3.5 to 5.5 MB of them. A lower `maxBytes` would refuse lighter documents that parse
-  today, such as 8.5 MB of text-heavy XML, while a 2 MiB block of links still runs out of memory: what a parse needs
+  today, such as 8.5 MB of text-heavy XML, while a 2 MiB block of links ran out of memory at 256 MB: what a parse needs
   follows a document's structure, not its size. A document that the memory or output limit stops is answered like one
   over the cache budget (`sandboxReadDiagnostic` in `sandbox-diagnostic.ts`): rereading it as it is fails again, so the
   source maintainer splits it, or the parser maintainer makes the parser need less. The budget also ends a DOCX far below

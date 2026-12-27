@@ -1,4 +1,5 @@
 // runCheck with core interpreters and with pack functions in the sandbox. Synthetic packs in a temporary directory.
+import '../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

@@ -30,8 +30,13 @@ test('an open point reaches the writer with what the recomposer concludes, what 
 
 test('the report gets both sentences of what does not agree: two of the author, or what he expects and one of the specification, also where that says that the function is not supported', () => {
   const expected = `${FIRST}，\n${SECOND}`, quote = '合成功能不受支持。';
-  assert.deepEqual(disagreementsOf(record), [{ sentences: [FIRST, SECOND] }, { expected, specification: quote, unsupported: true }, { expected: '合成的第二个预期', specification: OTHERWISE.quote }], 'a row that names no expected result is about the one that the record is made for');
-  assert.deepEqual(disagreementsOf(recordOf([{ atom_id: 'a1', ...OTHERWISE }])), [{ expected, specification: OTHERWISE.quote }], 'so is one that names a step');
+  assert.deepEqual(disagreementsOf(record), [{ sentences: [FIRST, SECOND] }, { expected: `${expected}\n合成的第二个预期`, specification: quote, unsupported: true }, { expected: '合成的第二个预期', specification: OTHERWISE.quote }]);
+  // Where the case has several and the row names none of them, or a step, nothing says which it is about: the report has them all, and no first one for the others.
+  const step = recordOf([{ atom_id: 'a1', ...OTHERWISE }, { ...OTHERWISE }, { atom_id: 'a3', ...OTHERWISE }]);
+  assert.deepEqual(disagreementsOf(step).map((one) => 'expected' in one && one.expected), [`${expected}\n合成的第二个预期`, `${expected}\n合成的第二个预期`, '合成的第二个预期']);
+  // The one that the record is made for stands alone where the recomposer has named another than the first.
+  const named = recordFor(item, { method: { kind: 'missing' }, expectation: 'a3', open_issues: [{ atom_id: 'a1', ...OTHERWISE }] }, 'scripted');
+  assert.deepEqual(disagreementsOf(named).map((one) => 'expected' in one && one.expected), ['合成的第二个预期']);
   // One sentence is none too many, and a mark of a record before recompose 1.5.12 quotes nothing.
   for (const none of [undefined, {}, { open_issues: [{ missing: '缺口' }, { contradicting_sentences: [FIRST] }, { missing: '不支持', specification_unsupported: true }] }]) assert.deepEqual(disagreementsOf(none), []);
 });

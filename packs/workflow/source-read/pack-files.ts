@@ -14,7 +14,7 @@ export const PACK_DIR = fileURLToPath(new URL('./', import.meta.url));
 export const IDENTITY = {
   schema: 'pack@1',
   id: 'source-read',
-  version: '0.1.13',
+  version: '0.1.14',
   kind: 'workflow',
   title: '来源原件读取',
   description: '通用 skill 包：按系统路由读取平台原件（缺陷、需求、构建、脑图、构建页、规格目录清单、手册文件、SVN 文件），零要求，返回原件引用与投影',
@@ -22,7 +22,7 @@ export const IDENTITY = {
 
 /** Top-level declaration files and the folders whose files belong to the pack. */
 const TOP = ['workflow.json', 'requirements.json', 'checks.json', 'slots.schema.json', 'SKILL.md'];
-const FOLDERS = ['functions'];
+const FOLDERS = ['functions', 'tables'];
 /** Tests and their helpers live beside the functions but are never loaded by a pack function, so they stay out. */
 const NOT_PUBLISHED = (path: string): boolean => path.endsWith('.test.ts') || path === 'functions/test-support.ts';
 

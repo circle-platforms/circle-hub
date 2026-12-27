@@ -20,10 +20,12 @@ import { world } from './testing/feeding-bounds-fixture.ts';
 type World = Awaited<ReturnType<typeof world>>;
 const TREE = '<commands><menu name="system"><item name="show"><arguments/></item></menu></commands>';
 const BUILD = 'Rel_FAMX-zx-u_10_8_1_1';
+/** Cases of a document. The reference reads every record on its own, so the time of these tests grows with it; 14 cases hold two negative ones. */
+const CASES = 14;
 
 /** A fed mind map in the agile structure the product's feeding projection reads; `title` replaces the first case title. */
 function documentBytes(d: number, title?: string): Buffer {
-  return Buffer.from(JSON.stringify({ agile: { id: `SYN-DOC-${d}` }, root: { data: { id: 'root', text: 'Synthetic zx-u 10.8' }, children: Array.from({ length: 40 }, (_, i) => ({
+  return Buffer.from(JSON.stringify({ agile: { id: `SYN-DOC-${d}` }, root: { data: { id: 'root', text: 'Synthetic zx-u 10.8' }, children: Array.from({ length: CASES }, (_, i) => ({
     data: { id: `case-${i}`, autoid: `SYN-${d}-${i}`, text: i === 0 && title !== undefined ? title : `Synthetic case ${d}-${i}`, priority: 2, resource: [i % 7 === 0 ? 'negative' : 'functional'] },
     children: [{ data: { id: `step-${i}`, text: 'system show' }, children: [{ data: { id: `expect-${i}`, text: `Synthetic expected ${d}-${i}` } }] }],
   })) } }));
@@ -44,7 +46,7 @@ async function readAll(w: World, runner: Principal, documents: ReadonlyArray<Awa
   await putRun(w.kit.store, RunRecord.parse({ ...runRecord, run, runner: runner.id, product: 'famx' }), new Date().toISOString());
   for (const { original, meta } of documents) {
     const receipt = await w.knowledge.feeding!.observeSource(runner, original.body.sha256, { ...w.scope, sourceRecord: original.digest, metaSource: meta.body.sha256, run });
-    assert.equal(receipt.objects.length, 40, JSON.stringify(receipt.pending));
+    assert.equal(receipt.objects.length, CASES, JSON.stringify(receipt.pending));
   }
   return run;
 }
@@ -117,10 +119,10 @@ test('a frozen cut, a node page and run usages answer what the record-by-record 
 
   const mine = await same(w.user, 'first reader');
   assert.deepEqual([...objectsOf(mine)].sort(), ['SYN-DOC-0', 'SYN-DOC-1', 'SYN-DOC-2', 'SYN-DOC-3']);
-  assert.equal(mine!.usages.length, 2 * 3 * 40 + 40, 'the first reader sees the usages of its own three runs, not the other reader\'s');
+  assert.equal(mine!.usages.length, 2 * 3 * CASES + CASES, 'the first reader sees the usages of its own three runs, not the other reader\'s');
   const theirsCut = await same(other, 'second reader');
   assert.deepEqual([...objectsOf(theirsCut)].sort(), ['SYN-DOC-0', 'SYN-DOC-2'], 'a capture the reader may not read is never disclosed');
-  assert.equal(theirsCut!.usages.length, 80, 'only the second reader\'s own run is visible to it');
+  assert.equal(theirsCut!.usages.length, 2 * CASES, 'only the second reader\'s own run is visible to it');
   assert.equal((await layer.usages(other, first)).length, 0, 'another reader\'s run discloses no usage');
 
   w.packs.readers.delete(other.id);
@@ -158,11 +160,11 @@ test('facet and index views read through the batched cut are byte-identical to t
     assert.equal(bytes(read), bytes(expected), id);
     assert.equal(read.revision, expected.revision, `${id}: revision`);
     const view = JSON.parse(Buffer.from((await w.kit.artifacts.trustedBytes(bytes(read)!))!).toString('utf8'));
-    assert.ok((view.total ?? view.total_entries) >= 120, `${id}: the fed cases are counted`);
+    assert.ok((view.total ?? view.total_entries) >= 3 * CASES, `${id}: the fed cases are counted`);
   }
 
   const before = await layer.cut('famx', null, w.admin);
-  assert.ok(before && before.objects.size >= 120);
+  assert.ok(before && before.objects.size >= 3 * CASES);
   const [object, entryObject] = before.objects.keys();
   const entries = (await layer.entries(w.admin, 'famx')).filter(row => row.body.object === entryObject);
   assert.equal(entries.length, runs.length);
@@ -254,8 +256,8 @@ test('the usages of a run ask the first record of each object and read no other 
   const watched = { ...context, records: { ...context.records, store: spied } };
   const listed = await new FeedingLayer(watched, new TreeReading(watched)).usages(w.user, run);
   assert.deepEqual(listed, await layer.usages(w.user, run), 'the same objects as before');
-  assert.equal(listed.length, 80, 'forty cases of each of two documents');
-  assert.deepEqual(firsts, [80], 'one lookup of the first record of each object');
+  assert.equal(listed.length, 2 * CASES, 'every case of each of two documents');
+  assert.deepEqual(firsts, [2 * CASES], 'one lookup of the first record of each object');
   assert.ok(!scans.includes('knowledge.feeding.object'), `no scan of every record of the objects: ${scans.join(', ')}`);
 });
 
@@ -271,7 +273,7 @@ test('a current node page reads its node index instead of product history and ag
   const reference = recordByRecord(w);
   const paths = ['/', '/system/show', '/system'];
   const first = await reference.entriesAtNodes(w.user, 'famx', w.root.root, paths);
-  assert.ok(first.length >= 40, `the first document contributes ${first.length} records on these nodes`);
+  assert.ok(first.length >= CASES, `the first document contributes ${first.length} records on these nodes`);
   await readAll(w, w.user, [await document(w, 1, [w.user.id])]);
   const scans: string[] = [];
   const spied = new Proxy(context.records.store, { get(target, key) {

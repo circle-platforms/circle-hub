@@ -5,8 +5,9 @@ import { after, before, test } from 'node:test';
 import { canonicalBytes, IntegrityError, sha256Hex } from '../../records/api.ts';
 import { callPackFunction } from '../../rules/api.ts';
 import { readPackDirectory } from './directory.ts';
-import { Extractor, moveReadOnlyDirectory, type ExtractionSource, type TamperEvent } from './extract.ts';
+import { checkTreesOnce, Extractor, moveReadOnlyDirectory, type ExtractionSource, type TamperEvent } from './extract.ts';
 import { corruptByte, temporaryDirectory, withFiles, workflowPack, writePack } from './testing/builder.ts';
+import { removeTree } from './tree.ts';
 import type { PackDirectory } from './types.ts';
 
 let temp: { path: string; remove: () => Promise<void> };
@@ -96,6 +97,50 @@ test('a reused tree is verified every time; one changed byte is detected, set as
   // The tampered copy is kept for inspection.
   const kept = await readFile(join(events[0].quarantine as string, 'tables/titles.json'));
   assert.notEqual(sha256Hex(kept), titles?.sha256);
+});
+
+test('one call checks a tree when it opens it first; the next call and what a call leaves running check it again', async () => {
+  const f = await fixture();
+  const events: TamperEvent[] = [];
+  const x = extractor(events);
+  const open = () => x.extract(f.pack.digest, f.source);
+  const { directory } = await open();
+  let released = (): void => {};
+  const ended = new Promise<void>((resolve) => { released = resolve; });
+  let left: Promise<unknown> | undefined;
+  await checkTreesOnce(async () => {
+    await open();
+    await Promise.all([open(), checkTreesOnce(open), open()]);
+    assert.equal(f.loads.count, 2, 'the four openings of the call are one check, a call inside it included');
+    left = ended.then(open);
+    await corruptByte(directory, 'tables/titles.json', { offset: 3 });
+    await open();
+    assert.deepEqual([f.loads.count, events.length], [2, 0]);
+  });
+  released();
+  await left;
+  assert.deepEqual([f.loads.count, events.length], [3, 1], 'what ran on behind the call found the changed file');
+
+  await corruptByte(directory, 'tables/titles.json', { offset: 3 });
+  await checkTreesOnce(open);
+  assert.deepEqual([f.loads.count, events.length], [4, 2], 'and so does the next call');
+});
+
+test('a tree that is taken away or put in another place while a call has it is checked at once', async () => {
+  const f = await fixture();
+  const events: TamperEvent[] = [];
+  const x = extractor(events);
+  const open = () => x.extract(f.pack.digest, f.source);
+  await checkTreesOnce(async () => {
+    const { directory } = await open();
+    await removeTree(directory);
+    await open();
+    assert.equal(await mode(directory), 0o500, 'built again');
+    const built = f.loads.count;
+    await chmod(directory, 0o700);
+    await open();
+    assert.deepEqual([f.loads.count, events.length], [built + 1, 1], 'a directory that can be written to is not the one that was checked');
+  });
 });
 
 test('an extra file, a changed mode, a link in place of a file and a missing file are each detected', async () => {

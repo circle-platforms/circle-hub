@@ -233,9 +233,9 @@ describe('/mcp transport', () => {
       const refused = await send('/mcp', { method, headers: mcpHeaders(server.admin.token) });
       assert.equal(refused.headers.allow, 'POST');
       const said = String(JSON.parse(refused.body).error.message);
-      assert.match(said, /只接受 POST/);
+      assert.match(said, /Only POST is served/);
       assert.ok(said.includes('GET /mcp?stream=resources'), said);
-      assert.ok(!said.includes('没有 SSE 流'), said);
+      assert.ok(!said.includes('no SSE stream'), said);
     }
     assert.equal((await send('/mcp', { method: 'POST', headers: { ...mcpHeaders(server.admin.token), 'content-type': 'text/plain' }, body: initialize })).status, 415);
     const bad = await send('/mcp', { method: 'POST', headers: mcpHeaders(server.admin.token), body: '{"jsonrpc":' });

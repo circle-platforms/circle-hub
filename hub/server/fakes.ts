@@ -563,7 +563,7 @@ export class FakeRuns implements RunsService {
     if (pack === undefined || pack.kind !== 'workflow' || !(await this.#workflows.usable(user)).includes(pack)) {
       // Not found or no permission, as the engine answers (D05 R[3], decision 112).
       this.#note(context, pack === undefined ? `pack ${input.pack} does not exist` : `pack ${input.pack} is not assigned to ${user.id}`);
-      return { call_result: 'error', errors: [{ ...missingObject(pack !== undefined, `任务包 ${input.pack}`), path: '/pack' }] };
+      return { call_result: 'error', errors: [{ ...missingObject(pack !== undefined, `pack ${input.pack}`, 'Check the name'), path: '/pack' }] };
     }
     const summary = pack.summary!;
     const sources: RunSummary['sources'] = [];
@@ -574,14 +574,14 @@ export class FakeRuns implements RunsService {
           if (digest === undefined || (await this.#records.artifacts.readable(user, digest)) === null) {
             this.#note(context, `input ${binding.reference} is absent or not readable`);
             const exists = digest !== undefined && (await this.#records.artifacts.records(digest)).length > 0;
-            return { call_result: 'error', errors: [{ ...missingObject(exists, `原件 ${binding.reference}`), path: `/inputs/${slot}` }] };
+            return { call_result: 'error', errors: [{ ...missingObject(exists, `original ${binding.reference}`, 'Check the reference'), path: `/inputs/${slot}` }] };
           }
           sources.push({ reference: binding.reference, role: 'subject', slot });
         } else if ('external' in binding) {
           sources.push({ reference: `src:${sha(binding.external)}`, role: 'subject', slot, external: binding.external });
         } else {
           this.#note(context, `input run ${binding.run} is absent or not readable`);
-          return { call_result: 'error', errors: [{ ...missingObject(this.runs.has(binding.run), `运行 ${binding.run}`), path: `/inputs/${slot}` }] };
+          return { call_result: 'error', errors: [{ ...missingObject(this.runs.has(binding.run), `run ${binding.run}`, 'Check the run number'), path: `/inputs/${slot}` }] };
         }
       }
     }
@@ -713,7 +713,7 @@ export class FakeRuns implements RunsService {
     const stored = await this.#visible(user, runId);
     if (stored === null) {
       this.#note(context, `run ${runId} is absent or not visible to ${user.id}`);
-      return { call_result: 'error', acceptance: 'not_accepted', errors: [{ ...missingObject(this.runs.has(runId), `运行 ${runId}`), path: '/run' }] };
+      return { call_result: 'error', acceptance: 'not_accepted', errors: [{ ...missingObject(this.runs.has(runId), `run ${runId}`, 'Check the run number'), path: '/run' }] };
     }
     let text: string;
     try {
@@ -826,7 +826,7 @@ export class FakeRuns implements RunsService {
       const stored = await this.#visible(user, input.run);
       if (stored === null) {
         this.#note(context, `run ${input.run} is absent or not visible to ${user.id}`);
-        return { call_result: 'error', errors: [{ ...missingObject(this.runs.has(input.run), `运行 ${input.run}`), path: '/run' }], references: [], diagnostics: [] };
+        return { call_result: 'error', errors: [{ ...missingObject(this.runs.has(input.run), `run ${input.run}`, 'Check the run number'), path: '/run' }], references: [], diagnostics: [] };
       }
       const found = stored.record.items.filter((item) => item.label.includes(input.text));
       if (found.length === 0) return { call_result: 'ok', errors: [], resolution: 'unresolved', references: [], diagnostics: [`没有找到 ${input.text}`] };

@@ -64,6 +64,10 @@ describe('project action search', () => {
     const b2 = fieldsOf(out2, 'bed-b');
     assert.equal(b2.devices_ok, false);
     assert.deepEqual(b2.missing, ['需要 1 台负载均衡，测试环境里有 0 台']);
+    // What a member reads of an environment in the answer is its summary.
+    const shown = (out2 as { items: Array<{ id: string; summary: string }> }).items.find((item) => item.id === 'bed-b')!.summary;
+    assert.equal(shown, b2.conclusion);
+    assert.match(shown, /需要 1 台负载均衡，测试环境里有 0 台/);
     const leased = project(input({ need: { devices: [{ type: 'client', count: 1 }] } }, { leases: [{ key: 'bed/bed-a/client0', until: LATER }] }));
     const a3 = fieldsOf(leased, 'bed-a');
     assert.equal(a3.earliest_free, LATER);

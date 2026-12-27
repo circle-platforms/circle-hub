@@ -173,6 +173,14 @@
       "type": "path"
     },
     {
+      "name": "searched",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
       "name": "judge",
       "required": false,
       "kind": "string",
@@ -288,6 +296,11 @@
         {
           "name": "spec",
           "placeholder": "<spec binding json>",
+          "optional": true
+        },
+        {
+          "name": "searched",
+          "placeholder": "yes",
           "optional": true
         },
         {

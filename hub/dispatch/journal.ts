@@ -15,14 +15,19 @@ export class Journal {
   constructor(records: RecordsKit, now: () => Date) { this.records = records; this.now = now; }
   /** A durable per-executor ordinal; gaps are allowed, reuse or rollback is not. */
   async nextDispatchSequence(binding: JobBinding): Promise<number> {
-    return this.records.store.withTransaction(async tx => {
-      await this.records.store.lock(`dispatch.ordinal:${binding.executor}`, tx);
+    const { store } = this.records, key = 'dispatch.sequence.executor';
+    const greatest = (events: readonly Event[]) => events.reduce((most, event) => Math.max(most, Number(event.body.detail.dispatch_sequence)), 0);
+    return store.withTransaction(async tx => {
+      await store.lock(`dispatch.ordinal:${binding.executor}`, tx);
+      const take = async (sequence: number) => Number.isSafeInteger(sequence) &&
+        (await this.append(binding,'dispatch_ordinal','validate','completed',{dispatch_sequence:sequence},[],`dispatch.ordinal:${binding.executor}:${sequence}`,tx)).created;
       // Each allocation adds one under this lock, so the newest record has the greatest ordinal, whatever its clock said.
-      const newest = await this.records.store.find<ActionBody>({kind:'action',key:'dispatch.sequence.executor',value:binding.executor,newestFirst:true,limit:1},tx);
-      const sequence = (newest.items.length ? Number(newest.items[0].body.detail.dispatch_sequence) : 0) + 1;
-      if (!Number.isSafeInteger(sequence)) throw new Error('派发序号已耗尽；未提交，请管理员建立新执行器身份并重新核验');
-      await this.append(binding,'dispatch_ordinal','validate','completed',{dispatch_sequence:sequence},[],`dispatch.ordinal:${binding.executor}:${sequence}`,tx);
-      return sequence;
+      let sequence = greatest((await store.find<ActionBody>({kind:'action',key,value:binding.executor,newestFirst:true,limit:1},tx)).items) + 1;
+      if (await take(sequence)) return sequence;
+      // An ordinal that was handed out before comes back as its old record: then the records are not in that order, and all are read.
+      sequence = greatest(await store.findMany<ActionBody>({kind:'action',key,values:[binding.executor]},tx)) + 1;
+      if (await take(sequence)) return sequence;
+      throw new Error('派发序号已耗尽；未提交，请管理员建立新执行器身份并重新核验');
     });
   }
   async events(job: string,tx?:Transaction): Promise<Event[]> { return this.records.store.findMany<ActionBody>({ key: 'dispatch.job', values: [job], kind: 'action' },tx); }

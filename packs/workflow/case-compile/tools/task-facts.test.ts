@@ -1,4 +1,5 @@
 // What a task says of the compile around its case: where the specifications stand, which files hold the manual, what history/ is, how a test execution runs, and which runs were made under other rules of the executor.
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
@@ -27,7 +28,7 @@ before(async () => {
   await cp(new URL('../recompose/tools/record-file.md', import.meta.url), join(root, 'recompose/tools/record-file.md'));
   const spec = `src:${sha(SPEC)}`, node = (path: string, children: string[], statement?: string) => JSON.stringify({ path, children: children.map((name) => ({ name, path: `${path}/${name}` })), entries: statement ? [{ statement, reference: `tree:${ROOT}${path}@${'b'.repeat(64)}` }] : [] });
   const item = { id: ITEM, fields: { autoid: CASE, title: '合成用例', recomposition: { record: { schema: 'recompose-record@2', test_case_identifier: { id: ITEM, node: 'c-1' }, traceability: { source_atoms: [] }, test_inputs: { actions: [{ atom_id: 'a1', adaptation: { action: 'structural_completion', adapted_text: '开启后查看统计。', commands: ['show widget stats'], equivalence_reason: '', equivalence_refs: [], load_bearing: false, conditions: ['部件上有流量'] } }] }, preconditions: [], open_issues: [] } } } };
-  // The specification is bound to the recomposition run; the plan run has the reference of that run alone.
+  // The specification is bound to the recomposition run; a plan run that an earlier version opened has the reference of that run alone.
   await put('scope.md', '按原文编写合成用例。\n');
   await put('recompose-run/references.json', { run_reference: REC });
   await put('recompose-run/run.json', { run: run('a'), sources: [{ reference: spec, external: 'doc:team/spec-1.md' }] });
@@ -39,7 +40,7 @@ before(async () => {
   await put('plan-run/briefs/00.md', '# 合成简报\n');
   await put('plan-run/knowledge/nodes.jsonl', [JSON.stringify({ schema: 'run-knowledge@1', root: ROOT, composition: null, nodes: 7, entries: 3 }), node('/commands', ['show', 'widget']), node('/commands/show', ['widget']), node('/commands/show/widget', ['stats']), node('/commands/show/widget/stats', [], 'show widget stats'), node('/commands/widget', ['on']), node('/commands/widget/on', [], 'widget on <name>'), node('/manual/part', [], '用“**show widget stats**”查看统计。')].join('\n') + '\n');
   await put('plan-run/knowledge/commands.txt', '# /commands/show/widget/stats\nshow widget stats\n\n# /commands/widget/on\nwidget on <name>\n');
-  await put('plan-run/knowledge/manual.txt', '合成手册\n# /manual/part\n用“**show widget stats**”查看统计。\n');
+  await put('plan-run/knowledge/manual.txt', `# /manual\n  children (1): part\n\n# /manual/part\n· Ref tree:${ROOT}/manual/part@${'b'.repeat(64)}\n用“**show widget stats**”查看统计。\n\n`);
   for (const file of ['cases/00/ready/00.json', 'plans-1/00.json']) await put(file, PLAN);
   await put('returns-1/index.json', { schema: 'device-returns@1', format: 3, run: run('c'), jobs: [{ job: 'j', outcome: 'effective', plan_run: run('b'), rows: [{ item: CASE, verdict: 'fail', log: 'j/00/log.txt', sessions: {}, syntax_rejected: [], execution_refused: [] }] }] });
   await put('returns-1/j/00/log.txt', LOG);
@@ -51,17 +52,24 @@ const analysis = (): Promise<string> => task('attribution', { briefPath: 'return
 const times = (text: string, part: string): number => text.split(part).length - 1;
 
 test('a writer and an analyst are given the file of every specification, and the lines where it describes the commands of the case', async () => {
-  for (const text of [await task('write'), await analysis()]) assert.ok(text.includes('## Specifications bound to this compile\n- recompose-run/sources/evidence.md (spec-1.md, '), text.slice(-1500));
+  for (const text of [await task('write'), await analysis()]) assert.ok(text.includes('## The specification and the manual\n- Specification: recompose-run/sources/evidence.md (spec-1.md, ') && text.includes('\n- Manual of this build: the folder plan-run/knowledge/manual. '), text.slice(-1500));
   assert.match(await analysis(), /Where they describe the commands of this case:\n- widget on: recompose-run\/sources\/evidence\.md lines 8-10\n/);
+  // An analyst names it by its reference. A writer is shown how a plan quotes it where the plan run is bound to it, and is told that the plans of another run cannot.
+  const form = `. A locator quotes its lines: {"reference": "src:${sha(SPEC).slice(0, 12)}", "line_range": [<first>, <last>]}\n`, bound = { slot: 'recomposition_run', reference: REC, file: null };
+  assert.ok((await task('write')).includes(`, cited as src:${sha(SPEC).slice(0, 12)}. A plan of this run cannot quote it\n`) && (await analysis()).includes(`, reference src:${sha(SPEC)}\n`));
+  try {
+    await put('plan-run/sources.json', [bound, { slot: 'evidence', reference: `src:${sha(SPEC)}`, file: 'sources/evidence.md', media_type: 'text/markdown' }]);
+    assert.ok((await task('write')).includes(form), await task('write')); assert.ok((await analysis()).includes(`, reference src:${sha(SPEC)}\n`));
+  } finally { await put('plan-run/sources.json', [bound]); }
 });
 
 test('an analyst is given the files of the manual and of the command tree to search, and no advice for a writer', async () => {
   const text = await analysis();
-  assert.match(text, /- Its manual, with examples: plan-run\/knowledge\/manual\.txt \([^)]+\)\./);
+  assert.equal(await readFile(join(work, 'plan-run/knowledge/manual/part.txt'), 'utf8'), `# /manual/part\n· Ref tree:${'a'.repeat(12)}/manual/part@${'b'.repeat(12)}\n用“**show widget stats**”查看统计。\n`);
   assert.match(text, /- Its command tree, [^\n]*: plan-run\/knowledge\/commands\.txt \([^)]+\)\./);
-  assert.ok(text.includes('that have them: `widget on` tree 4-5; `show widget stats` tree 1-2, manual 2-3.'), text.slice(-1500));
+  assert.ok(text.includes('- The commands of this plan, by the lines of the command tree that have them and the files of the manual, beneath plan-run/knowledge/manual/: `widget on` tree 4-5; `show widget stats` tree 1-2, part.txt.'), text.slice(-1500));
   // The command whose output the failed check read has its entry in the task, and the words of the specification on it.
-  assert.match(text, /## The commands whose output a failed check read, and those the device did not take\nThese are their own entries, without the passages of the manual on them\. [^\n]*\n- `show widget stats`:\n {2}· Ref tree:\S+\n {2}show widget stats\n/);
+  assert.match(text, /## The commands whose output a failed check read, and those the device did not take\nThese are their own entries, without the passages of the manual on them\.\n- `show widget stats`:\n {2}· Ref tree:\S+\n {2}show widget stats\n/);
   assert.match(text, /On `show widget stats`, recompose-run\/sources\/evidence\.md lines 3-6:\n {2}\*\*show widget stats\*\*\n {2}查看统计。\n {2}输出 hits 与 pool 两列。\n/);
   // It has grep and no look-up tool.
   assert.doesNotMatch(text, /cmd-lookup|before authoring|don't read or search/);
@@ -96,7 +104,7 @@ test('the last question on a plan has the words of the author, the steps as they
   await put('notes/0.json', { schema: 'case-notes@1', cases: { [CASE]: { judged: 'JUDGED-BEFORE', cause: 'CAUSE-BEFORE', root_cause: '合成原因', remedy: 'x', evidence: 'hits 0', attribution: 'target_side' } } });
   const given = { briefPath: 'returns-1', outPath: 'analysis/00.plan-fault.json' }, text = await task('plan-fault', given);
   assert.ok(text.startsWith(`# The plan of test case ${CASE}\n\nCan a device that does everything right have given this output to this plan? If it can, name the fault of the plan.\n`), text.slice(0, 400));
-  for (const words of ['## The runs of this plan\nThis plan ran once on this build. The run is told below.\n', '1  0 s  dut0.cmd_config: widget on "w1"', '- step 2, "hits 3"', 'hits 0', '## The commands whose output a failed check read', '- recompose-run/sources/evidence.md (spec-1.md, ', '- Its manual, with examples: ']) assert.ok(text.includes(words), `${words}\n${text}`);
+  for (const words of ['## The runs of this plan\nThis plan ran once on this build. The run is told below.\n', '1  0 s  dut0.cmd_config: widget on "w1"', '- step 2, "hits 3"', 'hits 0', '## The commands whose output a failed check read', '- Specification: recompose-run/sources/evidence.md (spec-1.md, ', '- Manual of this build: the folder plan-run/knowledge/manual. ']) assert.ok(text.includes(words), `${words}\n${text}`);
   // What an analysis said, what a writer says of its steps and what becomes of the answer are no part of the question.
   assert.doesNotMatch(text, /BEFORE|合成原因|合成计划|target_side|defect|attribution|analysis\/00|开启\b/);
   const { brief, dispatchPrompt } = await writeTaskBrief({ role: 'plan-fault', caseRef: CASE, ...given, taskFilePath: 'tasks/plan-fault/00-1.md', runDir: 'plan-run', itemPath: 'plan-run/items/00.json', cwd: work, packRoot });

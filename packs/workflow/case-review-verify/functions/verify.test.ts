@@ -443,6 +443,9 @@ describe('the command statements of the verifier', () => {
     const verification = requirements.requirements.find((r) => r.key === 'verification');
     assert.ok(verification?.checks.includes('command_claims'));
     assert.ok(verification?.error_handling.some((row) => row.code === 'core.catalog.membership_contradicted' && row.action === 'repair'));
+    // A PASS that carries a refuted finding goes back to the verifier: the check belongs to the requirement that has the repair row.
+    assert.ok(verification?.checks.includes('verdict'));
+    assert.ok(verification?.error_handling.some((row) => row.code === CODES.passRefuted && row.action === 'repair'));
   });
 });
 

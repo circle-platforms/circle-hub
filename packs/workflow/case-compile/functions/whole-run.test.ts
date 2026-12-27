@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { AUTOIDS, recipe } from '../testing/channels.ts';
 import { roomForCases, rowsOfCase } from './generate.ts';
 import { readSlots } from './slots.ts';
-import { endedAtLimit, planWhole, secondsByCase, secondsNeeded, secondsOnDevice, whyDelivered, type WholeRun } from './whole-run.ts';
+import { endedAtLimit, planWhole, secondsByCase, secondsNeeded, secondsOnDevice, whyDelivered, whyNotWhole, type WholeRun } from './whole-run.ts';
 
 /** The returns of a run: of each case the times of the first and the last line of its log, no log (null), or a log without times. */
 async function returns(cases: ReadonlyArray<[string, string] | null | 'untimed'>, job: Record<string, unknown> = {}, ran?: { from: string; to: string }): Promise<string> {
@@ -77,5 +77,10 @@ test('a delivery of several workbooks says why, and which cases did not pass whe
   // The cases were put into two workbooks, and one of them passed as a whole and is delivered.
   const inTwo = { '00': { passed_in: 'returns-1', plan: '', part: 3 }, '01': { passed_in: 'returns-1-b2', plan: '', part: 4 } };
   assert.match(say({ result: 'failed', missed: ['01'], apart: inTwo, passed: 1 }, 3)!, /^把用例合成 2 份 Excel 执行了 3 次，只有 1 份全部通过。其余用例交付的是分开执行时通过的 Excel。.*case 01/);
-  for (const why of [{ kind: 'cut', limit: 2400 }, { kind: 'refused', said: '' }, { kind: 'unsent', said: '' }] as const) assert.match(say({ n: 1, not_passed: 1, result: why.kind === 'cut' ? 'failed' : 'none', apart: inTwo, passed: 1, why }, 3)!, /^用例合成 2 份 Excel .*有的.*(?:没有执行|还没有执行完)/);
+  for (const why of [{ kind: 'cut', limit: 2400 }, { kind: 'refused', said: '' }, { kind: 'unjudged', said: '' }, { kind: 'unsent', said: '' }] as const) assert.match(say({ n: 1, not_passed: 1, result: why.kind === 'cut' ? 'failed' : 'none', apart: inTwo, passed: 1, why }, 3)!, /^用例合成 2 份 Excel .*有的.*(?:没有执行|还没有执行完)/);
+  // The whole sentences: one with a blank before its comma passed the pattern above.
+  const said = (kind: 'refused' | 'unjudged' | 'unsent', books: number): string => whyNotWhole({ kind, said: '' }, books);
+  assert.deepEqual([said('unjudged', 1), said('unjudged', 2), said('refused', 1), said('refused', 2), said('unsent', 1), said('unsent', 2)], [
+    'Hub 两次都没有给出全部用例合在一起的检查结论，所以没有合在一起执行。', '用例合成 2 份 Excel 以后，有的 Hub 两次都没有给出检查结论，没有执行。',
+    '全部用例合在一起的 Excel 没有通过检查，所以没有合在一起执行。', '用例合成 2 份 Excel 以后，有的没有通过检查，没有执行。', '全部用例合在一起的 Excel 没有发到设备，所以没有合在一起执行。', '用例合成 2 份 Excel 以后，有的没有发到设备，没有执行。']);
 });

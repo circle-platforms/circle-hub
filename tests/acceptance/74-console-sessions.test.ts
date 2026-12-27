@@ -20,7 +20,7 @@ const mindMap = (name: string): Buffer => Buffer.from(JSON.stringify({ root: { d
 
 before(async () => {
   postgres = await startPostgres();
-  bed = await openBed({ postgres });
+  bed = await openBed({ postgres, repositoryPacks: ['source-read'], syncTwoName: false });
   await bed.hub.assignPack(bed.reviewer.principal, 'source-read');
   member = await openConsole(bed.hub, bed.reviewer.token);
   admin = await openConsole(bed.hub, bed.hub.admin.token);

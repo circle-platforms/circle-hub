@@ -2,19 +2,23 @@ import {REQUIRED_FILES} from '../../contracts/src/pack.ts';
 // Real Hub HTTP/MCP sync over synthetic resources and a temporary PostgreSQL.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {test} from 'node:test';
+import {after,before,test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import {decodePersonalSyncObject} from '../../contracts/src/sync-canonical.ts';
 import {PersonalSyncResult,PersonalSyncState,PersonalSyncSessionReply,PersonalSyncShareResult,PERSONAL_SYNC_HTTP_ROUTES,PERSONAL_SYNC_CAPABILITY_ROUTES} from '../../contracts/src/sync.ts';
 import {requestHttp} from './support/console.ts';
-import {createTestHub} from '../../hub/server/testing-real.ts';
+import {createTestHub,type TestHub} from '../../hub/server/testing-real.ts';
 import {encodePersonalSyncObject} from '../../contracts/src/sync-canonical.ts';
 import {SyncObjectKindSchema} from '../../contracts/generated/vocabulary.ts';
 import {sha256Hex,canonicalize} from '../../hub/records/api.ts';
 import {connect} from './support/mcp.ts';
 
+// One Hub for the file: sync state belongs to an account, and every test has accounts of its own.
+let hub:TestHub;
+before(async()=>{hub=await createTestHub({repositoryPacks:false,stubs:false,mindmapSkill:false,workbookSkill:false,xmlSkill:false,htmlSkill:false});});
+after(()=>hub?.close());
+
 test('two clients resume one account transport without publishing staged memory or bypassing six-tool and purge boundaries',async t=>{
- const hub=await createTestHub({repositoryPacks:false,stubs:false,mindmapSkill:false,workbookSkill:false,xmlSkill:false,htmlSkill:false});t.after(()=>hub.close());
  const owner=await hub.createUser('合成同步作者'),other=await hub.createUser('合成同步其他成员'),api=hub.records.personalSync!;
  const client=await connect(hub,owner.token),reader=await connect(hub,other.token);t.after(()=>client.close());t.after(()=>reader.close());
  const sdk=await hub.client(owner.token);t.after(()=>sdk.close());assert.equal((await sdk.listTools()).tools.length,6);
@@ -44,7 +48,7 @@ test('two clients resume one account transport without publishing staged memory 
 });
 
 test('console and MCP edits participate in sync CAS; manifest-only sync cannot install or execute a personal workflow',async t=>{
- const hub=await createTestHub({repositoryPacks:false,packs:[],stubs:false,mindmapSkill:false,workbookSkill:false,xmlSkill:false,htmlSkill:false});t.after(()=>hub.close());const owner=await hub.createUser('合成同步编辑者'),client=await connect(hub,owner.token);t.after(()=>client.close());
+ const owner=await hub.createUser('合成同步编辑者'),client=await connect(hub,owner.token);t.after(()=>client.close());
  const sync=hub.hub.knowledge.personalSync!,api=sync.transport,{openConsole}=await import('./support/console.ts'),browser=await openConsole(hub,owner.token);
  const written=await client.call('upload_file',{memory:{space:'personal',expected_version:null,title:'合成初始偏好',markdown:'合成 MCP 写入',client_key:'sync-native'}});assert.equal(written.isError,false,written.text);const memory=written.out.memory_write!;
  const state=await sync.state(owner.principal),client_id=randomUUID();await api.registerClient(owner.principal,{client_id,name:'合成同步客户端'});const session=await sync.openSession(owner.principal,{client_id,epoch:state.epoch,known_state:state.state_version,base_snapshot:state.snapshot});
@@ -62,8 +66,8 @@ test('console and MCP edits participate in sync CAS; manifest-only sync cannot i
  const listed=await client.call('list_task_packs',{});assert.doesNotMatch(listed.text,/synthetic-manifest-only/);const start=await client.call('start_run',{pack:'synthetic-manifest-only',pack_space:owner.user.id,inputs:{}});assert.equal(start.isError,true);assert.equal((await hub.hub.knowledge.memory.items(owner.principal,'personal')).length,1);
 });
 
-test('rendered personal forms cannot restore purged text after resuming a new epoch',async t=>{
- const hub=await createTestHub({repositoryPacks:false,stubs:false,mindmapSkill:false,workbookSkill:false,xmlSkill:false,htmlSkill:false});t.after(()=>hub.close());const owner=await hub.createUser('合成旧表单作者'),{openConsole}=await import('./support/console.ts'),browser=await openConsole(hub,owner.token),api=hub.records.personalSync!;
+test('rendered personal forms cannot restore purged text after resuming a new epoch',async()=>{
+ const owner=await hub.createUser('合成旧表单作者'),{openConsole}=await import('./support/console.ts'),browser=await openConsole(hub,owner.token),api=hub.records.personalSync!;
  const hidden=(body:string,name:string)=>new RegExp('name="'+name+'" value="([^"]+)"').exec(body)?.[1]??'';
  const knowledge=await browser.get('/console/knowledge/space?space='+owner.user.id+'&edit=1'),memory=await browser.get('/console/knowledge?view=memory&scope=personal&edit=1');assert.equal(knowledge.status,200,knowledge.body);assert.equal(memory.status,200,memory.body);
  const state=await api.state(owner.principal);assert.equal(hidden(knowledge.body,'personal_epoch'),state.epoch);assert.equal(hidden(memory.body,'personal_epoch'),state.epoch);
@@ -75,7 +79,7 @@ test('rendered personal forms cannot restore purged text after resuming a new ep
 });
 
 test('a purge also removes the personal original a run cited; the run shows its grounds as unavailable with the reason',async t=>{
- const hub=await createTestHub({repositoryPacks:false,stubs:false,mindmapSkill:false,workbookSkill:false,xmlSkill:false,htmlSkill:false});t.after(()=>hub.close());const owner=await hub.createUser('合成运行原件作者'),other=await hub.createUser('合成无关原件成员'),client=await connect(hub,owner.token);t.after(()=>client.close());
+ const owner=await hub.createUser('合成运行原件作者'),other=await hub.createUser('合成无关原件成员'),client=await connect(hub,owner.token);t.after(()=>client.close());
  const {mkdtemp,rm}=await import('node:fs/promises'),{tmpdir}=await import('node:os'),{join}=await import('node:path'),{writePack,workflowPack}=await import('../../hub/runs/packs/testing/builder.ts');const directory=await mkdtemp(join(tmpdir(),'synthetic-run-originals-'));t.after(()=>rm(directory,{recursive:true,force:true}));
  const pack=workflowPack({id:'synthetic-run-original',product:{catalogs:[]}});pack.files['knowledge.json']={schema:'knowledge@1',requires:[]};const written=await writePack(join(directory,'review'),pack);assert.ok((await hub.hub.registry.personal!.publish(owner.principal,written.dir)).ok);
  const bytes=Buffer.from(JSON.stringify({items:[{id:'a',fields:{title:'合成运行独立持有'}}]})),source=await hub.hub.knowledge.spaces!.importFile(owner.principal,bytes,'application/json','synthetic-run.json','/private'),initial=await hub.records.personalSync!.state(owner.principal);
@@ -94,7 +98,7 @@ test('a purge also removes the personal original a run cited; the run shows its 
 });
 
 test('HTTP sync commits personal memory for six-tool readers and mode receipts survive purge and a fresh epoch',async t=>{
- const hub=await createTestHub({repositoryPacks:false,stubs:false,mindmapSkill:false,workbookSkill:false,xmlSkill:false,htmlSkill:false});t.after(()=>hub.close());const owner=await hub.createUser('合成 HTTP 同步作者'),other=await hub.createUser('合成 HTTP 同步隔离');
+ const owner=await hub.createUser('合成 HTTP 同步作者'),other=await hub.createUser('合成 HTTP 同步隔离');
  const {requestHttp}=await import('./support/console.ts');const call=async(token:string,path:string,body?:unknown)=>{const reply=await requestHttp(hub.port,'/api/sync/v1'+path,{method:body===undefined?'GET':'POST',headers:{authorization:'Bearer '+token,...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});return {...reply,json:JSON.parse(reply.body)};};
  const initial=(await call(owner.token,'/state')).json,sessions=[];
  for(let n=0;n<2;n++){const client_id=randomUUID();assert.equal((await call(owner.token,'/clients',{client_id,name:'synthetic HTTP client '+n})).status,200);const session=await call(owner.token,'/sessions',{client_id,epoch:initial.epoch,known_state:initial.state_version,base_snapshot:initial.snapshot});assert.equal(session.status,200,session.body);sessions.push(session.json);}
@@ -111,6 +115,8 @@ test('HTTP sync commits personal memory for six-tool readers and mode receipts s
  const refused=await call(owner.token,'/mode',purge);assert.equal(refused.status,403,refused.body);assert.equal(refused.json.code,'SYNC_PURGE_CONFIRMATION_REQUIRED');assert.equal((await call(owner.token,'/state')).json.mode,'hub');
  const pending=await hub.records.personalSync!.purgeRequests(owner.principal);assert.equal(pending.length,1);await hub.records.personalSync!.confirmPurge(owner.principal,pending[0].digest);
  const local=await call(owner.token,'/mode',purge);assert.equal(local.status,200,local.body);assert.equal(local.json.state.mode,'local');assert.equal(local.json.state.used_bytes,0);
+ // What the owner keeps on the devices is not told as an empty space.
+ for(const asked of [{paths:['/']},{search:'合成',scope:'personal'},{memory:{scope:'personal'}}]){const kept=await reader.call('get_nodes',asked);assert.deepEqual(kept.out.warnings?.map(warning=>warning.code),['SOURCE_UNAVAILABLE'],kept.text);assert.notEqual(kept.out.coverage?.complete,true,kept.text);}
  assert.equal((await call(owner.token,'/sessions/'+sessions[0].session_id+'/download',{epoch:initial.epoch,objects:[encoded(memo).id]})).status,409);
  const resumed=await call(owner.token,'/mode',{epoch:initial.epoch,expected_state:local.json.state.state_version,operation_id:randomUUID(),mode:'hub',check:null,confirm_purge:false});assert.equal(resumed.status,200,resumed.body);assert.notEqual(resumed.json.state.epoch,initial.epoch);assert.deepEqual((await call(owner.token,'/operations/'+purge.operation_id+'?epoch='+initial.epoch)).json,local.json);assert.equal((await hub.hub.knowledge.memory.items(owner.principal,'personal')).length,0);
 });
@@ -118,21 +124,24 @@ test('HTTP sync commits personal memory for six-tool readers and mode receipts s
 const exchange=JSON.parse(readFileSync(new URL('../../contracts/test-fixtures/sync/v1/exchange.json',import.meta.url),'utf8'));
 const shared=JSON.parse(readFileSync(new URL('../../contracts/test-fixtures/sync/v1/scenarios.json',import.meta.url),'utf8'));
 const golden=new Map<string,{id:string;canonical:string}>([...shared.objects,...Object.values(exchange.objects) as {id:string;canonical:string}[]].map(row=>[row.id,row]));
-async function exchangeHub(t:import('node:test').TestContext){
- const hub=await createTestHub({repositoryPacks:false,stubs:false,mindmapSkill:false,workbookSkill:false,xmlSkill:false,htmlSkill:false});t.after(()=>hub.close());const owner=await hub.createUser('合成冻结样例作者');
- const call=async(path:string,body?:unknown)=>{const reply=await requestHttp(hub.port,'/api/sync/v1'+path,{method:body===undefined?'GET':'POST',headers:{authorization:'Bearer '+owner.token,...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});return {...reply,json:JSON.parse(reply.body)};};
+async function exchangeHub(){
+ const owner=await hub.createUser('合成冻结样例作者'+randomUUID().slice(0,8));
+ const call=async(path:string,body?:unknown,token=owner.token)=>{const reply=await requestHttp(hub.port,'/api/sync/v1'+path,{method:body===undefined?'GET':'POST',headers:{authorization:'Bearer '+token,...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});return {...reply,json:JSON.parse(reply.body)};};
  const state=async()=>{const reply=await call('/state');assert.equal(reply.status,200,reply.body);return PersonalSyncState.parse(reply.json);};
  const open=async(index:number,current:ReturnType<typeof PersonalSyncState.parse>)=>{const client_id=exchange.clients[index];assert.equal((await call('/clients',{client_id,name:'synthetic frozen client '+index})).status,200);const reply=await call('/sessions',{client_id,epoch:current.epoch,known_state:current.state_version,base_snapshot:current.snapshot});assert.equal(reply.status,200,reply.body);return PersonalSyncSessionReply.parse(reply.json);};
  const upload=async(session:string,epoch:string,ids:string[])=>{const objects=ids.map(id=>{const row=golden.get(id);assert.ok(row,id);return {id,bytes_base64:Buffer.from(row.canonical).toString('base64')};});const request={schema:'personal-sync-upload@1',epoch,operation_id:randomUUID(),objects};const reply=await call('/sessions/'+session+'/upload',request);assert.equal(reply.status,200,reply.body);return request;};
- const commit=(session:string,current:ReturnType<typeof PersonalSyncState.parse>,snapshot:string,base:string|null=current.snapshot)=>call('/sessions/'+session+'/commit',{schema:'personal-sync-commit@1',epoch:current.epoch,operation_id:randomUUID(),expected_state:current.state_version,base_snapshot:base,snapshot});
+ const commit=(session:string,current:ReturnType<typeof PersonalSyncState.parse>,snapshot:string,base:string|null=current.snapshot,operation_id:string=randomUUID())=>call('/sessions/'+session+'/commit',{schema:'personal-sync-commit@1',epoch:current.epoch,operation_id,expected_state:current.state_version,base_snapshot:base,snapshot});
  const id=(name:string):string=>exchange.objects[name].id;
  return {hub,owner,call,state,open,upload,commit,id};
 }
 
 test('frozen two-client HTTP vectors retain both offline memory revisions until an explicit resolution',async t=>{
- const w=await exchangeHub(t),initial=await w.state();assert.equal(initial.snapshot,null);const bootstrap=await w.open(0,initial);
+ const w=await exchangeHub(),initial=await w.state();assert.equal(initial.snapshot,null);const bootstrap=await w.open(0,initial);
  await w.upload(bootstrap.session_id,initial.epoch,[w.id('directory'),exchange.memory.base,w.id('memory-base-page'),w.id('memory-base')]);
- const baseReply=await w.commit(bootstrap.session_id,initial,w.id('memory-base'));assert.equal(baseReply.status,200,baseReply.body);const base=PersonalSyncResult.parse(baseReply.json);
+ const committed=randomUUID(),baseReply=await w.commit(bootstrap.session_id,initial,w.id('memory-base'),initial.snapshot,committed);assert.equal(baseReply.status,200,baseReply.body);const base=PersonalSyncResult.parse(baseReply.json);
+ // The receipt of a commit is its answer; for another member it is as absent as a commit nobody made.
+ const receipt=(operation:string,token?:string)=>w.call('/operations/'+operation+'?epoch='+initial.epoch,undefined,token),other=await hub.createUser('合成冻结样例旁人');
+ assert.deepEqual((await receipt(committed)).json,baseReply.json);const foreign=await receipt(committed,other.token),absent=await receipt(randomUUID(),other.token);assert.equal(foreign.status,404);assert.deepEqual(foreign.json,absent.json);
  const a=await w.open(0,base.state),b=await w.open(1,base.state);
  await w.upload(a.session_id,initial.epoch,[exchange.memory.left,w.id('memory-left-page'),w.id('memory-left')]);await w.upload(b.session_id,initial.epoch,[exchange.memory.right,w.id('memory-right-page'),w.id('memory-right')]);
  const leftReply=await w.commit(a.session_id,base.state,w.id('memory-left'));assert.equal(leftReply.status,200,leftReply.body);const left=PersonalSyncResult.parse(leftReply.json);
@@ -143,8 +152,8 @@ test('frozen two-client HTTP vectors retain both offline memory revisions until 
  const loaded=await reader.call('get_nodes',{memory:{scope:'personal',for_session:true}});assert.equal(loaded.isError,false,loaded.text);assert.equal(loaded.out.memory_page?.items.length,1);const document=loaded.out.memory_page!.items[0];assert.equal((await w.hub.hub.knowledge.memory.read(w.owner.principal,document.document,document.version)).markdown,exchange.memory.expected_markdown);
 });
 
-test('frozen HTTP source vectors preserve original bytes and reverify a fabricated quote as unverified',async t=>{
- const w=await exchangeHub(t),initial=await w.state(),session=await w.open(0,initial);
+test('frozen HTTP source vectors preserve original bytes and reverify a fabricated quote as unverified',async()=>{
+ const w=await exchangeHub(),initial=await w.state(),session=await w.open(0,initial);
  const batch=await w.upload(session.session_id,initial.epoch,['directory','source-bytes','quotation','source','verified-entry','knowledge-verified-page','knowledge-verified'].map(w.id));
  const retried=await w.call('/sessions/'+session.session_id+'/upload',batch);assert.equal(retried.status,200,retried.body);assert.equal(retried.json.counts.accepted,batch.objects.length,'a lost response recovers the original receipt');
  const goodReply=await w.commit(session.session_id,initial,w.id('knowledge-verified'));assert.equal(goodReply.status,200,goodReply.body);const good=PersonalSyncResult.parse(goodReply.json);
@@ -156,8 +165,8 @@ test('frozen HTTP source vectors preserve original bytes and reverify a fabricat
  const downloaded=await w.call('/sessions/'+session.session_id+'/download',{epoch:initial.epoch,objects:[w.id('source-bytes')]});assert.equal(downloaded.status,200,downloaded.body);const raw=decodePersonalSyncObject(Buffer.from(downloaded.json.objects[0].bytes_base64,'base64'),w.id('source-bytes'));assert.equal(raw.kind,'bytes');if(raw.kind==='bytes')assert.equal(raw.body.bytes_base64,exchange.knowledge.raw_base64);
 });
 
-test('the frozen single-item share vectors hold against a real Hub: identity, merged and rejected receipts, the identical repeat, and never_synced unchanged by a share',async t=>{
- const w=await exchangeHub(t),vectors=JSON.parse(readFileSync(new URL('../../contracts/test-fixtures/sync/v1-capabilities/share.json',import.meta.url),'utf8')),states=JSON.parse(readFileSync(new URL('../../contracts/test-fixtures/sync/v1-capabilities/state.json',import.meta.url),'utf8'));
+test('the frozen single-item share vectors hold against a real Hub: identity, merged and rejected receipts, the identical repeat, and never_synced unchanged by a share',async()=>{
+ const w=await exchangeHub(),vectors=JSON.parse(readFileSync(new URL('../../contracts/test-fixtures/sync/v1-capabilities/share.json',import.meta.url),'utf8')),states=JSON.parse(readFileSync(new URL('../../contracts/test-fixtures/sync/v1-capabilities/state.json',import.meta.url),'utf8'));
  const initial=await w.state();assert.equal(initial.never_synced,states.states[0].body.never_synced,'a fresh account has never synced');
  const answers=new Map<string,string>();
  for(const row of vectors.cases){

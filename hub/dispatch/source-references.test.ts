@@ -19,3 +19,9 @@ test('executor registration and updates reject variable-controlled runtime bindi
  await assert.rejects(c.registry.add(c.admin,source),/期望值.*字面.*调用绑定/);await assert.rejects(c.registry.update(c.admin,c.executor.id,source),/期望值.*字面.*调用绑定/);
  assert.equal((await c.registry.get(c.executor.id))!.digest,c.executor.digest);
 });
+test('what a reader of a registered source changes in it no other reader sees',async t=>{
+ const c=await setup();t.after(()=>c.close());
+ const first=(await c.registry.readSource(c.executor.id))!;
+ first.source.resources.push('changed');first.source.target='changed';
+ assert.deepEqual((await c.registry.readSource(c.executor.id))!.source,c.executor.source);
+});

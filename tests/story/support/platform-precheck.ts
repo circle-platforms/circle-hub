@@ -144,6 +144,8 @@ export interface Item {
 
 /** The four levels of an item, in the owner's words. */
 export const LEVELS = ['严重问题', '警告', '提示', '正常'] as const;
+/** The same four in the text of an answer, and the one of an item that could not be read. */
+export const SHOWN_LEVELS = ['problem', 'warning', 'note', 'ok', 'unknown'] as const;
 /** The three ways the check treats an item. */
 export const KIND = { fixesItself: 'auto_fix', person: 'human_action', warnsOnly: 'notify_only' } as const;
 /** The items the owner's list names by key (the environment's side of the nineteen). */
@@ -211,7 +213,7 @@ export function differencesOf(heard: Heard): string[] {
 /** The lines of the check as the person reads them: one line per item that is not normal, with its level at the start. */
 export function screenLevels(heard: Heard): string[] {
   return heard.text.split('\n').flatMap((line) => {
-    const level = /^- \[([^\]|]+?)(?: \| [^\]]*)?\]/.exec(line)?.[1];
+    const level = /^- \[([^\],]+?)(?:, [^\]]*)?\]/.exec(line)?.[1];
     return level === undefined ? [] : [level.trim()];
   });
 }
@@ -368,24 +370,13 @@ export interface Platform {
   close(): Promise<void>;
 }
 
-/** How a scene starts the component. */
-export interface PlatformOptions {
-  /**
-   * The component is started without any function that reads or changes a device: nothing for a check of an item, of the result
-   * channel or of what a device holds, nothing for a repair or a clearing. This is how a component is reached over MCP alone, where
-   * a JSON argument cannot carry a function: what a member's Circle read of the devices is data in the call and is all there is.
-   * `devices` then stays empty: the component never touches it.
-   */
-  withoutDeviceFunctions?: boolean;
-}
-
-export async function openPlatform(options: PlatformOptions = {}): Promise<Platform> {
+export async function openPlatform(): Promise<Platform> {
   const module = await loadComponent();
   const devices = newDevices();
   // The directory of members: whose credential a Bearer token is. The platform asks it on every request.
   const directory = new Map<string, StatedCaller>();
   const server = await module.startAutomationPlatformHttp({
-    store: options.withoutDeviceFunctions === true ? new module.AutomationPlatformStore() : storeWithDevices(module.AutomationPlatformStore, devices),
+    store: storeWithDevices(module.AutomationPlatformStore, devices),
     resolveCaller: (token) => directory.get(token) ?? null,
   });
   const clients = new Map<string, Promise<ComponentClient>>();
@@ -439,8 +430,8 @@ export async function openPlatform(options: PlatformOptions = {}): Promise<Platf
 }
 
 /** A platform for one scene, closed when the scene is over. */
-export async function withPlatform<T>(scene: (platform: Platform) => Promise<T>, options: PlatformOptions = {}): Promise<T> {
-  const platform = await openPlatform(options);
+export async function withPlatform<T>(scene: (platform: Platform) => Promise<T>): Promise<T> {
+  const platform = await openPlatform();
   try {
     return await scene(platform);
   } finally {
@@ -721,27 +712,18 @@ export interface OnboardingStep {
 }
 
 /** Circle tells the component that a step of the onboarding of this environment is done. */
-export function noteOnboardingStep(door: Door, bed: string, step: OnboardingStep, stating?: Person): Promise<Heard> {
-  return door.ask(
-    KEEPS_PROGRESS_THROUGH,
-    {
-      bed_id: bed,
-      action: 'set',
-      completed_step: step.done,
-      current_step: step.next,
-      ...(step.left === undefined ? {} : { pending_steps: [...step.left] }),
-      ...(step.read === undefined ? {} : { step_data: step.read }),
-    },
-    stating,
-  );
+export function noteOnboardingStep(door: Door, bed: string, step: OnboardingStep): Promise<Heard> {
+  return door.ask(KEEPS_PROGRESS_THROUGH, {
+    bed_id: bed,
+    action: 'set',
+    completed_step: step.done,
+    current_step: step.next,
+    ...(step.left === undefined ? {} : { pending_steps: [...step.left] }),
+    ...(step.read === undefined ? {} : { step_data: step.read }),
+  });
 }
 
 /** Circle, opened again, asks where the onboarding of this environment stands. */
-export function askOnboarding(door: Door, bed: string, stating?: Person): Promise<Heard> {
-  return door.ask(KEEPS_PROGRESS_THROUGH, { bed_id: bed, action: 'get' }, stating);
-}
-
-/** He tells Circle to start the onboarding of this environment over. */
-export function restartOnboarding(door: Door, bed: string, stating?: Person): Promise<Heard> {
-  return door.ask(KEEPS_PROGRESS_THROUGH, { bed_id: bed, action: 'reset' }, stating);
+export function askOnboarding(door: Door, bed: string): Promise<Heard> {
+  return door.ask(KEEPS_PROGRESS_THROUGH, { bed_id: bed, action: 'get' });
 }

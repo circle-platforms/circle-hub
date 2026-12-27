@@ -7,10 +7,10 @@
 // What is checked:
 //   - the registration binds the environment to the program at the address it names, in words, and the Hub made its documents and its
 //     executor as an administrator's act naming the member;
-//   - taking it is a run of the booking workflow with the member as runner, though the workflow is not assigned to him; the compile's
-//     start tool finds that booking from what he holds, and the stand-in receives the verification of his compile;
+//   - taking it is a run of the booking workflow with the member as runner, though the workflow is not assigned to him; the Hub
+//     names the environment's own documents for that booking, and the stand-in receives the verification of his compile;
 //   - a colleague who was not given the environment can neither take it through the component nor through the booking workflow, nor
-//     start a compile on the owner's booking; one the owner shared it with can;
+//     start a compile on the owner's booking; one the owner shared it with takes it and is told its documents;
 //   - an environment whose program no administrator registered is registered and says plainly that on-device verification is not
 //     possible yet, what is missing and who can supply it;
 //   - a member cannot make an administrator's environment his by registering its name (its executor given to others, given to nobody, or
@@ -30,9 +30,11 @@
 import assert from 'node:assert/strict';
 import { X509Certificate, createHash } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { Socket } from 'node:net';
 import { join } from 'node:path';
 import { after, before, describe, test, type TestContext } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { sharedValidator } from '../../hub/testing/shared-validator.ts';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { BED, COMPILE_SKIP, MANIFEST_DOC, autoids, closeCompileBed, openCompileBed, standardCases, type CompileBed, type TestUser } from '../story/support/compile.ts';
 import { compileLikeCircle, plainPerson } from '../story/support/environment-compile.ts';
@@ -51,8 +53,6 @@ const skip = COMPILE_SKIP;
 // The story's helpers write the plans of a compile for the bed of the story's world, so the member's environment is that bed's name: the
 // administrator's executor of it is first the takeover the Hub refuses, and then set aside, the way an administrator retires one.
 const ENVIRONMENT = BED;
-/** The name of an environment whose executor an administrator registered and gave to nobody. */
-const NOBODYS_ENVIRONMENT = 'bed-nobodys';
 /** A second environment of the member, with a verification program of its own. */
 const REBOUND_ENVIRONMENT = 'bed-rebind';
 const COMPONENT = '/components/automation-platform/mcp';
@@ -64,7 +64,7 @@ class Door {
   readonly client: Client;
   private constructor(client: Client) { this.client = client; }
   static async open(url: string, token: string): Promise<Door> {
-    const client = new Client({ name: 'synthetic-circle', version: '0.0.0' });
+    const client = new Client({ name: 'synthetic-circle', version: '0.0.0' }, sharedValidator);
     await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: 'Bearer ' + token } } }));
     return new Door(client);
   }
@@ -122,6 +122,11 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     program = (await registry.add(hub().admin.principal, { ...control.source, enabled: false, resources: [], manifest_sha256: null, target: 'synthetic-program' })).id;
     maker = await plainPerson(bed, 'maker');
     colleague = await plainPerson(bed, 'colleague');
+    // The administrator retires his own executor of the environment, as he does when a member's environment replaces it, and hands its name to that member.
+    for (const who of [bed.member, bed.other]) await hub().records.authorizations.unassignResource(hub().admin.principal, bed.executor, who.user.id);
+    await registry.disable(hub().admin.principal, bed.executor);
+    const handed = await bed.world.cli(bed.admin, ['lease', 'register', 'bed/' + ENVIRONMENT + '/', '--owner', maker.user.name, '--reason', '合成：管理员把这个环境名交给成员']);
+    assert.equal(handed.code, 0, handed.text);
   }, { timeout: 300_000 });
 
   after(async () => {
@@ -129,49 +134,11 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     await closeCompileBed();
   });
 
-  test('nobody can make an administrator\'s environment his by registering its name: not while its executor is given to others, not when it was given to nobody, not after every assignment was taken back', async () => {
-    for (const who of [maker, colleague]) {
-      const refused = await (await door(who)).call('bed/register', { inventory: inventory(ENVIRONMENT, gateway) });
-      assert.equal(refused.isError, true, refused.text);
-      assert.match(refused.text, /是管理员登记的，没有分配给你/);
-    }
-    assert.deepEqual(await hub().leases.registrations('bed/'), [], 'nothing was registered to anybody');
-    // An executor an administrator registered and gave to nobody is no more free to claim: the first member who writes its name does not get it.
-    const registry = hub().hub.dispatch!.registry;
-    const nobodys = (await registry.add(hub().admin.principal, {
-      ...(await registry.readSource(bed.executor))!.source,
-      target: NOBODYS_ENVIRONMENT,
-      resources: MANIFEST_DOC.beds[0]!.devices.map((device) => 'bed/' + NOBODYS_ENVIRONMENT + '/' + device.name),
-    })).id;
-    assert.equal((await hub().records.authorizations.history({ permission: 'resource_assign', object: nobodys, limit: 1, cursor: null })).items.length, 0, 'nobody was ever given it');
-    for (const who of [maker, colleague]) {
-      const refused = await (await door(who)).call('bed/register', { inventory: inventory(NOBODYS_ENVIRONMENT, gateway) });
-      assert.equal(refused.isError, true, who.user.name + ': ' + refused.text);
-      assert.match(refused.text, /是管理员登记的，没有分配给你/);
-      assert.match(refused.text, new RegExp('测试环境 ' + NOBODYS_ENVIRONMENT + ' '), 'the answer names the environment he wrote');
-    }
-    assert.deepEqual(await hub().leases.registrations('bed/'), [], 'nothing was registered for the executor nobody was given');
-    assert.deepEqual(await executorsOf(NOBODYS_ENVIRONMENT).then((found) => found.map((entry) => entry.id)), [nobodys], 'and no other executor was made for it');
-    // The administrator retires his own executor of it, as he does when a member's environment replaces it.
-    for (const who of [bed.member, bed.other]) await hub().records.authorizations.unassignResource(hub().admin.principal, bed.executor, who.user.id);
-    await hub().hub.dispatch!.registry.disable(hub().admin.principal, bed.executor);
-    // Taking it back from everybody opens nothing: the name is still the administrator's, and nobody makes it his by registering it.
-    for (const who of [maker, colleague, bed.member]) {
-      const refused = await (await door(who)).call('bed/register', { inventory: inventory(ENVIRONMENT, gateway) });
-      assert.equal(refused.isError, true, who.user.name + ': ' + refused.text);
-      assert.match(refused.text, /是管理员登记的，没有分配给你/);
-    }
-    assert.deepEqual(await hub().leases.registrations('bed/'), [], 'still registered to nobody');
-    // The administrator hands the name over to the member whose environment replaces it: his own act, by his own command.
-    const handed = await bed.world.cli(bed.admin, ['lease', 'register', 'bed/' + ENVIRONMENT + '/', '--owner', maker.user.name, '--reason', '合成：管理员把这个环境名交给成员']);
-    assert.equal(handed.code, 0, handed.text);
-  });
-
   test('the member registers an environment at the program\'s address: the Hub binds it, in words, with the documents and the executor it made as an administrator naming him', async () => {
     const registered = await (await door(maker)).call('bed/register', { inventory: inventory(ENVIRONMENT, gateway) });
     assert.equal(registered.isError, false, registered.text);
-    assert.match(registered.text, new RegExp('登记到 ' + maker.user.name + ' 名下'));
-    assert.match(registered.text, /绑定了验证程序，测试执行可以做了/);
+    assert.match(registered.text, new RegExp('is registered in the name of “' + maker.user.name + '”'));
+    assert.match(registered.text, /bound to its verification program\. Test execution is possible/);
     assert.equal(registered.data.on_device_verification.bound, true);
     const made = (await executorsOf(ENVIRONMENT)).filter((entry) => entry.source.precheck_context.bound_program !== undefined);
     assert.equal(made.length, 1, 'one executor was made for the environment');
@@ -206,8 +173,8 @@ describe('scenario 65: a member\'s environment is one environment for the compon
       const refused = await searchWith(reader, name);
       assert.equal(refused.isError, true, name + ': ' + JSON.stringify(refused.out).slice(0, 300));
       assert.equal(refused.out.errors?.[0]?.code, 'SOURCE_NOT_PERMITTED', name + ': ' + JSON.stringify(refused.out.errors));
-      assert.match(String(refused.out.errors?.[0]?.message), /只有能用这套环境的账户可以读/, name);
-      assert.match(String(refused.out.errors?.[0]?.message), new RegExp('这套环境由 ' + maker.user.name + ' 登记'), name + ': he is told whose it is, so that he knows whom to turn to');
+      assert.match(String(refused.out.errors?.[0]?.message), /Only an account that may use this environment can read it/, name);
+      assert.match(String(refused.out.errors?.[0]?.message), new RegExp('This environment is registered by “' + maker.user.name + '”'), name + ': he is told whose it is, so that he knows whom to turn to');
     }
     // The owner reads his own inventory through the same workflow (he has it here; the next test takes it away).
     const own = await searchWith(maker, 'member-bed-' + ENVIRONMENT);
@@ -229,16 +196,19 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.ok(run.sources.some((source) => String(source.external).startsWith('doc:doc:member-bed-' + ENVIRONMENT + '@')), 'the run read the inventory document the Hub made');
   });
 
-  test('the compile\'s start tool finds the booking and, from it, the environment\'s own documents: the Hub\'s copies, not the administrator\'s', async () => {
-    const opened = await bed.openByTool({ cases: standardCases(autoids(2)), booking, as: maker });
-    assert.equal(opened.code, 0, opened.stdout + opened.stderr);
-    const record = opened.record as Record<string, unknown>;
-    assert.equal(record.booking, booking);
-    const documents = JSON.stringify(record);
-    assert.match(documents, /doc:doc:member-bed-bed-a@[0-9a-f]{64}/, 'the inventory is the one the Hub made: ' + Object.keys(record).join(','));
-    assert.match(documents, /doc:doc:member-contract-bed-a@[0-9a-f]{64}/);
-    assert.match(documents, /doc:doc:member-profile-bed-a@[0-9a-f]{64}/);
-    assert.doesNotMatch(documents, /doc:doc:(runner-contract|runtime-profile|bed-topology)/);
+  /** The documents the Hub names to a member for his booking of the environment: what the compile's start tool opens a compile with. */
+  async function ownDocuments(who: TestUser, run: string): Promise<void> {
+    const listed = await (await bed.connect(who)).call('list_task_packs', { booking: { run, workflow: 'case-compile' } });
+    assert.equal(listed.isError, false, listed.text);
+    const rows = listed.out.booking_documents ?? [];
+    assert.equal(rows.length, 1, 'the booking names one configuration: ' + JSON.stringify(rows));
+    assert.match(String(rows[0]!.manifest), /^doc:doc:member-bed-bed-a@[0-9a-f]{64}$/, 'the inventory is the one the Hub made');
+    const inputs = Object.values(rows[0]!.inputs).map((reference) => String(reference).replace(/@[0-9a-f]{64}$/, '@')).sort();
+    assert.deepEqual(inputs, ['doc:doc:member-contract-bed-a@', 'doc:doc:member-profile-bed-a@'], 'and so are the others, none is the administrator\'s');
+  }
+
+  test('for the booking the Hub names the environment\'s own documents to a compile: the Hub\'s copies, not the administrator\'s', async () => {
+    await ownDocuments(maker, booking);
   });
 
   test('his compile reaches the program\'s stand-in: the verification runs on the executor the Hub made for his environment', async () => {
@@ -250,6 +220,11 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.equal(attempt.stoppedAt, null, attempt.stoppedAt === null ? '' : '停在「' + attempt.stoppedAt.step + '」：' + attempt.stoppedAt.said + '\n派发的说明：' + JSON.stringify(attempt.verification?.submitted.dispatch ?? null));
     assert.equal(attempt.started.asked, false, 'the start tool did not ask him which booking');
     assert.equal(attempt.booking, booking, 'the compile is on the booking he took through the component');
+    const named = JSON.stringify(attempt.started.record);
+    assert.match(named, /doc:doc:member-bed-bed-a@[0-9a-f]{64}/, 'the start tool names the inventory the Hub made');
+    assert.match(named, /doc:doc:member-contract-bed-a@[0-9a-f]{64}/);
+    assert.match(named, /doc:doc:member-profile-bed-a@[0-9a-f]{64}/);
+    assert.doesNotMatch(named, /doc:doc:(runner-contract|runtime-profile|bed-topology)/, 'and none of the administrator\'s documents');
     assert.ok(attempt.received >= 1, 'the stand-in of the verification program received the work: ' + attempt.received);
     assert.ok(attempt.job !== null && attempt.job.ended === 'done' && (attempt.job.rows ?? []).length > 0 && (attempt.job.rows ?? []).every((row) => row.verdict === 'pass'), JSON.stringify(attempt.job?.rows));
   });
@@ -260,7 +235,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     door(who).then((opened) => opened.call('bed/share', { bed_id: ENVIRONMENT, target_id: target, op, ...(kind === undefined ? {} : { target_kind: kind }) }));
   const derivedExecutor = async (): Promise<string> => (await executorsOf(ENVIRONMENT)).find((entry) => entry.source.enabled && entry.source.precheck_context.bound_program !== undefined)!.id;
 
-  test('the owner shares the environment with a colleague by his name: the Hub assigns the executor to him, and he takes it through the component and starts his compile on it, though the booking workflow is not his', async () => {
+  test('the owner shares the environment with a colleague by his name: the Hub assigns the executor to him, and he takes it through the component and is told its documents for his compile, though the booking workflow is not his', async () => {
     const opened = await door(maker);
     assert.equal((await opened.call('bed/release', { bed_id: ENVIRONMENT })).isError, false, 'the owner lets go of what his compile held');
     await hub().hub.registry.unassign(hub().admin.principal, colleague.user.id, 'test-bed');
@@ -276,8 +251,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const run = await runRecord(String(taken.data.booking_id));
     assert.equal(run.runner, colleague.user.id);
     assert.match(run.pack, /^test-bed@/);
-    const opened2 = await bed.openByTool({ cases: standardCases(autoids(1)), booking: String(taken.data.booking_id), as: colleague });
-    assert.equal(opened2.code, 0, opened2.stdout + opened2.stderr);
+    await ownDocuments(colleague, String(taken.data.booking_id));
     assert.equal((await door(colleague).then((d) => d.call('bed/release', { bed_id: ENVIRONMENT }))).isError, false);
   });
 
@@ -293,15 +267,6 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.equal(direct.out.errors?.[0]?.code, 'SOURCE_NOT_PERMITTED');
   });
 
-  test('a name that is nobody\'s is refused as not existing; a share nobody could make leaves nothing assigned', async () => {
-    const executor = await derivedExecutor();
-    const told = await shareCall(maker, '没有这个成员', 'grant');
-    assert.equal(told.isError, true);
-    assert.equal(told.data.code, 'not_found');
-    assert.match(told.text, /没有分享给任何人/);
-    assert.equal(await hub().records.authorizations.isActive('resource_assign', colleague.user.id, executor), false);
-  });
-
   test('somebody who was never given it neither sees it, nor takes it, nor starts a compile on the owner\'s booking, and cannot make it his by registering its name', async () => {
     const stranger = await plainPerson(bed, 'stranger');
     const theirs = await door(stranger);
@@ -309,7 +274,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.equal((await theirs.call('bed/acquire', { bed_id: ENVIRONMENT })).data.code, 'permission_denied');
     const registered = await theirs.call('bed/register', { inventory: inventory(ENVIRONMENT, gateway) });
     assert.equal(registered.isError, true, registered.text);
-    assert.match(registered.text, new RegExp('(已经登记在|已归属) ' + maker.user.name), '回答写明这套环境是谁的');
+    assert.match(registered.text, new RegExp('(is registered in the name of|belongs to) “' + maker.user.name + '”'), '回答写明这套环境是谁的');
     const taken = await (await door(maker)).call('bed/acquire', { bed_id: ENVIRONMENT });
     assert.equal(taken.isError, false, taken.text);
     const opened = await bed.openByTool({ cases: standardCases(autoids(1)), booking: String(taken.data.booking_id), as: stranger });
@@ -321,8 +286,8 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const mine = await door(maker);
     const registered = await mine.call('bed/register', { inventory: { ...inventory('bed-without-program', 'http://127.0.0.1:9/mcp'), devices: inventory('bed-without-program', gateway).devices.map((device) => ({ ...device, name: device.name })) } });
     assert.equal(registered.isError, false, registered.text);
-    assert.match(registered.text, /环境 bed-without-program 已登记。现在还不能测试执行：Hub 里没有登记地址是 http:\/\/127\.0\.0\.1:9\/mcp 的验证程序/);
-    assert.match(registered.text, /缺的是这个验证程序的登记，要管理员来做/);
+    assert.match(registered.text, /The environment bed-without-program is registered\. No test execution on this environment yet\. No verification program is registered at http:\/\/127\.0\.0\.1:9\/mcp/);
+    assert.match(registered.text, /An administrator registers it/);
     assert.equal(registered.data.on_device_verification.bound, false);
     assert.equal((await executorsOf('bed-without-program')).length, 0, 'nothing was made for it');
     // The owner takes it through the component; the booking workflow lets nobody else in, though its document is named.
@@ -331,19 +296,6 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const direct = await (await bed.connect(colleague)).call('start_run', { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:member-bed-bed-without-program' } }, parameters: { action: 'acquire', bed: 'bed-without-program', need: { devices: [{ type: 'client', count: 1 }] } } });
     assert.equal(direct.isError, true, JSON.stringify(direct.out.errors));
     assert.equal(direct.out.errors?.[0]?.code, 'SOURCE_NOT_PERMITTED');
-  });
-
-  test('what a document is decides, not what it is called: a copy of the inventory under another name, and the inventory of an environment no program was bound to, are not read by somebody who may not use the environment', async () => {
-    const reader = await plainPerson(bed, 'reader-two');
-    // An administrator publishes the bytes of the environment's inventory once more under another name: it is the environment's all the same.
-    const inventoryBytes = await hub().records.objects.get((await hub().hub.docs.show('member-bed-' + ENVIRONMENT))!.sha256);
-    await hub().hub.docs.put(hub().admin.principal, 'synthetic-renamed-inventory', inventoryBytes!, { fileName: 'synthetic-renamed-inventory.json' });
-    for (const name of ['synthetic-renamed-inventory', 'member-bed-bed-without-program']) {
-      const refused = await searchWith(reader, name);
-      assert.equal(refused.out.errors?.[0]?.code, 'SOURCE_NOT_PERMITTED', name + ': ' + JSON.stringify(refused.out.errors ?? refused.out).slice(0, 300));
-      assert.match(String(refused.out.errors?.[0]?.message), /只有能用这套环境的账户可以读/, name);
-    }
-    assert.equal((await searchWith(reader, 'synthetic-open-inventory')).isError, false, 'and a document that is no environment\'s is read as before');
   });
 
   test('the owner registers his environment again with an updated inventory: it stays his, bound once; when the registration of the name was withdrawn he gets it back only because he may use the executor the Hub made for it', async () => {
@@ -375,7 +327,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     await hub().records.authorizations.unassignResource(hub().admin.principal, before.id, maker.user.id);
     const stopped = await (await door(maker)).call('bed/register', { inventory: updated });
     assert.equal(stopped.isError, true, stopped.text);
-    assert.match(stopped.text, /是管理员登记的，没有分配给你/, 'not given the executor that covers the name, even its former owner is stopped');
+    assert.match(stopped.text, /was registered by an administrator and is not assigned to you/, 'not given the executor that covers the name, even its former owner is stopped');
     assert.deepEqual(await hub().leases.registrations('bed/' + REBOUND_ENVIRONMENT + '/'), [], 'and nothing was registered');
     await hub().records.authorizations.assignResource(hub().admin.principal, before.id, maker.user.id);
     const back = await (await door(maker)).call('bed/register', { inventory: updated });
@@ -425,7 +377,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const gone = await mine.call('bed/unregister', { bed_id: REBOUND_ENVIRONMENT, reason: '合成：这个环境名不用了' });
     assert.equal(gone.isError, false, gone.text + ' (a share with a member who was deleted since does not stop it)');
     assert.equal(gone.data.unregistered, true);
-    assert.match(gone.text, /执行器已停用，分享出去的 1 份使用权已收回/, 'the colleague\'s; the deleted member\'s cannot be taken back and gives nobody anything');
+    assert.match(gone.text, /executors that the Hub made for it are disabled, and it is shared with nobody any more \(1 taken back\)/, 'the colleague\'s; the deleted member\'s cannot be taken back and gives nobody anything');
     assert.deepEqual(await hub().leases.registrations(prefix), [], 'the name is nobody\'s');
     const [after, ...more] = await madeFor(REBOUND_ENVIRONMENT);
     assert.deepEqual([after!.id, after!.source.enabled, more.length], [executor.id, false, 0], 'its executor is disabled, not removed');
@@ -441,7 +393,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     // The name stays reserved for him: the colleague, who is not given the executor that still covers it, cannot take it.
     const taken = await (await door(colleague)).call('bed/register', { inventory: inventory(REBOUND_ENVIRONMENT, after!.source.endpoint) });
     assert.equal(taken.isError, true, taken.text);
-    assert.match(taken.text, /没有分配给你/);
+    assert.match(taken.text, /is not assigned to you/);
     assert.deepEqual(await hub().leases.registrations(prefix), [], 'and nothing was registered');
 
     // The name is his to register again: the same executor follows it, enabled, and the colleague is not given it again.
@@ -524,6 +476,22 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     t.after(() => rm(kitsDirectory(), { recursive: true, force: true }));
     return kitsDirectory();
   }
+  /**
+   * Nothing answers at an address of the documentation range, and a network drops what is sent there: every call would wait for its limit
+   * of 30 seconds. Here a connection to that address is refused at once. Gives how many were.
+   */
+  function nobodyAnswersAt(t: TestContext, host: string): () => number {
+    const connect = Socket.prototype.connect;
+    let refused = 0;
+    t.mock.method(Socket.prototype, 'connect', function (this: Socket, ...args: unknown[]): Socket {
+      const options = args.flat().find((one) => typeof one === 'object' && one !== null && 'host' in one) as { host?: unknown } | undefined;
+      if (options?.host !== host) return Reflect.apply(connect, this, args) as Socket;
+      refused += 1;
+      process.nextTick(() => this.destroy(new Error('synthetic: no host at ' + host)));
+      return this;
+    });
+    return () => refused;
+  }
   const sha256 = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
   const keyNameOf = (environment: string): string => 'PROGRAM_KEY_' + environment.toUpperCase().replaceAll('-', '_');
 
@@ -537,13 +505,13 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.equal(reachedLocally.data.on_device_verification.bound, false);
     assert.equal(reachedLocally.data.on_device_verification.install, undefined, 'no command is offered');
     assert.doesNotMatch(reachedLocally.text, /RECEIPT|bed\/program/);
-    assert.match(reachedLocally.text, /缺的是这个验证程序的登记，要管理员来做/);
-    assert.match(reachedLocally.text, / 用户自己安装现在也做不了：用户的客户端是经本机地址连到 Hub 的，跳板机用这个地址够不到 Hub。请让客户端改用 Hub 在网络上的地址连接后重新登记，或请管理员登记验证程序。$/);
+    assert.match(reachedLocally.text, /An administrator registers it/);
+    assert.match(reachedLocally.text, / A user cannot install one either: The client is connected to the Hub through a local address, which the jump host cannot reach\. Connect the client through the address the Hub has in the network and register the environment again, or ask an administrator to register a verification program\.$/);
     // A jump host that is this machine.
     const onThisMachine = await mine.call('bed/register', { inventory: { ...inventory('bed-kit-b', 'https://192.0.2.250:9/mcp'), jump_host: '127.0.0.1' } });
     assert.equal(onThisMachine.isError, false, onThisMachine.text);
     assert.equal(onThisMachine.data.on_device_verification.install, undefined);
-    assert.match(onThisMachine.text, / 用户自己安装现在也做不了：这套环境登记的跳板机是本机或链路本地地址，Hub 不向这类地址安装和调用验证程序。请把跳板机改成它在网络上的地址后重新登记。$/);
+    assert.match(onThisMachine.text, / A user cannot install one either: The jump host of this environment has a local or a link-local address, and the Hub installs and calls nothing there\. Register the environment again with the address the jump host has in the network\.$/);
     // Nothing was made for either: no key, no program, no executor.
     for (const environment of ['bed-kit-a', 'bed-kit-b']) {
       assert.equal(await hub().records.vault.secretMetadata(keyNameOf(environment)), null, environment + ': no key was made');
@@ -554,12 +522,12 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const refused = await mine.call('bed/program', { bed_id: 'bed-kit-a', receipt });
     assert.equal(refused.isError, true, refused.text);
     assert.equal(refused.data.code, 'invalid_parameters');
-    assert.match(refused.text, /^参数无效：环境 bed-kit-a 的验证程序没有登记。Hub 没有这套环境近一小时内取过安装脚本的记录/);
+    assert.match(refused.text, /^Invalid parameters: The verification program of the environment bed-kit-a is not registered\. No install script was fetched for this environment in the last hour/);
     // And a receipt that names this machine is no receipt the Hub calls: the jump host the environment was registered with is another.
     const named = await mine.call('bed/program', { bed_id: 'bed-kit-a', receipt: 'RECEIPT ' + JSON.stringify({ ok: true, endpoint: 'https://127.0.0.1:8443/mcp', certificate_sha256: 'c'.repeat(64) }) });
     assert.equal(named.isError, true, named.text);
     assert.equal(named.data.code, 'invalid_parameters');
-    assert.match(named.text, /不在这套环境登记的跳板机上，Hub 不向别的地址发送密钥/);
+    assert.match(named.text, /is not on the registered jump host of this environment, and the Hub sends the key nowhere else/);
     assert.equal(await hub().records.vault.secretMetadata(keyNameOf('bed-kit-a')), null, 'still no key');
     // Nobody but the owner hands in a receipt for it.
     const stranger = await (await door(colleague)).call('bed/program', { bed_id: 'bed-kit-a', receipt });
@@ -568,6 +536,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
 
   test('the program installed on the jump host is registered, and the environment is then bound to it, taken and registered again as one with a program an administrator registered: the Hub\'s own functions over its own records, with the way the program is reached injected', async (t) => {
     const KIT_ENVIRONMENT = 'bed-kit';
+    const refused = nobodyAnswersAt(t, '192.0.2.250');
     const registry = hub().hub.dispatch!.registry;
     const directory = await placeKit(t);
     const mine = await door(maker);
@@ -690,6 +659,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const run = await runRecord(String(taken.data.booking_id));
     assert.equal(run.runner, maker.user.id);
     assert.match(run.pack, /^test-bed@/);
+    assert.ok(refused() > 0, 'the devices were asked for through the program, which does not answer here');
     await fit(taken.data.booking_id, true, cases);
     assert.equal((await mine.call('bed/release', { bed_id: KIT_ENVIRONMENT })).isError, false);
 

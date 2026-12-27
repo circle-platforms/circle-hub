@@ -1,4 +1,5 @@
 // Why a case has no solution, where the last question on its plan (functions/plan-fault.ts) found that at fault before the case could end as a defect of the device: the answer to it stands in the report, and not what an analysis had laid on the device.
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

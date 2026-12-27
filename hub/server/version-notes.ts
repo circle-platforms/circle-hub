@@ -1,32 +1,33 @@
 // What the answers of start_run and get_nodes say of a version beyond its own tree (15-2, 08-12): that its manual is not there and
 // what he may do about it, and the sources he set for it. Facts come from the knowledge package (manualOf, the supplements of
-// his own knowledge bases); this module only words them, in the terms of the goal page: 手册, 文档服务器, 强行继续.
+// his own knowledge bases); this module only words them, for the model that called the tool.
 import type { ManualState } from '../ports.ts';
 import type { Principal } from '../records/api.ts';
 import type { ServerDeps } from './api.ts';
 import type { KnowledgeSupplement } from '../../contracts/src/tools.ts';
+import { said } from './for-model.ts';
 
 /** What a run that locked a version tells its runner of the manual of that version and of the sources he set for it. */
 export function versionNoticeLines(manual: ManualState | null, product: string, attached: readonly { title: string }[]): string[] {
   const lines: string[] = [];
   if (manual !== null) {
-    const system = manual.asked.find((row) => row.label !== null)?.label ?? '文档服务器';
-    const which = `构建 ${manual.build}${manual.line === null ? '' : `（版本线 ${manual.line}）`}`;
-    const names = manual.asked.map((row) => row.external).join('、');
+    const label = manual.asked.find((row) => row.label !== null)?.label;
+    const system = label ? said(label) : 'the document server';
+    const which = `build ${manual.build}${manual.line === null ? '' : ` (version line ${manual.line})`}`;
+    const names = manual.asked.map((row) => row.external).join(', ');
     if (manual.state === 'absent') {
-      lines.push(`${which}的手册还没有在${system}上发布：Hub 按产品包的声明去找手册 ${names}，${system}答的是没有。`);
+      lines.push(`The manual of ${which} is not published yet: ${system} has no ${names}.`);
       if (attached.length === 0) {
-        lines.push('请选择：等文档发布后再用这个版本，或者强行继续。');
-        lines.push(`强行继续，是把研发的 spec 文档、SVN 等设成知识库的来源（定义里写上产品 ${product}${manual.line === null ? '' : `、版本线 ${manual.line}`}），挂到这个版本的知识上再编译；用的是你自己设的来源，只有你用得到，不是正式发布的手册。`);
+        lines.push(`The user has to choose: wait until it is published, or go on without it (“强行继续”). To go on, the user makes a knowledge base of other sources, such as the specification of the development or SVN, declares product ${product}${manual.line === null ? '' : ` and version line ${manual.line}`} in it, and adds it to this version before the compile. Only the user can read it, and it is not the released manual.`);
       }
     } else if (manual.state === 'published') {
-      lines.push(`${which}的手册现在在${system}上读得到，可 Hub 里这个版本的知识还没有它；状态未知；原因缺资料；下一步由管理员重新同步这个版本。`);
+      lines.push(`The manual of ${which} is published on ${system}, and the knowledge of this version in the Hub does not have it yet. An administrator has to sync the version again.`);
     } else {
-      lines.push(`${which}的手册没有读到，也没能确认${system}上有没有；状态未知；原因缺资料；下一步由管理员检查${system}的连接。`);
+      lines.push(`The manual of ${which} was not read, and it is not known whether ${system} has it. An administrator has to check the connection to ${system}.`);
     }
   }
   if (attached.length > 0) {
-    lines.push(`你为这个版本设了补充来源“${attached.map((row) => row.title).join('”“')}”：读这个版本的知识时带着它，只有你用得到，不是正式发布的手册。`);
+    lines.push(`The user added sources to this version: ${attached.map((row) => `“${row.title}”`).join(', ')}. They come with its knowledge. Only the user can read them, and they are not the released manual.`);
   }
   return lines;
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { RECOVERY } from '../../../contracts/src/fixtures.ts';
 import { deliveryCountsOf } from '../../../contracts/src/validation.ts';
-import { countsText } from '../../server/text.ts';
+import { countsText } from '../../server/claims.ts';
 import { partitionItems, assertCovering } from './partitions.ts';
 test('a violation with unresolved gaps remains in one partition and has a separate pending count',()=>{
   const parts=partitionItems([{item:'synthetic-a',label:'A',location:`src:${'a'.repeat(64)}`,required:new Set(['r']),notCovered:false,rejection:'demo.reject',requirements:[{requirement:'r',status:'unsatisfied',unsatisfied_reason:'outcome_mismatch',claims:[],layers:[{layer:'static',verdict:'fail',code:'demo.reject',gaps:[{reason:'missing_input',...RECOVERY}]}]}]}],['synthetic-a']);

@@ -22,7 +22,7 @@ export async function contributionNodes(context:KnowledgeContext,reading:TreeRea
     }catch{throw new KnowledgeError('回注分页游标不属于本次查询；保持原 root、paths、depth 从第一页重读',{code:'REFERENCE_UNRESOLVED'});}
   }else if(!(await layer.has(query.root,reader)))return reading.getNodes(query,reader);
   const budget=context.limits.pageBytes;
-  const base=await reading.getNodes({...query,cursor:state.b},reader,Math.max(1024,Math.floor(budget/2)));
+  const base=await reading.getNodes({...query,cursor:state.b},reader,{bytes:Math.max(1024,Math.floor(budget/2))});
   if(base===null)return null;
   if(state.n>=base.nodes.length&&base.nodes.length>0)throw new KnowledgeError('回注分页位置已失效；按原查询从第一页重读',{code:'REFERENCE_UNRESOLVED'});
   const nodes:NodesPage['nodes']=state.l?[]:base.nodes.map(node=>({...node}));
@@ -51,5 +51,5 @@ export async function contributionNodes(context:KnowledgeContext,reading:TreeRea
   }
   const deferred=nodes.some(node=>node.contributions?.some(view=>view.contribution===undefined));
   const notes=[base.coverage.note,...(state.l?['本页续列回注；树条目与子节点已在前页给出']:[]),...(continued?['回注尚未读完（可见性过滤、条数或字节上限）；保持查询不变，用 next 自动续读']:[]),...(deferred?['较大回注正文只给引用，缺少正文时用所列 rec: 引用游标分段读取']:[])].filter(Boolean).join('；');
-  return {nodes,next,coverage:{...base.coverage,complete:base.coverage.complete&&next===null&&!deferred,...(notes?{note:notes}:{})}};
+  return {...base,nodes,next,coverage:{...base.coverage,complete:base.coverage.complete&&next===null&&!deferred,...(notes?{note:notes}:{})}};
 }

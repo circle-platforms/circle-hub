@@ -42,17 +42,19 @@ export function fidelityScope(fields: unknown, run?: unknown): FidelityScope {
   };
 }
 
+type BoundCheck = NonNullable<AuditScope['checks']> extends ReadonlyMap<number, ReadonlyArray<infer Check>> ? Check : never;
 /** What the runner checks where the plan binds an expectation to a registered check in the place of an assertion, by the block whose call it reads. */
-function boundChecks(original: unknown, plan: Record<string, unknown>, blocks: ReadonlyArray<Record<string, unknown>>, criteria: readonly ExecutionCriterion[]): Map<number, Array<{ text: string; expectation?: string }>> {
+function boundChecks(original: unknown, plan: Record<string, unknown>, blocks: ReadonlyArray<Record<string, unknown>>, criteria: readonly ExecutionCriterion[]): Map<number, BoundCheck[]> {
   const trace = isRecord(original) && isRecord(original.traceability) ? original.traceability : {}, atoms = Array.isArray(trace.source_atoms) ? trace.source_atoms.filter(isRecord) : [];
-  const out = new Map<number, Array<{ text: string; expectation?: string }>>();
+  const out = new Map<number, BoundCheck[]>();
   // A comparison of two captures runs nothing, so it is no step of the plan.
   const steps = blocks.flatMap((block, i) => (block.kind === 'CAPTURE_COMPARE' ? [] : [{ index: i + 1, call: isRecord(block.call) ? block.call : block }]));
   for (const row of Array.isArray(plan.execution_requirements) ? plan.execution_requirements.filter(isRecord) : []) {
     const step = steps[Number(row.after) - 1], found = step && criteria.find((one) => one.id === row.criterion && one.calls.includes(`${step.call.object}.${step.call.method}`));
     if (!step || !found) continue;
-    const expectation = atoms.find((atom) => atom.kind === 'expectation' && atom.quote_ref === row.expectation)?.id;
-    out.set(step.index, [...(out.get(step.index) ?? []), { text: `${found.id}, a check of the runner on the result of this call: ${found.takes}`, ...(typeof expectation === 'string' ? { expectation } : {}) }]);
+    // The plan binds the check to a cell of the source, which may have several sentences.
+    const serves = atoms.flatMap((atom) => (atom.kind === 'expectation' && atom.quote_ref === row.expectation && typeof atom.id === 'string' ? [atom.id] : []));
+    out.set(step.index, [...(out.get(step.index) ?? []), { text: `${found.id}, a check of the runner on the result of this call: ${found.takes}`, ...(serves.length ? { expectation: serves[0]!, serves } : {}) }]);
   }
   return out;
 }
@@ -109,11 +111,25 @@ const FOUND: ReadonlySet<string> = new Set(['scenario_changed', 'author_step_unr
 export const isAdvice = ({ code }: { code: string }): boolean => FOUND.has(code);
 /** Whether a plan has the judgment of an audit of today in it, whatever that found: it has the right form and is of the very brief that an auditor would be given now. */
 export const isJudged = (brief: FidelityBrief, fidelity: unknown): boolean => isRecord(fidelity) && fidelity.brief_sha256 === brief.brief_sha256 && fidelityProblems(brief, fidelity).problems.every(isAdvice);
-/** What the audit in a plan found against it, for people: each test step with the reason in the auditor's own words. Undefined where it found nothing. */
+const NO_STEP = '（自动化用例里没有对应的步骤）', PASSES_ANYWAY = '（设备做错了，自动化用例也会通过）', HEAD = `测试步骤 [^\\s（：；]+(?:${NO_STEP}|${PASSES_ANYWAY})?`;
+/**
+ * What the audit in a plan found against it, for people: each test step with the reason in the auditor's own words. Undefined where it found nothing. A step is named by its place among the steps of the author: the ids
+ * of the record count the title and the expected results too, and a judgment has one row for each step.
+ */
 export function adviceIn(plan: unknown): string | undefined {
-  const fidelity = isRecord(plan) && isRecord(plan.fidelity) ? plan.fidelity : {}, against = (Array.isArray(fidelity.steps) ? fidelity.steps.filter(isRecord) : []).filter((row) => row.verdict === 'changed' || row.verdict === 'unrealized');
-  return against.map((row) => `测试步骤 ${String(row.n).replace(/^a(?=\d)/, '')}${row.verdict === 'unrealized' ? '（自动化用例里没有对应的步骤）' : row.model_judgment === undefined ? '（设备做错了，自动化用例也会通过）' : ''}：${String(row.rationale ?? '').trim()}`).join('；') || undefined;
+  // The reason may speak of a step in the form in which the next finding begins (adviceHeads): it is joined to its sentence by a comma then.
+  const reason = (row: Record<string, unknown>): string => String(row.rationale ?? '').trim().replaceAll(new RegExp(`；(?=${HEAD}：)`, 'gu'), '，');
+  const fidelity = isRecord(plan) && isRecord(plan.fidelity) ? plan.fidelity : {}, judged = Array.isArray(fidelity.steps) ? fidelity.steps.filter(isRecord) : [], against = judged.filter((row) => row.verdict === 'changed' || row.verdict === 'unrealized');
+  const place = stepPlaces(judged.map((row) => row.n));
+  return against.map((row) => `测试步骤 ${place(row.n)}${row.verdict === 'unrealized' ? NO_STEP : row.model_judgment === undefined ? PASSES_ANYWAY : ''}：${reason(row)}`).join('；') || undefined;
 }
+/** The number of a test step among the steps of the author, by the ids of all the steps that were judged; an id of another form stays as it is. */
+export function stepPlaces(ids: readonly unknown[]): (id: unknown) => string {
+  const numbers = ids.map((id) => Number(/^a(\d+)$/.exec(String(id))?.[1])), placed = numbers.every(Number.isSafeInteger) ? numbers.toSorted((a, b) => a - b) : null;
+  return (id) => (placed ? String(placed.indexOf(Number(String(id).slice(1))) + 1) : String(id));
+}
+/** The test steps that such a text names, each with the kind of the finding where it has one, without the words of the auditor: those are for the writer of the plan and name its blocks. */
+export const adviceHeads = (advice: string): string[] => [...advice.matchAll(new RegExp(`(?:^|；)(${HEAD})：`, 'gu'))].map((found) => found[1]!);
 
 /**
  * The place of a sentence for a reader who gets it alone: 3,799 of the 16,902 entries of one manual begin with “该功能”, “该命令” or “该参数”, and which one it is stands above them. The last two headings name it: one alone,

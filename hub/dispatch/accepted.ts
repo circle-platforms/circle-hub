@@ -18,7 +18,7 @@ export type { DispatchMissingFact, DispatchDiagnostics } from './reasons.ts';
 export interface DispatchNote extends Partial<DispatchDiagnostics> { run?: string; job?: string; executor?: string; result?: string; ended?: RunJob['ended']; text: string }
 /** How long an accepted submission waits for the job to be reserved before it answers that the release check still runs. */
 export const RESERVE_WAIT_MS = 60_000;
-/** The answer's limits (submit_result output schema): at most 16 notes, each at most 800 characters. */
+/** At most 16 notes, as the output schema of submit_result has it. Its Chinese is cut at 800 characters; the schema takes 4,000, since the English of a sentence is longer. */
 export const MAX_NOTES = 16, MAX_NOTE_TEXT = 800;
 const clip = (text: string) => text.length <= MAX_NOTE_TEXT ? text : `${text.slice(0, MAX_NOTE_TEXT - 1)}…`;
 export type Noted = DispatchNote & { next?: string; pointed?: string };

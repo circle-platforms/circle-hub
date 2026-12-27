@@ -10,11 +10,13 @@ import { cellSelectionPolicy } from './cell-method.ts';
 import { cellRows, pickedRows, type CellSelection } from './cell-selection.ts';
 import type { BriefKnowledge } from './authoring-brief.ts';
 import { compileRuns, type CaseRun } from './device-runs.ts';
+import { PART_LEFT_OUT } from './found-count.ts';
 import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
 import { hostFileTexts } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 import { numberCheck, numbersBeside, numberSaidEnglish, type NumberCheck } from './number-check.ts';
 import { deviceCommandLines } from './plan-commands.ts';
 import type { RuntimeProfile } from './profile.ts';
+import type { AtPlace } from './refused-each-time.ts';
 import type { RuntimeContract } from './runtime-contract.ts';
 import type { PlanSlots } from './slots.ts';
 import { readOwnedRegularFile, writeOwnedRegularFile } from './source-cache.ts';
@@ -23,8 +25,11 @@ import { isRecord } from './text.ts';
 
 /** The values a device command was given behind its words, with the place of the command in the tree. */
 type Given = [place: string, values: string[]];
-/** One run of a case: the values of its device commands, and the lines printed for those that only read, without the echo and the prompt. `cut`: a part of them was not kept. `returns`: the folder a reader who has no count of the rounds knows it by. */
-export interface PastRun { case: string; round: number; returns?: string; given: Given[]; answers: Array<{ place: string; command: string; lines: string[]; cut?: true }> }
+/**
+ * One run of a case: the values of its device commands, and the lines printed for those that only read, without the echo and the prompt. `cut`: a part of them was not kept. `returns`: the folder a reader who has no count of the rounds knows it by.
+ * `commands`: what it says of the commands of its plan, at each place of the tree (refused-each-time.ts), and `other_rules`: the executor has published other rules since.
+ */
+export interface PastRun { case: string; round: number; returns?: string; given: Given[]; answers: Array<{ place: string; command: string; lines: string[]; cut?: true }>; commands?: AtPlace[]; other_rules?: true }
 /** Where a command stands in the locked tree, and whether it only reads there. */
 export interface Places { of(command: string): string | null; reads(place: string): boolean }
 
@@ -42,10 +47,10 @@ export const pastRunsOf = (runs: readonly CaseRun[], places: Places): PastRun[] 
     given.push(givenBy(step.command, place));
     if (!places.reads(place)) continue;
     // The answer to a command the device rejected is a caret under the echo.
-    const words = wordsOf(place), lines = step.reply.split('\n').filter((line) => { const text = line.trim(); return text !== '' && text !== '^' && !text.startsWith(words) && !promptAlone(text); });
-    if (lines.length) answers.push({ place, command: step.command, lines: lines.slice(0, KEPT.lines).map((line) => line.slice(0, KEPT.chars)), ...(step.cut || lines.length > KEPT.lines || lines.some((line) => line.length > KEPT.chars) ? { cut: true as const } : {}) });
+    const words = wordsOf(place), lines = step.reply.split('\n').filter((line) => { const text = line.trim(); return text !== '' && text !== '^' && !text.startsWith(words) && !promptAlone(text) && PART_LEFT_OUT.exec(text)?.index !== 0; });
+    if (lines.length) answers.push({ place, command: step.command, lines: lines.slice(0, KEPT.lines).map((line) => line.slice(0, KEPT.chars)), ...(step.cut || PART_LEFT_OUT.test(step.reply) || lines.length > KEPT.lines || lines.some((line) => line.length > KEPT.chars) ? { cut: true as const } : {}) });
   }
-  return { case: run.case, round: run.round, given, answers };
+  return { case: run.case, round: run.round, given, answers, ...(run.commands ? { commands: run.commands } : {}), ...(run.other_rules ? { other_rules: true as const } : {}) };
 });
 
 /**
@@ -58,7 +63,8 @@ export async function pastRunsIn(params: { root: string; run: string; key: strin
     const kept: unknown = JSON.parse((await readOwnedRegularFile(file, KEPT.bytes))?.toString('utf8') ?? 'null');
     if (isRecord(kept) && kept.schema === KEPT.schema && kept.key === key && Array.isArray(kept.runs)) return kept.runs as PastRun[];
   } catch { /* Written at this moment by the check of another plan. */ }
-  const runs = pastRunsOf((await compileRuns({ root, run, knowledge })).runs, places);
+  // Each with its plan, which says what was sent where a run came back without its sessions.
+  const runs = pastRunsOf((await compileRuns({ root, run, knowledge, own: { has: () => true } })).runs, places);
   await writeOwnedRegularFile(file, JSON.stringify({ schema: KEPT.schema, key, runs })).catch(() => false);
   return runs;
 }
@@ -493,13 +499,20 @@ export function outputTrial(asked: Asked, runs: readonly PastRun[], own: string 
   }
   return withinRoom(facts);
 }
-/** One fact: the places of the plan it is about, what each of them asks for, what follows in that sentence, the rest, and the lines that show it. */
-interface Fact { at: string[]; heads: string[]; after?: string; said: string; lines: string[] }
+/** One fact: the places of the plan it is about, what each of them asks for, what follows in that sentence, the rest, the line that is said with it in any case (`first`), and the others that show it. */
+export interface Fact { at: string[]; heads: string[]; after?: string; said: string; first?: string; lines: string[] }
+const factSaid = (fact: Fact): string => `${fact.heads.join(' and ')}${fact.after ? ` ${fact.after}` : ''}. ${fact.said}${fact.first ? ` ${fact.first}` : ''}`;
+/** How many of the facts there is room for. The others are named alone. */
+export function toldOfThem(facts: readonly Fact[]): number {
+  const said = facts.map((fact) => factSaid(fact).length);
+  let kept = said.length, room = ALL_CHARS - said.reduce((sum, one) => sum + one, 0);
+  while (kept > 1 && room < 0) room += said[--kept]!;
+  return kept;
+}
 /** The facts in their order, with as many of their lines as there is room for once every fact is said. */
-function withinRoom(facts: readonly Fact[]): string[] {
-  const said = facts.map((fact) => `${fact.heads.join(' and ')}${fact.after ? ` ${fact.after}` : ''}. ${fact.said}`);
-  let kept = said.length, room = ALL_CHARS - said.join('').length;
-  while (kept > 1 && room < 0) room += said[--kept]!.length;
-  const out = said.slice(0, kept).map((text, n) => { const lines: string[] = []; for (const line of facts[n]!.lines) { if (line.length + 2 > room) break; room -= line.length + 2; lines.push(line); } return lines.length ? `${text} ${lines.join('; ').replace(/^c/, 'C')}` : text; });
+export function withinRoom(facts: readonly Fact[]): string[] {
+  const said = facts.map(factSaid), kept = toldOfThem(facts);
+  let room = ALL_CHARS - said.slice(0, kept).join('').length;
+  const out = said.slice(0, kept).map((text, n) => { const lines: string[] = []; for (const line of facts[n]!.lines) { if (line.length + 2 > room) break; room -= line.length + 2; lines.push(line); } return !lines.length ? text : facts[n]!.first ? `${text}; ${lines.join('; ')}` : `${text} ${lines.join('; ').replace(/^c/, 'C')}`; });
   return kept < facts.length ? [...out, `Not told here for want of room: ${facts.slice(kept).flatMap(({ at }) => at).join(', ')}.`] : out;
 }

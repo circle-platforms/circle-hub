@@ -57,12 +57,15 @@ export function expandText(text: string): { text: string; expansions: Expansion[
   return { text: out, expansions };
 }
 
+/** The words of a quote, as a plan has it in the form in which it is sent; empty for any other value. */
+const quotedWords = (value: unknown): string => (isRecord(value) && typeof value.reference === 'string' && typeof value.text === 'string' ? value.text : '');
+/** The value with its placeholders filled. The words of a quote are those of its source, where `{{name}}` can stand for something else, and so is a text beside a quote that stands in it: they stay as they are. */
 export function expandValue(value: unknown): { value: unknown; expansions: Expansion[] } {
   const expansions: Expansion[] = [];
-  const walk = (v: unknown): unknown => {
-    if (typeof v === 'string') { const done = expandText(v); expansions.push(...done.expansions); return done.text; }
-    if (Array.isArray(v)) return v.map(walk);
-    if (isRecord(v)) return Object.fromEntries(Object.entries(v).map(([key, inner]) => [key, walk(inner)]));
+  const walk = (v: unknown, quoted = ''): unknown => {
+    if (typeof v === 'string') { if (quoted.includes(v)) return v; const done = expandText(v); expansions.push(...done.expansions); return done.text; }
+    if (Array.isArray(v)) return v.map((one) => walk(one));
+    if (isRecord(v)) return quotedWords(v) ? v : Object.fromEntries(Object.entries(v).map(([key, inner]) => [key, walk(inner, quotedWords(v.quote))]));
     return v;
   };
   return { value: walk(value), expansions };
@@ -304,7 +307,7 @@ export function namesIn(text: string): Array<{ at: number; name: CanonicalName }
 
 /**
  * A JSON text with its long names collapsed; the text itself when the collapsed text is no longer JSON, does not expand back to
- * exactly these bytes, or does not read back as the same value (expandValue leaves the keys of an object as they are).
+ * exactly these bytes, or does not read back as the same value (expandValue leaves the keys of an object and the words of a quote as they are).
  */
 export function collapseJsonText(text: string): string {
   const { text: collapsed } = collapseText(text);

@@ -4,21 +4,30 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
-import { boundMember, bindByScan, channelCall, channelMessage, enableBot, formsOf, mySettings, openChannel, openWecomHub, submit, type PageForm } from '../story/support/bot.ts';
-import { pageText } from '../story/support/story-hub.ts';
+import { boundMember, bindByScan, channelCall, channelMessage, enableBot, formsOf, mySettings, openChannel, openWecomHub, submit, type BotHost, type ChannelAdapter, type PageForm } from '../story/support/bot.ts';
+import { pageText, type StoryHub } from '../story/support/story-hub.ts';
 
 const SLOW = { timeout: 120_000 } as const;
 const A = 'synthetic-member-a';
-const B = 'synthetic-member-b';
 const FULL_NAME = '合成姓名甲';
 
 let postgres: TemporaryPostgres;
+let story: StoryHub;
+let host: BotHost;
+let adapter: ChannelAdapter;
+const closing: Array<() => Promise<void>> = [];
+// One Hub for the file: every test has members and senders of its own.
 before(async () => {
   postgres = await startPostgres();
+  ({ story, host, adapter } = await openWecomHub({ after: (close) => void closing.push(close) }, { postgres }));
 });
 after(async () => {
+  for (const close of closing) await close();
   await postgres?.stop();
 });
+/** The channel of the chat platform with its scan-login application, opened once. */
+let opened: Promise<unknown> | undefined;
+const channel = () => (opened ??= openChannel(story, adapter));
 
 const nameForm = (html: string): PageForm | undefined => formsOf(html).find((form) => form.action === '/console/settings/full-name');
 const bindForm = (html: string): PageForm | undefined => formsOf(html).find((form) => form.action === '/console/identity/bind');
@@ -36,8 +45,7 @@ const rowsWith = (html: string, text: string): string[] =>
 const feedWith = (html: string, text: string): string[] =>
   [...html.matchAll(/<li\b[^>]*>[\s\S]*?<\/li>/g)].map((found) => pageText(found[0])).filter((row) => row.includes(text));
 
-test("A display name: after the member fills it in on personal settings, personal settings and the sidebar show it; an administrator sees it on the team page, the member detail, 「我能做的事」 and name search, and the username remains", SLOW, async (t) => {
-  const { story } = await openWecomHub(t, { postgres });
+test("A display name: after the member fills it in on personal settings, personal settings and the sidebar show it; an administrator sees it on the team page, the member detail, 「我能做的事」 and name search, and the username remains", SLOW, async () => {
   const member = await story.member(A);
   const web = await story.console(member);
   const form = nameForm((await mySettings(web)).html);
@@ -63,9 +71,8 @@ test("A display name: after the member fills it in on personal settings, persona
   assert.ok(nameForm((await mySettings(admin)).html), '管理员的个人设置上也能填写姓名');
 });
 
-test("Clearing the display name: the personal-settings field is empty, the sidebar returns to the username, and the team page says 「未填写」", SLOW, async (t) => {
-  const { story } = await openWecomHub(t, { postgres });
-  const member = await story.member(A);
+test("Clearing the display name: the personal-settings field is empty, the sidebar returns to the username, and the team page shows it no more", SLOW, async () => {
+  const member = await story.member('synthetic-member-cleared');
   const web = await story.console(member);
   assert.equal((await submit(web, nameForm((await mySettings(web)).html)!, { full_name: FULL_NAME })).status, 303);
   const cleared = await submit(web, nameForm((await mySettings(web)).html)!, { full_name: '   ' });
@@ -73,16 +80,15 @@ test("Clearing the display name: the personal-settings field is empty, the sideb
   const mine = await mySettings(web);
   assert.match(mine.text, /已清除姓名/);
   assert.equal(nameForm(mine.html)?.fields.full_name, '');
-  assert.match(navFoot(mine.html).text, new RegExp(A));
+  assert.match(navFoot(mine.html).text, /synthetic-member-cleared/);
   assert.doesNotMatch(navFoot(mine.html).text, new RegExp(FULL_NAME));
-  const listed = rowsWith((await (await story.console()).get('/console/team?tab=members')).body, A);
+  const listed = rowsWith((await (await story.console()).get('/console/team?tab=members')).body, 'synthetic-member-cleared');
   assert.equal(listed.length, 1);
   assert.doesNotMatch(listed[0]!, new RegExp(FULL_NAME));
 });
 
-test("A display name outside the rule: 101 characters, or a value with a newline, is refused (400, 参数无效, naming the limit and the length received) and nothing is stored; exactly 100 characters is accepted", SLOW, async (t) => {
-  const { story } = await openWecomHub(t, { postgres });
-  const member = await story.member(A);
+test("A display name outside the rule: 101 characters, or a value with a newline, is refused (400, 参数无效, naming the limit and the length received) and nothing is stored; exactly 100 characters is accepted", SLOW, async () => {
+  const member = await story.member('synthetic-member-long');
   const web = await story.console(member);
   const form = nameForm((await mySettings(web)).html)!;
   const long = await submit(web, form, { full_name: '名'.repeat(101) });
@@ -96,9 +102,8 @@ test("A display name outside the rule: 101 characters, or a value with a newline
   assert.equal(nameForm((await mySettings(web)).html)?.fields.full_name, '名'.repeat(100));
 });
 
-test("Only the member's own display name changes: a forged csrf and a submission from another origin are refused (403); the form carries no member id, and a submission that names someone else still changes only the submitter", SLOW, async (t) => {
-  const { story } = await openWecomHub(t, { postgres });
-  const member = await story.member(A);
+test("Only the member's own display name changes: a forged csrf and a submission from another origin are refused (403); the form carries no member id, and a submission that names someone else still changes only the submitter", SLOW, async () => {
+  const member = await story.member('synthetic-member-own');
   const web = await story.console(member);
   const form = nameForm((await mySettings(web)).html)!;
   assert.equal((await web.post(form.action, { csrf: 'forged', full_name: FULL_NAME })).status, 403);
@@ -109,17 +114,16 @@ test("Only the member's own display name changes: a forged csrf and a submission
   });
   assert.equal(foreign.status, 403);
   assert.deepEqual(Object.keys(form.fields).sort(), ['csrf', 'full_name'], '表单里只有 csrf 和姓名');
-  const other = await story.member(B);
+  const other = await story.member('synthetic-member-other');
   const otherWeb = await story.console(other);
   assert.equal((await submit(otherWeb, nameForm((await mySettings(otherWeb)).html)!, { full_name: '合成姓名乙', user: member.user.id })).status, 303);
   assert.equal(nameForm((await mySettings(web)).html)?.fields.full_name, '', '他的姓名没有被改');
   assert.equal(nameForm((await mySettings(otherWeb)).html)?.fields.full_name, '合成姓名乙');
 });
 
-test("WeCom: once the scan-login application is configured, personal settings show 「未绑定」 and the scan button, and neither the 「机器人」 tab nor the Bot 管理 page has them; after a scan bind they show 「已绑定」 and the bind time, and the bind can be removed", SLOW, async (t) => {
-  const { story, adapter } = await openWecomHub(t, { postgres });
-  await openChannel(story, adapter);
-  const member = await story.member(A);
+test("WeCom: once the scan-login application is configured, personal settings show 「未绑定」 and the scan button, and neither the 「机器人」 tab nor the Bot 管理 page has them; after a scan bind they show 「已绑定」 and the bind time, and the bind can be removed", SLOW, async () => {
+  await channel();
+  const member = await story.member('synthetic-member-scan');
   const web = await story.console(member);
   const before = await mySettings(web);
   assert.match(before.text, /未绑定/);
@@ -128,7 +132,7 @@ test("WeCom: once the scan-login application is configured, personal settings sh
   const admin = await story.console();
   assert.equal(bindForm((await admin.get('/console/bot')).body), undefined, 'Bot 管理页上不再有扫码绑定的按钮');
   assert.ok(bindForm((await mySettings(admin)).html), '管理员在自己的个人设置里扫码绑定');
-  const scan = await bindByScan(web, adapter, 'wecom-user-a');
+  const scan = await bindByScan(web, adapter, 'wecom-user-scan');
   assert.equal(scan.callback.status, 303);
   const bound = await mySettings(web);
   assert.match(bound.text, /已绑定/);
@@ -137,12 +141,11 @@ test("WeCom: once the scan-login application is configured, personal settings sh
   assert.ok(unbindForm(bound.html), '绑定以后有解除绑定的按钮');
 });
 
-test("The member removes the bind: personal settings return to 「未绑定」; the same WeCom account asking the bot again gets 403 from the Hub, and the bot host receives nothing; the change record names that member", SLOW, async (t) => {
-  const { story, host, adapter } = await openWecomHub(t, { postgres });
-  await openChannel(story, adapter);
-  const { member, web } = await boundMember(story, adapter, A, 'wecom-user-a');
+test("The member removes the bind: personal settings return to 「未绑定」; the same WeCom account asking the bot again gets 403 from the Hub, and the bot host receives nothing; the change record names that member", SLOW, async () => {
+  await channel();
+  const { member, web } = await boundMember(story, adapter, 'synthetic-member-unbound', 'wecom-user-unbound');
   await enableBot(story, { members: [member] });
-  assert.equal((await channelCall(story, adapter, channelMessage('wecom-user-a', '解除之前说的话'))).status, 200);
+  assert.equal((await channelCall(story, adapter, channelMessage('wecom-user-unbound', '解除之前说的话'))).status, 200);
   const form = unbindForm((await mySettings(web)).html);
   assert.ok(form && /解除绑定/.test(form.text));
   assert.equal((await submit(web, form, {})).status, 303);
@@ -150,7 +153,7 @@ test("The member removes the bind: personal settings return to 「未绑定」; 
   assert.match(after.text, /已解除企业微信绑定/);
   assert.match(after.text, /未绑定/);
   assert.ok(bindForm(after.html), '可以重新扫码绑定');
-  for (const op of [{ action: 'authorize', subject: 'wecom-user-a' }, channelMessage('wecom-user-a', '解除以后说的话')]) {
+  for (const op of [{ action: 'authorize', subject: 'wecom-user-unbound' }, channelMessage('wecom-user-unbound', '解除以后说的话')]) {
     const answer = await channelCall(story, adapter, op);
     assert.equal(answer.status, 403, answer.said);
   }

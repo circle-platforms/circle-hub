@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +10,7 @@ import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, stopCause, UNSHOWN } from './root-caus
 import { STOPS } from './stop-words.ts';
 import { main } from '../tools/pipeline.ts';
 import { capturing } from '../testing/flow-bench.ts';
-import { batchesOut, batchesToSend, deliveredRoundDirectories, judgedPlanRun, latestReturns, namedCases, position, roundDirectories, roundDirectory, settledBatches } from './round-position.ts';
+import { batchesOut, batchesToSend, deliveredRoundDirectories, howFar, judgedPlanRun, lastCollection, latestReturns, namedCases, plansWaiting, position, roundDirectories, roundDirectory, settledBatches } from './round-position.ts';
 
 const PLAN = 'run_01planplanplanplanplan00', NEXT = 'run_01planplanplanplanplan01', MERGE = 'run_01mergemergemergemerge01';
 const autoid = (n: number) => '99000000000000' + String(1000 + n);
@@ -223,6 +224,47 @@ test('a merge under way names the merge run it has opened, and the run its plans
   assert.deepEqual(await at('done', { merge_run: MERGE }), { dir: 'merge-2-b2', run: MERGE, refused: null, batch: 2, cases: 2 });
 });
 
+test('a workbook that was made ready before the plan of one of its cases went to a writer again is not gone on with, nor is one made ready from what was collected then; one that is on its way to the devices is', async () => {
+  const batches = [{ batch: 1, cases: [autoid(0)] }, { batch: 2, cases: [autoid(1), autoid(2)] }];
+  const OLD = '{"plan":"before"}', NOW = '{"plan":"now"}', digest = createHash('sha256').update(NOW).digest('hex');
+  // Case 01 has had another plan since plans-1 was collected; plans-2 has the plan as it is now.
+  const kept = (): void => { for (const n of [1, 2]) { mkdirSync(`plans-${n}`); for (const k of ['00', '01', '02']) writeFileSync(join(`plans-${n}`, `${k}.json`), n === 1 ? OLD : NOW); } };
+  const at = async (step: string, went: boolean, more: Record<string, unknown> = {}, now: Record<string, unknown> = {}) => {
+    world({ cases: [c(0), c(1, { ready_sha256: digest, ...(went ? { uncollected: 0 } : {}), ...now }), c(2)] }, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, batches });
+    returns('returns-1', [{ item: autoid(0), verdict: 'fail' }]); kept();
+    mkdirSync('merge-1-b2'); writeFileSync(join('merge-1-b2', 'merge-state.json'), JSON.stringify({ schema: 'open-merge-state@1', plan_run: PLAN, batch: 2, batch_plan_run: NEXT, step, ...more }));
+    const { merge } = (await ask()).state!; return [merge.dir, merge.in_progress, merge.started];
+  };
+  const on = ['merge-1-b2', true, undefined], anew = ['merge-2-b2', undefined, undefined];
+  assert.deepEqual([await at('start_merge_run', false, { plans: 'plans-1' }), await at('start_merge_run', true, { plans: 'plans-1' }), await at('start_merge_run', true, { plans: 'plans-2' })], [on, anew, on]);
+  assert.deepEqual([await at('build_and_upload_workbook', false), await at('build_and_upload_workbook', true)], [on, anew], 'one that an earlier version of the pack began does not say what it was made from');
+  assert.deepEqual(await at('start_merge_run', true, { plans: 'plans-1', without: [autoid(1)] }), on, 'the case is not in it');
+  assert.deepEqual(await at('submit_merge', true, { plans: 'plans-1', merge_run: MERGE }), ['merge-1-b2', true, MERGE]);
+  // A case that has left since is in no collection that is made then, and holds nothing up; one that still lies in the collection does.
+  const gone = { stage: 'excluded', excluded: '合成' };
+  assert.deepEqual(await at('start_merge_run', true, { plans: 'plans-2' }, gone), anew);
+  world({ cases: [c(0), c(1, { uncollected: 0, ...gone }), c(2)] }, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, batches });
+  returns('returns-1', [{ item: autoid(0), verdict: 'fail' }]); mkdirSync('plans-1'); writeFileSync(join('plans-1', '02.json'), NOW); mkdirSync('merge-1-b2'); writeFileSync(join('merge-1-b2', 'merge-state.json'), JSON.stringify({ schema: 'open-merge-state@1', plan_run: PLAN, batch: 2, batch_plan_run: NEXT, step: 'start_merge_run', plans: 'plans-1' }));
+  assert.equal((await ask()).state!.merge.in_progress, true);
+  // A merge that is done says which collection its workbook has: that one is handed in again where the Hub did not send it, and none for a workbook of an older version, which does not say it.
+  const handed = async (plans?: string) => { mkdirSync('merge-1-b2', { recursive: true }); writeFileSync(join('merge-1-b2', 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: PLAN, batch: 2, batch_plan_run: NEXT, merge_run: MERGE, ...(plans === undefined ? {} : { plans }) })); const { run, plans: of } = (await ask()).state!.merge; return [run, of]; };
+  assert.deepEqual([await handed('plans-1'), await handed()], [[MERGE, 'plans-1'], [MERGE, undefined]]);
+  // While a batch is on the devices the next one is made ready from the last collection, as long as that has the plans as they are now.
+  const ahead = async (plan: string) => {
+    world({ cases: [c(0), c(1, { uncollected: 1, ready_sha256: digest }), c(2)] }, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, batches });
+    mkdirSync('plans-2'); for (const k of ['00', '01', '02']) writeFileSync(join('plans-2', `${k}.json`), plan);
+    mkdirSync('merge-1'); writeFileSync(join('merge-1', 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: PLAN, merge_run: MERGE, workbook: 'src:x', xlsx: 'x', items: 1 }));
+    assert.equal(await lastCollection('.'), 2);
+    return (await ask()).state!.merge.ahead;
+  };
+  assert.deepEqual([await ahead(NOW), await ahead(OLD)], [{ dir: 'merge-1-b2', batch: 2 }, undefined]);
+  // Where the Hub has judged against the plans of a batch, or has given no judgement of them, that is dealt with first.
+  const waiting = async (): Promise<string[]> => (await plansWaiting(JSON.parse(readFileSync('pipeline.json', 'utf8')))).map((one) => one.k);
+  assert.deepEqual(await waiting(), ['01', '02']);
+  mkdirSync('merge-1-b2');
+  for (const name of ['refused.json', 'unjudged.json']) { writeFileSync(join('merge-1-b2', name), '{}'); assert.deepEqual(await waiting(), [], name); rmSync(join('merge-1-b2', name)); }
+});
+
 test('a pass that another version of the pack could not read again counts as the pass its run ended with; one with a failure in its log or the reply of another command does not, nor does one kept by the version that checked its plan', async () => {
   world({ cases: [c(0), c(1), c(2), c(3)] });
   const kept = { verdict: 'inconc', runner_verdict: 'pass', missing_fact: '原始期望尚未核实', log: 'j/log.txt' };
@@ -336,7 +378,31 @@ test('deliveredRoundDirectories keeps only the plan runs since renew, while roun
   assert.deepEqual(deliveredRoundDirectories({ plan_dir: state.plan_dir, plan_history: state.plan_history }), ['.', 'rework-2', 'renew-1', 'rework-3']);
 });
 
-test('a multi-batch round advances past a batch that stays not_dispatched after relaunch resubmit and blames single-case inconc rows with refusal or diagnostic evidence', async () => {
+test('the returns before are the last ones that were read, and the refusal of a merge run says nothing of the one that came after it', async () => {
+  world({ cases: [c(0)] });
+  const merged = (directory: string, run: string) => { mkdirSync(directory); writeFileSync(join(directory, 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: PLAN, merge_run: run, workbook: 'src:x', xlsx: 'x', items: 1, opened_at: new Date().toISOString() })); };
+  merged('merge-1', MERGE); mkdirSync('returns-1');
+  writeFileSync(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', run: MERGE, jobs: [{ outcome: 'not_dispatched', ended: 'done', missing_facts: [], rows: [] }] }));
+  const out = async () => batchesOut({ plan_dir: 'plan-run', plan_run: PLAN });
+  assert.deepEqual([(await ask()).state!.returns.last, await out()], ['returns-1', []]);
+  // A launch was cut off while it wrote the next ones: the list of the jobs is there, and nobody has read what came of them.
+  mkdirSync('returns-2'); writeFileSync(join('returns-2', 'jobs.json'), '{}');
+  const { returns: cut } = (await ask()).state!;
+  assert.deepEqual([cut.last, cut.dir], ['returns-1', 'returns-3']);
+  rmSync('returns-2', { recursive: true }); merged('merge-2', NEXT);
+  assert.deepEqual([(await ask()).state!.merge.run, await out()], [NEXT, [1]], 'the new run may be on the devices');
+});
+
+test('a batch that is merged anew with all its cases has none that its workbook went out without', async () => {
+  world({ cases: [c(0), c(1)] });
+  const merged = (directory: string, run: string, more: Record<string, unknown> = {}) => { mkdirSync(directory); writeFileSync(join(directory, 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: PLAN, merge_run: run, workbook: 'src:x', xlsx: 'x', items: 1, ...more })); };
+  merged('merge-1', MERGE, { without: [autoid(1)] });
+  assert.equal((await ask()).state!.counts.left_over, 1);
+  merged('merge-2', NEXT);
+  assert.equal((await ask()).state!.counts.left_over, undefined);
+});
+
+test('a multi-batch round advances past a batch that stays not_dispatched after relaunch resubmit, waits for it at its end, and blames single-case inconc rows with refusal or diagnostic evidence', async () => {
   const batches = [{ batch: 1, cases: [autoid(0)] }, { batch: 2, cases: [autoid(1)] }, { batch: 3, cases: [autoid(2)] }];
   world({ cases: [c(0), c(1), c(2)] }, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, batches });
   const merged = (directory: string, run: string) => { mkdirSync(directory); writeFileSync(join(directory, 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: PLAN, merge_run: run, workbook: 'src:x', xlsx: 'x', items: 1 })); };
@@ -353,15 +419,42 @@ test('a multi-batch round advances past a batch that stays not_dispatched after 
   mkdirSync('returns-2-b2');
   writeFileSync(join('returns-2-b2', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', ended: 'done', missing_facts: [{ fact: '合成：工程师身份未核实', next_action: '合成：保留未核实' }], rows: [] }] }));
   const advanced = (await ask()).state!;
-  assert.deepEqual([advanced.merge.batch, advanced.returns.unsent, advanced.returns.done, advanced.returns.batches], [3, undefined, null, { all: 3, back: 2 }]);
-  // Once batch 3 returns, the round completes: batch 1 (inconc + diag-32.txt) is failed=true, batch 2 is not_dispatched (failed=false, output=false), batch 3 passed
+  assert.deepEqual([advanced.merge.batch, advanced.returns.unsent, advanced.returns.done, advanced.returns.batches], [3, undefined, null, { all: 3, back: 1 }]);
+  // Once batch 3 is back the round waits for batch 2 alone, which was not sent: nothing of it is taken for a return, and its case stays.
   returns('returns-1-b3', [{ item: autoid(2), verdict: 'pass' }]);
+  const waits = (await ask()).state!;
+  assert.deepEqual([waits.merge.batch, waits.returns.unsent, waits.returns.dir, waits.returns.done, waits.returns.batches], [2, true, 'returns-3-b2', null, { all: 3, back: 2 }]);
+  // It is sent at last: batch 1 (inconc + diag-32.txt) is failed=true, the others passed.
+  returns('returns-3-b2', [{ item: autoid(1), verdict: 'pass' }]);
   const finished = (await ask()).state!;
-  assert.deepEqual([finished.returns.done, finished.returns.batches, finished.returns.passed, finished.returns.all_passed], ['returns-1', { all: 3, back: 3 }, 1, false]);
+  assert.deepEqual([finished.returns.done, finished.returns.batches, finished.returns.passed, finished.returns.all_passed], ['returns-1', { all: 3, back: 3 }, 2, false]);
   assert.deepEqual(finished.returns.rows.map((r) => [r.autoid, r.verdict, r.failed, r.output]), [
     [autoid(0), 'inconc', true, true],
-    [autoid(1), 'not_dispatched', false, false],
   ]);
 });
 
+test('what is left on the devices is asked about where a fact of the run that was not sent is marked as that, or has the words of a Hub of before the mark', async () => {
+  const facts: Array<[{ fact: string; next_action: string; residue?: true }, number]> = [[{ fact: 'synthetic fact', next_action: 'synthetic step', residue: true }, 1], [{ fact: '合成：设备上仍留有残留', next_action: '合成' }, 1], [{ fact: '合成：环境被占用', next_action: '合成' }, 0]];
+  for (const [fact, checks] of facts) {
+    world({ cases: [c(0)] }, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, booking: 'run_01bookingbookingbooking0' });
+    mkdirSync(join('plan-run', 'sources'), { recursive: true });
+    writeFileSync(join('plan-run', 'sources', 'profile.json'), JSON.stringify({ seats: [{ object: 'unit', device: 'unit-a' }] }));
+    writeFileSync(join('plan-run', 'sources', 'contract.json'), JSON.stringify({ cleanup: { objects: ['unit'], rules: [{ probe: { read_only: true, command: 'show synthetic' } }] } }));
+    mkdirSync('returns-1'); writeFileSync(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', missing_facts: [fact], rows: [] }] }));
+    assert.equal((await ask()).state!.residue_checks?.checks.length ?? 0, checks, fact.fact);
+  }
+});
 
+// In a real folder 138 cases had passed, the run of all cases together was given up, and people read "已经通过 24 条" while each workbook ran once more on its own.
+test('a plan that has passed and only runs once more before the delivery counts as passed, until what comes back says otherwise', async () => {
+  const state = { plan_run: PLAN, plan_dir: 'plan-run', cases: [c(0, { device_passed: true }), c(1, { device_passed: true }), c(2, { device_passed: true, failed_in: 'returns-1' }), c(3)], whole: { n: 1, from: 0, apart: {}, missed: [], written: [], result: 'none' } } as unknown as Parameters<typeof howFar>[0], far = async () => (await howFar(state, async () => true)).passed;
+  world(null);
+  assert.equal(await far(), 2);
+  // One batch that has passed and runs once more, as after an update: nothing said that it still has to.
+  const alone = { ...state, whole: undefined, cases: [c(0, { device_passed: true }), c(1, { device_passed: true })] } as unknown as Parameters<typeof howFar>[0], once = async () => { const { passed, together } = await howFar(alone, async () => true); return [passed, together]; };
+  assert.deepEqual(await once(), [2, true]);
+  returns('returns-1', [{ item: autoid(0), verdict: 'pass' }, { item: autoid(1), verdict: 'pass' }]);
+  assert.deepEqual(await once(), [2, undefined]);
+  returns('returns-1', [{ item: autoid(1), verdict: 'fail' }]);
+  assert.equal(await far(), 1);
+});

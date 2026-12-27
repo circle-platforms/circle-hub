@@ -51,11 +51,13 @@ test('a claim without an output says why there is none: in the words of the Hub 
 });
 
 test('a read is one start_run of the test-bed read action, and the output is kept under a header that says what it is', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'device-read-')), out = join(dir, 'show-widget-name.txt'), seen: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const dir = await mkdtemp(join(tmpdir(), 'device-read-')), out = join(dir, 'not yet there', 'show-widget-name.txt'), seen: Array<{ name: string; args: Record<string, unknown> }> = [];
   const got = await capture(() => main(['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', ' show widget name ', '--inventory', 'doc:doc:bed-topology', '--out', out, '--bed', 'bed-a'], async () => 'synthetic-token-1234', answering({ failed: false, text: '合成', envelope: observation('name  size\nwidget-a  1', true) }, seen)));
   assert.equal(got.code, 0);
   assert.deepEqual(seen, [{ name: 'start_run', args: { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:bed-topology' } }, predecessor: BOOKING, parameters: { action: 'read', booking: BOOKING, device: 'dev0', line: 'show widget name', bed: 'bed-a' } } }]);
-  assert.deepEqual(JSON.parse(got.out), { read: true, file: out, line: 'show widget name', device: 'dev0', lines: 2, chars: 22, truncated: true });
+  const [first, ...printed] = got.out.split('\n');
+  assert.deepEqual(JSON.parse(first!), { read: true, file: out, line: 'show widget name', device: 'dev0', lines: 2, chars: 22, truncated: true });
+  assert.equal(printed.join('\n'), 'name  size\nwidget-a  1\n', 'a short answer is printed as well');
   const kept = await readFile(out, 'utf8');
   const head = kept.split('\n').slice(0, 2), output = kept.split('\n').slice(2).join('\n');
   assert.deepEqual([output, head.every((line) => line.startsWith('# ')), ['dev0', '"show widget name"', '2026-01-02T03:04:05.000Z', 'cut'].filter((fact) => !head[0]!.includes(fact))], ['name  size\nwidget-a  1\n', true, []], kept);
@@ -65,7 +67,7 @@ test('a read is one start_run of the test-bed read action, and the output is kep
   assert.equal(got.out.includes('synthetic-token-1234') || kept.includes('synthetic-token-1234'), false);
 });
 
-// compile-flow.js runs this tool, writes `why` into the reason a compile stops with and shows its failure line: both stay in Chinese.
+// compile-flow.js runs this tool for people (--people yes), writes `why` into the reason a compile stops with and shows its failure line: both stay in Chinese. A writer reads English alone.
 test('a read that cannot be made is said in one line with exit 0: the words of the Hub for people, what was not read in English for a model', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'device-read-'));
   const argv = (out: string) => ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:bed-topology', '--out', out];
@@ -75,8 +77,10 @@ test('a read that cannot be made is said in one line with exit 0: the words of t
     ['down', new NotReady('Hub 45 秒内没有答复 start_run；读运行列表确认有没有开出运行，再重跑本工具', undefined, undefined, 'the Hub did not answer within 45 seconds'), /^Hub 45 秒内没有答复 start_run/, 'the Hub did not answer within 45 seconds'],
   ] as Array<[string, ToolAnswer | Error, RegExp, string]>) {
     const out = join(dir, name + '.txt');
-    const got = await capture(() => main(argv(out), async () => 'synthetic-token-1234', answering(answer)));
+    const own = await capture(() => main(argv(join(dir, name + '-own.txt')), async () => 'synthetic-token-1234', answering(answer)));
+    const got = await capture(() => main([...argv(out), '--people', 'yes'], async () => 'synthetic-token-1234', answering(answer)));
     assert.equal(got.code, 0, name);
+    assert.deepEqual(JSON.parse(own.out), { read: false, why: (JSON.parse(got.out) as { english: string }).english });
     const said = JSON.parse(got.out) as { read: boolean; why: string; english: string };
     assert.equal(said.read, false); assert.match(said.why, why);
     assertEnglish(said.english, name); assert.ok(said.english.startsWith(`"show widget name" was not read on device dev0: ${reason}`), said.english);
@@ -101,7 +105,7 @@ test('a call that the Hub does not answer is a read that brought nothing, with w
   const ask = async (name: string, at = hub): Promise<string> => {
     const got = await capture(() => main(['--hub', at, '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:bed-topology', '--out', join(dir, `${name}.txt`), '--wait', '1'], async () => 'synthetic-token-1234', hubTools));
     assert.equal(got.code, 0, got.errors);
-    const { read, english } = JSON.parse(got.out) as { read: boolean; english: string };
+    const { read, why: english } = JSON.parse(got.out) as { read: boolean; why: string };
     assert.equal(read, false); assertEnglish(english, name);
     return english.replace('"show widget name" was not read on device dev0: ', '');
   };
@@ -120,7 +124,9 @@ test('a booking that is no run number, a line with a control character, or a rea
     [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget name', '--out', 'x.txt'], 64],
   ] as const) {
     const got = await capture(() => main([...argv], async () => 'synthetic-token-1234', answering({ failed: false, text: '合成', envelope: observation('x') }, seen)));
-    assert.equal(got.code, code, argv.join(' ')); assert.match(got.errors, /^参数无效：/);
+    assert.equal(got.code, code, argv.join(' ')); assertEnglish(got.errors);
+    const people = await capture(() => main([...argv, '--people', 'yes'], async () => 'synthetic-token-1234', answering({ failed: false, text: '合成', envelope: observation('x') }, seen)));
+    assert.equal(people.code, code); assert.match(people.errors, /^参数无效：/);
   }
   assert.deepEqual(seen, []);
 });

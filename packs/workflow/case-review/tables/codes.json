@@ -21,7 +21,7 @@
     {
       "code": "case-review.template_invalid",
       "when": "模板表没有通过准入：形状不封闭、缺少 origin、类别不合法或没有判定条件",
-      "fix": "传入任务包里的 tables/template-v3.json，或按 case-review.template@1 改正模板表"
+      "fix": "传入任务包里的 tables/template-v3.json，或按 case-review.template@2 改正模板表"
     },
     {
       "code": "case-review.block_not_found",

@@ -44,7 +44,7 @@ Hub 协议只承认以内容哈希为根的三大类引用字符串，所有语�
 
 模型在提交计划或声明结论时，光给一个 `reference` 还不够——如果模型给了真引用却故意瞎编旁边说明文字（`text`），人工复核或后续复核就会被误导。因此 Hub 在边界上对每个 `{ reference, text }` 组合运行 [`verifyQuote`](https://github.com/circle-platforms/circle-hub/blob/main/hub/refs/api.ts#L57) 与 `quote@1`：
 
-- 提交前，代理先调 MCP 工具 `resolve_reference` 把 `{ text: "<引用>", expect: "<引文>" }` 发给 Hub 试探；
+- 提交前，代理先调 MCP 工具 `resolve_reference`，把 `{ run: "<运行编号>", text: "<引文原话>", expect: "quotation" }` 发给 Hub 预览，返回结果列出这句话逐字出现在哪些片段。`expect` 只说明 `text` 是哪一种（`command`、`quotation` 或 `reference`），要检查的原话写在 `text` 里；
 - 正式 `submit_result` 时，Hub **在边界上用冻结运行输入重跑一遍读取与空白归一化匹配**（[`quoteMatches`](https://github.com/circle-platforms/circle-hub/blob/main/hub/refs/api.ts#L54)）。只要实际提取出的片段原文与模型声称的 `quote.text` 对不上，立刻以 `QUOTE_MISMATCH` 拒收。
 
 ### Demo：在 `runbook-compile` 中挂载三重溯源引用

@@ -153,8 +153,11 @@ export interface WorkflowStore {
   absence?(user: Principal, ref: string, space?: string): Promise<WorkflowAbsence | null>;
   /** The exact version a run froze, by pack digest. Answers even after a withdrawal, so that existing runs can be read and finished. */
   byDigest(digest: string, space?: string): Promise<LoadedWorkflow | null>;
-  /** list_task_packs: the packs the user may use, with their requirements and inputs. Product and system packs never appear. */
-  summaries(user: Principal): Promise<PackSummary[]>;
+  /**
+   * list_task_packs: the packs the user may use, with their requirements and inputs. Product and system packs never appear. With `pack`, the entries of
+   * that id alone, the very ones that the whole list has.
+   */
+  summaries(user: Principal, pack?: string): Promise<PackSummary[]>;
 }
 
 // ---------------------------------------------------------------- external systems (provided by connectors)
@@ -256,6 +259,8 @@ export interface ExternalReadContext {
   build?:string;
   /** Cached revision validators for conditional HTTP GET (RFC 9110 / WebDAV). */
   cachedRevision?: CachedRevision;
+  /** Aborted once the caller has no use for the answer: a request that was sent is waited for, and nothing more is sent. */
+  signal?: AbortSignal;
 }
 
 /** Names the engine looks for in the artifacts of a read: the response as received, the content to parse, and metadata about the object. */
@@ -399,8 +404,9 @@ export interface RunInputsNow {
 export interface ExportedSuccessor { run: string; pack: string; started_at: string; predecessor: string | null; parameters: Record<string, unknown>; sources: Array<{ slot: string | null; reference: string }> }
 export interface ExportedJob {
   job: string; verification_run: string; plan_run: string; items: string[]; sha256: string; ended: 'done' | 'unknown' | null; outcome: string; frozen: boolean;
-  missing_facts?: Array<{ fact: string; next_action: string }>; next_action?: string;
-  member_missing_facts?: Array<{ fact: string; next_action: string }>;
+  /** residue: the fact is about state that earlier work left on a device. A program asks this, and not the words of the fact. */
+  missing_facts?: Array<{ fact: string; next_action: string; residue?: true }>; next_action?: string;
+  member_missing_facts?: Array<{ fact: string; next_action: string; residue?: true }>;
   result: string | null; device_return: string | null;
   rows: Array<{
     item: string; verdict: import('../contracts/generated/vocabulary.ts').Verdict;
@@ -539,6 +545,23 @@ export interface NodesPage {
   nodes: NodeViews;
   next: string | null;
   coverage: Coverage;
+  /** The paths asked for that give no node, and why; the same on every page of a read. */
+  missed?: MissedPath[];
+}
+
+/** A path that gives no node. Only SOURCE_ABSENT says that it is not there (D05 R[3]). */
+export interface MissedPath {
+  path: string;
+  /** SOURCE_NOT_PERMITTED: the reader has no right to read `level`. SOURCE_UNAVAILABLE: it was not looked at, and nothing is said of whether it is there. */
+  code: Extract<ProtocolCode, 'SOURCE_ABSENT' | 'SOURCE_NOT_PERMITTED' | 'SOURCE_UNAVAILABLE'>;
+  /** SOURCE_ABSENT: the first level of the path that is not there. A tree without a level says nothing of what would stand below it. */
+  level: string;
+}
+
+/** What is left of a page for one part of a read. */
+export interface PageRoom {
+  nodes: number;
+  bytes: number;
 }
 
 /** Tree paths where two roots differ: nodes or entries only in `to`, only in `from`, or changed in content. */

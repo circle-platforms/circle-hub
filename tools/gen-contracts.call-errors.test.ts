@@ -19,6 +19,19 @@ test('every protocol code explicitly declares a closed call-error category or nu
   assert.deepEqual(validateInputs(input, codes), []);
 });
 
+test('every code says in English what it means and what to do; Chinese stands there only as a quotation', () => {
+  const texts: unknown[] = [undefined, 'text', { when: 'It failed' }, { when: '失败', fix: 'Repeat it' }, { when: 'It failed', fix: 'Open the page 设置' }];
+  for (const english of texts) {
+    const input = model(), core = structuredClone(codes);
+    input.formatProposals.protocolCodes[0].english = english;
+    core.codes[0].english = english;
+    assert.equal(validateInputs(input, core).filter((problem) => problem.includes('english must have when and fix')).length, 2, JSON.stringify(english));
+  }
+  const input = model();
+  input.formatProposals.protocolCodes[0].english = { when: 'It failed', fix: 'Open the page “设置”' };
+  assert.deepEqual(validateInputs(input, codes), []);
+});
+
 test('the call-error axis is required and category references track its exact values', () => {
   const absent = model();
   absent.vocabulary = absent.vocabulary.filter((axis: { axis: string }) => axis.axis !== 'call_error_category');

@@ -1,4 +1,5 @@
 // Crash reports: the fixture is synthetic and has the shape Node 24 writes under heap exhaustion.
+import '../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

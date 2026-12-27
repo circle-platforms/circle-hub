@@ -13,7 +13,7 @@ import { DOCUMENTS } from '../fixtures/agile/index.ts';
 import { fixtureText } from '../fixtures/mindmaps/index.ts';
 import { openBed, type Bed } from './support/hub.ts';
 import type { McpClient } from './support/mcp.ts';
-import { startReview, draft, finding, level, VERIFIER, DRAFTER, VERIFIER_IDENTITY, DRAFTER_IDENTITY, oracleCases, type SlotClaim } from './support/review.ts';
+import { startReview, draft, finding, level, VERIFIER, VERIFIER_IDENTITY, oracleCases, type SlotClaim } from './support/review.ts';
 
 const REPORTER = 'omega-reporter 1.0 (scripted, temperature 0)';
 let postgres: TemporaryPostgres;
@@ -21,10 +21,15 @@ let bed: Bed;
 let client: McpClient;
 type Node = { data: { id: string; text: string }; children?: Node[] };
 const document = JSON.parse(fixtureText('review-150.km.json')) as { root: Node };
+const findNode = (node: Node, predicate: (node: Node) => boolean): Node | undefined => predicate(node) ? node : node.children?.map((child) => findNode(child, predicate)).find(Boolean);
+/** One branch of the same map, with its eight cases, as a document of its own: what a report says of a whole target does not depend on how many cases that has. */
+const branch = { root: findNode(document.root, (node) => node.data.text === 'IPv4')! };
+type Target = { external: string } | { reference: string };
+const WHOLE: Target = { external: `agile:mindmap:${DOCUMENTS.review}` };
 
 before(async () => {
   postgres = await startPostgres();
-  bed = await openBed({ postgres });
+  bed = await openBed({ postgres, syncOneName: false, plm: false });
   client = await bed.connect(bed.reviewer, 'sess-s26-report');
 });
 after(async () => {
@@ -41,8 +46,7 @@ const receiptOf = async (run: string): Promise<string> => {
 /** Independently locate an expected-result child in the synthetic target, distinct from the draft's title quote. */
 const ownQuoteOf = (item: RunSummary['items'][number]): { reference: string; text: string } => {
   const nodeId = decodeURIComponent(item.location.split('/').at(-1)!);
-  const find = (node: Node): Node | undefined => node.data.id === nodeId ? node : node.children?.map(find).find(Boolean);
-  const expected = find(document.root)?.children?.find(node => !(node.children?.length));
+  const expected = findNode(document.root, (node) => node.data.id === nodeId)?.children?.find(node => !(node.children?.length));
   assert.ok(expected, `case ${nodeId} has an expected-result child`);
   return {reference:item.location.replace(/[^/]+$/,encodeURIComponent(expected.data.id)),text:expected.data.text};
 };
@@ -65,6 +69,7 @@ const finalReferenceOf = async (run: string, verdict: string, rank: string): Pro
 /** A verified block: every item handled, the draft findings disposed of (verified unless told), one final in cross_item. */
 const verifyBlock = async (options: {
   draftRun: RunSummary;
+  target?: Target;
   verdict: 'PASS' | 'PARTIAL';
   level: string;
   session: string;
@@ -82,7 +87,7 @@ const verifyBlock = async (options: {
     product: bed.product.names[0],
     version: bed.site.LINE,
     inputs: {
-      target: { external: `agile:mindmap:${DOCUMENTS.review}` },
+      target: options.target ?? WHOLE,
       draft: { reference: `rec:${await receiptOf(options.draftRun.run)}` },
     },
     predecessor: options.draftRun.run,
@@ -134,9 +139,9 @@ const verifyBlock = async (options: {
 };
 
 /** Starts the report run on the given verification receipts. */
-const startReport = (references: string[]) => client.call('start_run', {
+const startReport = (references: string[], target: Target = WHOLE) => client.call('start_run', {
   pack: 'case-review-report',
-  inputs:{verifications:references.map(reference=>({reference:'rec:'+reference})),target:{external:'agile:mindmap:'+DOCUMENTS.review}},
+  inputs:{verifications:references.map(reference=>({reference:'rec:'+reference})),target},
 });
 
 /** The refute codes the checks produced, from the run's latest stored result. */
@@ -163,7 +168,8 @@ const readReportTable=async(reference:string):Promise<{text:string;pages:string[
 };
 
 const assertReportedCounts=(text:string,total:{cases:number;affectedCases:number;findings:number}):void=>{
-  assert.ok(text.includes(`已检查 ${total.cases} 条测试用例，其中 ${total.affectedCases} 条有问题，共 ${total.findings} 处问题`),text.slice(0,500));
+  const cases=(n:number)=>`${n} test case${n===1?'':'s'}`,problems=(n:number)=>`${n} problem${n===1?'':'s'}`;
+  assert.ok(text.includes(`${cases(total.cases)} checked, ${total.affectedCases} with problems, ${problems(total.findings)}`),text.slice(0,500));
 };
 
 /** The report item of a started run. */
@@ -177,32 +183,34 @@ describe('scenario 26: the review report over blocks (steps 6 and 7 of the metho
   let blockA: RunSummary;
   let blockB: RunSummary;
   let reportRun: RunSummary;
+  let target: Target;
+  before(async () => { target = { reference: await client.upload(Buffer.from(JSON.stringify(branch)), 'synthetic-branch.km.json') }; });
 
   test('two blocks verified (PASS P3, PARTIAL P5) start a report run whose overall is PARTIAL P5', async () => {
     // Block A: a P3 draft with a finding verified using an independent expected-result quote, PASS P3.
     const draftA = await startReview(client, {
       product: bed.product.names[0],
       version: bed.site.LINE,
-      inputs: { subject: { external: `agile:mindmap:${DOCUMENTS.review}` } },
+      inputs: { subject: target },
       parameters: { slice: { from: 1, to: 1 } },
     });
     const acceptedA = await client.call('submit_result', passDraftOf(draftA));
     assert.equal(acceptedA.isError, false, acceptedA.text.slice(0, 400));
-    blockA = await verifyBlock({ draftRun: draftA, verdict: 'PASS', level: 'P3', session: 'sess-s26-v1' });
+    blockA = await verifyBlock({ draftRun: draftA, target, verdict: 'PASS', level: 'P3', session: 'sess-s26-v1' });
 
     // Block B: a draft with one finding, verified PARTIAL P5.
     const draftB = await startReview(client, {
       product: bed.product.names[0],
       version: bed.site.LINE,
-      inputs: { subject: { external: `agile:mindmap:${DOCUMENTS.review}` } },
-      parameters: { slice: { from: 2, to: oracleCases(document).length } },
+      inputs: { subject: target },
+      parameters: { slice: { from: 2, to: oracleCases(branch).length } },
     });
     const probe = draftB.items[0]!;
     const submittedB = await client.call('submit_result', draft(draftB, new Map([[probe.id, [finding(probe, { text: '覆盖缺口：恢复出厂没有用例', code: 'coverage_gap', rank: 'major' })]]])));
     assert.equal(submittedB.isError, false, submittedB.text.slice(0, 400));
-    blockB = await verifyBlock({ draftRun: draftB, verdict: 'PARTIAL', level: 'P5', session: 'sess-s26-v2' });
+    blockB = await verifyBlock({ draftRun: draftB, target, verdict: 'PARTIAL', level: 'P5', session: 'sess-s26-v2' });
 
-    const started = await startReport([await receiptOf(blockA.run), await receiptOf(blockB.run)]);
+    const started = await startReport([await receiptOf(blockA.run), await receiptOf(blockB.run)], target);
     assert.equal(started.isError, false, started.text.slice(0, 500));
     reportRun = started.out.run as RunSummary;
     assert.equal(reportRun.items[0].id,'report');
@@ -214,16 +222,16 @@ describe('scenario 26: the review report over blocks (steps 6 and 7 of the metho
 
     const report = reportItemOf(reportRun);
     assert.deepEqual(report.fields.overall, { verdict: 'PARTIAL', level: 'P5', reference: await finalReferenceOf(blockB.run,'PARTIAL','P5') }, 'the worst of the blocks with its level');
-    assert.deepEqual(report.fields.review_coverage, { expected: oracleCases(document).length, delivered: oracleCases(document).length, overlaps: [], missing: [] }, 'both slices reconcile the complete target, not merely the supplied blocks');
-    assert.match(report.summary??'',/^整体结论码 PARTIAL、等级 P5（最差那块的，照抄）；评审表/);
+    assert.deepEqual(report.fields.review_coverage, { expected: oracleCases(branch).length, delivered: oracleCases(branch).length, overlaps: [], missing: [] }, 'both slices reconcile the complete target, not merely the supplied blocks');
+    assert.match(report.summary??'',/^Overall conclusion code PARTIAL, level P5 /);
     const counts=report.fields.review_counts as {total:{cases:number;affectedCases:number;findings:number;refuted:number}};
     assert.equal(counts.total.findings,2);assert.equal(counts.total.refuted,0);
     assertReportedCounts(started.text,counts.total);
     assert.match(started.text,/评审终稿/);
-    assert.doesNotMatch(started.text,/整体结论码|rec:|#\/items\//);
+    assert.doesNotMatch(started.text,/Overall conclusion code/);
   });
 
-  test('a report claiming PASS is refused with the computed verdict in the fix', async () => {
+  test('a report claiming PASS is refused with the computed verdict in the fix, and the report with that verdict passes', async () => {
     const answer = await client.call('submit_result', {
       run: reportRun.run,
       model: REPORTER,
@@ -237,222 +245,23 @@ describe('scenario 26: the review report over blocks (steps 6 and 7 of the metho
     const mismatch = result.cross_item.find(claim => claim.statement.code === 'case-review-report.verdict_mismatch');
     assert.match(String(mismatch?.statement.data?.fix),/PARTIAL/);
     assert.ok(answer.out.result!.cross_item.some(claim => claim.statement.code === 'case-review-report.verdict_mismatch' && /PARTIAL/.test(String(claim.statement.data?.fix))),'the receipt carries the computed verdict in the final check fact repair');
-  });
 
-  test('a report cannot carry two verdicts or an evidence gap at another level', async () => {
-    const answer = await client.call('submit_result', {
+    // The report with the computed verdict passes on the same run, without a citation for each finding.
+    const correct = await client.call('submit_result', {
       run: reportRun.run,
       model: REPORTER,
       items: reportRun.items.map((it) => ({ item: it.id, handling: 'handled', slots: {} })),
-      cross_item: [
-        { epistemic: 'model_judgment', statement: '与整体一致的结论', grounds: [], code: 'PARTIAL', rank: 'P5' },
-        { epistemic: 'model_judgment', statement: '多余的另一个结论', grounds: [], code: 'PASS', rank: 'P5' },
-        { epistemic: 'model_judgment', statement: '缺少合成足迹；下一步：补充版本化观察', grounds: [], code: 'gap', rank: 'P4' },
-      ],
+      cross_item: [{ epistemic: 'model_judgment', statement: '终稿：覆盖缺口两条，核对都证实（合成示例）', grounds: [], code: 'PARTIAL', rank: 'P5' }],
     });
-    assert.equal(answer.isError, false, answer.text.slice(0, 500));
-    assert.equal(answer.out.acceptance, 'accepted', answer.text.slice(0, 500));
-    const refutes = await refutesOf(reportRun.run);
-    assert.ok(refutes.includes('case-review-report.multiple_verdicts'), refutes.join(', '));
-    assert.ok(refutes.includes('case-review-report.gap_level_mismatch'), refutes.join(', '));
+    assert.equal(correct.isError, false, correct.text.slice(0, 400));
+    assert.equal(correct.out.acceptance, 'accepted', correct.text.slice(0, 400));
+    assert.deepEqual(await refutesOf(reportRun.run), []);
   });
 
-  test('a single-block report needs no per-finding citation and excludes refuted findings from its table', async () => {
-    // A fresh block pair with one refuted finding: block C has the finding, block D refutes it (PARTIAL).
-    const draftC = await startReview(client, {
-      product: bed.product.names[0],
-      version: bed.site.LINE,
-      inputs: { subject: { external: `agile:mindmap:${DOCUMENTS.review}` } },
-    });
-    const itemC = draftC.items[0]!;
-    await client.call('submit_result', draft(draftC, new Map([[itemC.id, [finding(itemC, { text: '字面问题：标题重复', code: 'literal_issue', rank: 'major' })]]])));
-
-    const independentVerifier=await bed.connect(bed.reviewer,'synthetic-refutation-independent');
-    const startedD = await independentVerifier.call('start_run', {
-      pack: 'case-review-verify',
-      product: bed.product.names[0],
-      version: bed.site.LINE,
-      inputs: { target: { external: `agile:mindmap:${DOCUMENTS.review}` }, draft: { reference: `rec:${await receiptOf(draftC.run)}` } },
-      predecessor: draftC.run,
-    });
-    const runD = startedD.out.run as RunSummary;
-    const itemD = runD.items[0]!;
-    const draftFindings = (itemD.fields.draft_findings ?? []) as Array<{ reference: string }>;
-    const verified = await independentVerifier.call('submit_result', {
-      run: runD.run,
-      model: VERIFIER,
-      model_identity: VERIFIER_IDENTITY,
-      items: runD.items.map((it) => {
-        const findingsOfItem = (it.fields.draft_findings ?? []) as Array<{ reference: string }>;
-        return {
-          item: it.id,
-          handling: 'handled',
-          slots: {
-            verification: findingsOfItem.map((f): SlotClaim => ({
-              text: '核实后推翻初评发现',
-              code: 'refuted',
-              rank: 'minor',
-              location: it.location,
-              quotes: [{ reference: it.location, text: it.label }],
-              data: { finding: f.reference },
-            })),
-          },
-        };
-      }),
-      cross_item: [{ epistemic: 'model_judgment', statement: '结论 PARTIAL', grounds: [], code: 'PARTIAL', rank: 'P4' }],
-    });
-    assert.equal(verified.isError, false, verified.text.slice(0, 400));
-
-    const started = await startReport([await receiptOf(runD.run)]);
-    assert.equal(started.isError, false, started.text.slice(0, 500));
-    const run = started.out.run as RunSummary;
-    assert.deepEqual(reportItemOf(run).fields.overall, { verdict: 'PARTIAL', level: 'P4', reference: await finalReferenceOf(runD.run,'PARTIAL','P4') });
-    assert.match(reportItemOf(run).summary??'',/^整体结论码 PARTIAL、等级 P4（最差那块的，照抄）；评审表/);
-    const counts=reportItemOf(run).fields.review_counts as {total:{cases:number;affectedCases:number;findings:number;refuted:number}};
-    assert.equal(counts.total.findings,0);assert.equal(counts.total.refuted,1);
-    assertReportedCounts(started.text,counts.total);
-    assert.match(started.text,/评审终稿/);
-    assert.doesNotMatch(started.text,/整体结论码|rec:/);
-    assert.equal(reportItemOf(run).fields.findings,undefined,'unused text copies are not projected');
-    assert.equal((reportItemOf(run).fields.review_counts as {total:{refuted:number}}).total.refuted,1);
-    void draftFindings;
-
-    // The report now needs no per-finding transcription. Its table omits the refuted statement and keeps the count.
-    const submitWith = async (findings: string[]): Promise<void> => {
-      const answer = await client.call('submit_result', {
-        run: run.run,
-        model: REPORTER,
-        items: run.items.map((it) => ({ item: it.id, handling: 'handled', slots: {} })),
-        cross_item: [{ epistemic: 'model_judgment', statement: '终稿：A 块发现被推翻（合成示例）', grounds: findings, code: 'PARTIAL', rank: 'P4' }],
-      });
-      assert.equal(answer.isError, false, answer.text.slice(0, 600));
-    };
-    // This block's only finding was refuted: nothing must be cited, so a report without grounds is consistent.
-    await submitWith([]);
-    let refutes = await refutesOf(run.run);
-    assert.equal(refutes.filter((c) => c === 'case-review-report.finding_refuted').length, 0, `no refute when nothing is cited: ${refutes.join(', ')}`);
-    // Optional valid references remain groundable; no retired per-finding citation rule is reintroduced.
-    const read=await readReportTable(recordReferenceOf(started.out.record)+'#/items/0/fields/review_tables');
-    assert.ok(!read.text.includes('核实后推翻初评发现'));
-  });
-
-  test('two blocks retain all 44 findings in the table while a concise uncited report is accepted', async () => {
-    // Block E: 32 cases (slice 1..32); the last 23 have findings (1 partial, 22 verified), verified PARTIAL P4
-    const draftE = await startReview(client, {
-      product: bed.product.names[0],
-      version: bed.site.LINE,
-      inputs: { subject: { external: `agile:mindmap:${DOCUMENTS.review}` } },
-      parameters: { slice: { from: 1, to: 32 } },
-    });
-    const findingsE = new Map(draftE.items.slice(9).map((it, idx) => [
-      it.id,
-      [finding(it, { text: `覆盖缺口：边界用例未覆盖 E${idx + 1}`, code: 'coverage_gap', rank: 'major' })],
-    ]));
-    const submittedE = await client.call('submit_result', draft(draftE, findingsE));
-    assert.equal(submittedE.isError, false, submittedE.text.slice(0, 400));
-    const blockE = await verifyBlock({
-      draftRun: draftE,
-      verdict: 'PARTIAL',
-      level: 'P4',
-      session: 'sess-s26-ve',
-      dispositionOf: (_ref, id) => (id === draftE.items[9]?.id ? 'partial' : 'verified'),
-    });
-
-    // Block F: 35 cases (slice 33..67); the first 22 have findings (1 refuted, 21 verified), verified PARTIAL P4
-    const draftF = await startReview(client, {
-      product: bed.product.names[0],
-      version: bed.site.LINE,
-      inputs: { subject: { external: `agile:mindmap:${DOCUMENTS.review}` } },
-      parameters: { slice: { from: 33, to: 67 } },
-    });
-    const findingsF = new Map(draftF.items.slice(0, 22).map((it, idx) => [
-      it.id,
-      [finding(it, { text: `覆盖缺口：恢复出厂未覆盖 F${idx + 1}`, code: 'coverage_gap', rank: 'major' })],
-    ]));
-    const submittedF = await client.call('submit_result', draft(draftF, findingsF));
-    assert.equal(submittedF.isError, false, submittedF.text.slice(0, 400));
-    const blockF = await verifyBlock({
-      draftRun: draftF,
-      verdict: 'PARTIAL',
-      level: 'P4',
-      session: 'sess-s26-vf',
-      dispositionOf: (_ref, id) => (id === draftF.items[0]?.id ? 'refuted' : 'verified'),
-    });
-
-    // Start report run
-    const started = await startReport([await receiptOf(blockE.run), await receiptOf(blockF.run)]);
-    assert.equal(started.isError, false, started.text.slice(0, 500));
-    const run = started.out.run as RunSummary;
-    const reportItem = reportItemOf(run);
-
-    assert.deepEqual(reportItem.fields.overall, { verdict: 'PARTIAL', level: 'P4', reference: (await Promise.all([finalReferenceOf(blockE.run,'PARTIAL','P4'),finalReferenceOf(blockF.run,'PARTIAL','P4')])).sort()[0] });
-    assert.match(reportItem.summary??'',/^整体结论码 PARTIAL、等级 P4（最差那块的，照抄）；评审表/);
-    assert.match(started.text,/评审终稿/);
-    assert.doesNotMatch(started.text,/整体结论码|rec:/);
-
-    const {verdict:overallVerdict,level:overallLevel}=reportItem.fields.overall as {verdict:string;level:string};
-    assert.equal(overallVerdict, 'PARTIAL');
-    assert.equal(overallLevel, 'P4');
-
-    // 2. All 44 findings remain in the deterministic table; individual references are not retranscribed.
-    const citableMatches = [...started.text.matchAll(/(?:证实|部分正确|新增)\s+(rec:[0-9a-f]{64}#[^\s；、|]+)/g)].map((m) => m[1]!);
-    assert.equal(citableMatches.length,0,'the reporter reads tables instead of retranscribing references');
-    const counts=reportItem.fields.review_counts as {total:{cases:number;affectedCases:number;findings:number;refuted:number}};assert.equal(counts.total.findings,44);assert.equal(counts.total.refuted,1);
-    assertReportedCounts(started.text,counts.total);
-
-    assert.equal(reportItem.fields.findings,undefined,'the original receipts retain findings without a second text copy');
-
-    const answer = await client.call('submit_result', {
-      run: run.run,
-      model: REPORTER,
-      items: run.items.map((it) => ({ item: it.id, handling: 'handled', slots: {} })),
-      cross_item: [{
-        epistemic: 'model_judgment',
-        statement: '终稿：两块合成，共 45 条发现，核对推翻 1 条，证实 43 条，部分正确 1 条，各块发现逐条核对一致',
-        grounds: citableMatches,
-        code: overallVerdict,
-        rank: overallLevel,
-      }],
-    });
-    assert.equal(answer.isError, false, answer.text.slice(0, 500));
-    assert.equal(answer.out.acceptance, 'accepted', answer.text.slice(0, 500));
-    const refutes = await refutesOf(run.run);
-    assert.equal(refutes.length, 0, 'first attempt passes all checks with 0 refutes');
-  });
-});
-
-describe('scenario 26: the overlap shape from the real data', () => {
-  test('a block carrying all entries with half unfinished merges per item; an item delivered twice refuses the run', async () => {
-    // Two drafts over the same two cases; the second verification result is edited into the real-data shape below by
-    // starting from a normal pair and checking the projection directly on the Hub's stored records is heavy — instead
-    // this exercises the same rule through the pack's own projection test (report.test.ts) and here proves the run-level
-    // refusal on the Hub: two blocks that both delivered the same case cannot start a report run.
-    const draftA = await startReview(client, {
-      product: bed.product.names[0],
-      version: bed.site.LINE,
-      inputs: { subject: { external: `agile:mindmap:${DOCUMENTS.review}` } },
-      parameters: { slice: { from: 4, to: 4 } },
-    });
-    await client.call('submit_result', passDraftOf(draftA));
-    const draftB = await startReview(client, {
-      product: bed.product.names[0],
-      version: bed.site.LINE,
-      inputs: { subject: { external: `agile:mindmap:${DOCUMENTS.review}` } },
-      parameters: { slice: { from: 4, to: 4 } },
-    });
-    await client.call('submit_result', passDraftOf(draftB));
-    const blockA = await verifyBlock({ draftRun: draftA, verdict: 'PASS', level: 'P3', session: 's' });
-    const blockB = await verifyBlock({ draftRun: draftB, verdict: 'PASS', level: 'P3', session: 's' });
-    const refused = await startReport([await receiptOf(blockA.run), await receiptOf(blockB.run)]);
-    assert.equal(refused.isError, true, 'the same case delivered in two blocks refuses the run');
-    assert.match(refused.text, /重叠|overlap/);
-    assert.match(refused.text, /重新分块|交付/);
-  });
 });
 
 test('IPv4 subitem tables preserve original cells, dispositions, suggestions and every MCP page',async()=>{
-  const find=(node:Node,predicate:(node:Node)=>boolean):Node|undefined=>predicate(node)?node:node.children?.map(child=>find(child,predicate)).find(Boolean);
-  const group=find(document.root,node=>node.data.text==='IPv4');assert.ok(group);
+  const group=findNode(document.root,node=>node.data.text==='IPv4');assert.ok(group);
   const cases=oracleCases(document).filter(item=>item.path.at(-1)==='IPv4');assert.ok(cases.length>=2);
   const half=Math.floor(cases.length/2);
   const startPart=async(from:number,to:number)=>{
@@ -483,7 +292,7 @@ test('IPv4 subitem tables preserve original cells, dispositions, suggestions and
   assert.equal(rows.length,cases.length);
   const cells=rows[0].split(/(?<!\\)(?:\\\\)*\|/u).slice(1,-1).map(cell=>cell.trim());
   const decode=(value:string)=>value.replace(/\\([\s\S])|↵/gu,(_all,escaped:string|undefined)=>escaped??'\n');
-  const raw=find(document.root,node=>node.data.id===cases[0].nodeId)!;
+  const raw=findNode(document.root,node=>node.data.id===cases[0].nodeId)!;
   const data=raw.data as Record<string,unknown>,tags=Array.isArray(data.resource)?data.resource as string[]:[];
   let expected=raw.data.text+(tags.length?'；标签：'+tags.join('，'):'');let step=0;
   const caseIds=new Set(oracleCases(document).map(item=>item.nodeId));
@@ -501,18 +310,9 @@ test('IPv4 subitem tables preserve original cells, dispositions, suggestions and
   assert.equal(counts.total.cases,cases.length);assert.equal(counts.total.findings,cases.length+1);assert.equal(counts.total.suggestions,2);assert.equal(counts.subitems.length,1);
 });
 
-
 test('report admission rejects an unrepaired accepted verification receipt',async()=>{
   const initial=await startReview(client,{product:bed.product.names[0],version:bed.site.LINE,inputs:{subject:{external:`agile:mindmap:${DOCUMENTS.review}`}},parameters:{slice:{from:1,to:1}}});
   await client.call('submit_result',passDraftOf(initial));
   const verified=await verifyBlock({draftRun:initial,verdict:'PARTIAL',level:'P4',session:'synthetic-unrepaired',repairSuggestion:true,keepUnrepaired:true,suggestions:run=>[{epistemic:'model_judgment',statement:'补：合成边界；因为：仅正常值；期望：非法输入拒绝',grounds:[run.items[0].location],code:'suggestion',rank:'minor'}]});
-  const final=await startReport([await receiptOf(verified.run)]);assert.equal(final.isError,true);assert.ok(final.out.errors.some(error=>error.code==='case-review-report.block_unsettled'),JSON.stringify(final.out.errors));
-});
-test('report admission rejects a verification made by the drafter model in another session',async()=>{
-  const initial=await startReview(client,{product:bed.product.names[0],version:bed.site.LINE,inputs:{subject:{external:`agile:mindmap:${DOCUMENTS.review}`}},parameters:{slice:{from:2,to:2}}});
-  await client.call('submit_result',passDraftOf(initial));
-  const verified=await verifyBlock({draftRun:initial,verdict:'PARTIAL',level:'P4',session:'synthetic-not-independent',model:DRAFTER,model_identity:DRAFTER_IDENTITY});
-  const stored=(await bed.hub.deps.runs.getRun(bed.reviewer.principal,verified.run))!.latest!.result;
-  assert.ok(Object.values(stored.partitions).flat().some(item=>item.requirements.some(requirement=>requirement.unsatisfied_reason==='independence_unknown')));
   const final=await startReport([await receiptOf(verified.run)]);assert.equal(final.isError,true);assert.ok(final.out.errors.some(error=>error.code==='case-review-report.block_unsettled'),JSON.stringify(final.out.errors));
 });

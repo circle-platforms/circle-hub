@@ -228,6 +228,16 @@ test('authoring-brief filters global_only commands for segment cases and preserv
   assert.equal(policyEntry.sibling_syntaxes.total, 0, 'global_only siblings are excluded');
   const segMd = authoringBrief(segItem, '00', knowledge, policy, 'bed-a', null, [session])!;
   assert.deepEqual(segMd.commands, ['/commands/widget/policy']);
+  // They are not lost for that: the recomposition beside it names them.
+  const told = 'The recomposition cites these too, which the product runs in the global session only, while the actions of this case are inside a partition: widget mode, widget system.';
+  assert.deepEqual(segBrief.materials.commands_and_manual.global_only_paths, ['/commands/widget/mode', '/commands/widget/system']);
+  assert.ok(segMd.text.includes(`\n${told}\n`) && renderCompileBriefMd(segBrief).includes(told), segMd.text);
+
+  // Where it cites no others, it has not cited none.
+  const only = structuredClone(segItem) as { fields: { recomposition: { record: { traceability: { source_atoms: Array<{ text: string }> } } } } }, atoms = only.fields.recomposition.record.traceability;
+  atoms.source_atoms = atoms.source_atoms.filter((atom) => atom.text !== 'widget policy demo');
+  const onlyMd = authoringBrief(only as unknown as typeof segItem, '00', knowledge, policy, 'bed-a', null, [session])!;
+  assert.deepEqual([onlyMd.commands, onlyMd.text.includes(told), onlyMd.text.includes('cited no command-tree entries')], [[], true, false], onlyMd.text);
 
   // Global case (segment: null): all three commands remain present.
   const globalSession = { ...session, id: 'seat-global', segment: null };
@@ -237,6 +247,7 @@ test('authoring-brief filters global_only commands for segment cases and preserv
     globBrief.materials.commands_and_manual.named_commands.map((c) => c.path),
     ['/commands/widget/mode', '/commands/widget/policy', '/commands/widget/system'],
   );
+  assert.equal(globBrief.materials.commands_and_manual.global_only_paths, undefined);
 });
 
 test('brief discloses factual managed auth_ref behavior without leaking secret references and clarifies environment-satisfied prerequisites', () => {

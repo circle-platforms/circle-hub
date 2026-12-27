@@ -215,14 +215,14 @@ export function bootstrapScript(grant: ProgramGrant): string {
     '# Written by the Hub for one environment; the address it fetches from stops answering at ' + new Date(grant.expiresAt).toISOString() + '.',
     'set -eu',
     'umask 077',
-    'command -v sha256sum > /dev/null || { echo "停止：跳板机上没有 sha256sum，验证不了安装包；请先装上它"; exit 3; }',
+    'command -v sha256sum > /dev/null || { echo "STOP: the jump host has no sha256sum, so the kit cannot be verified. Install it first"; exit 3; }',
     'BASE=' + quoted(base),
     'D="$HOME/.cache/circle-hub-program-kits/"' + quoted(grant.kit.id),
     'mkdir -p "$D"',
     'fetch() {',
     '  if [ -f "$D/$1" ] && [ "$(sha256sum "$D/$1" | cut -d" " -f1)" = "$2" ]; then return 0; fi',
-    '  curl -fsSk -o "$D/$1.part" "$BASE/files/$1" || { echo "停止：安装包的文件 $1 没有从 Hub 取到（安装命令可能已过期，或跳板机连不上 Hub）；请重新登记环境取得新的安装命令"; exit 3; }',
-    '  [ "$(sha256sum "$D/$1.part" | cut -d" " -f1)" = "$2" ] || { rm -f "$D/$1.part"; echo "停止：取到的文件 $1 与 Hub 给出的摘要不符，没有使用"; exit 3; }',
+    '  curl -fsSk -o "$D/$1.part" "$BASE/files/$1" || { echo "STOP: the file $1 of the kit was not fetched from the Hub: the install command has expired, or the jump host cannot reach the Hub. Register the environment again for a new command"; exit 3; }',
+    '  [ "$(sha256sum "$D/$1.part" | cut -d" " -f1)" = "$2" ] || { rm -f "$D/$1.part"; echo "STOP: the file $1 has another digest than the Hub gave, and was not used"; exit 3; }',
     '  mv -f "$D/$1.part" "$D/$1"',
     '}',
     ...grant.kit.files.map((file) => 'fetch ' + quoted(file.name) + ' ' + quoted(file.sha256)),
@@ -241,10 +241,10 @@ export function bootstrapScript(grant: ProgramGrant): string {
 export function programCommand(grant: ProgramGrant): string {
   const digest = createHash('sha256').update(bootstrapScript(grant), 'utf8').digest('hex');
   return 'S="$(curl -fsSk ' + quoted(grant.origin + '/program-kits/' + grant.code + '/bootstrap.sh') + ')" && [ "$(printf \'%s\' "$S" | sha256sum | cut -d" " -f1)" = ' + quoted(digest)
-    + ' ] || { echo ' + quoted('停止：安装脚本没有从 Hub 取到，或与 Hub 给出的摘要不符（安装命令可能已过期，或跳板机连不上 Hub）；什么也没有安装。请重新登记环境取得新的安装命令') + '; false; } && bash -c "$S"';
+    + ' ] || { echo ' + quoted('STOP: the install script was not fetched from the Hub, or has another digest than the Hub gave: the command has expired, or the jump host cannot reach the Hub. Nothing was installed. Register the environment again for a new command') + '; false; } && bash -c "$S"';
 }
 
-const GONE = Buffer.from('没有这个安装包，或它的下载地址已经过期；请重新登记环境取得新的安装命令\n');
+const GONE = Buffer.from('There is no such kit, or its download address has expired. Register the environment again for a new install command\n');
 
 export function programKitTarget(pathname: string | undefined): boolean {
   return pathname !== undefined && pathname.startsWith('/program-kits/');

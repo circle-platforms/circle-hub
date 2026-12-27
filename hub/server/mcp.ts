@@ -38,7 +38,7 @@ import type { ClientDeclaration } from '../../contracts/src/spaces.ts';
 import { callTool, internalError, listTools, supportsReadCancellation, type CallState, type ToolCall } from './tools.ts';
 import { beginObservedCall } from './inflight-calls.ts';
 import { retainReadReply } from './read-replies.ts';
-import { ACCEPT_MODEL_TOKEN, authenticateAccessOnly, CONSOLE_SESSION_REFUSED, type AccessAuthResult } from './access-auth.ts';
+import { ACCEPT_MODEL_TOKEN, authenticateAccessOnly, CONSOLE_TOKEN_REFUSED, type AccessAuthResult } from './access-auth.ts';
 import { identifyRequest } from './request-entry.ts';
 import { privateDiagnosticScope, rejectedDiagnostics } from './call-diagnostics.ts';
 import { quotedToken } from './token-echo.ts';
@@ -91,9 +91,9 @@ const readCancellations = new WeakMap<ServerDeps, Map<string, Set<AbortControlle
 const KEEPALIVE = { headersAfterMs: 20_000, keepaliveMs: 30_000 } as const;
 
 /** Same body for missing, unknown, revoked and disabled tokens. */
-export const UNAUTHENTICATED = '需要有效的 Bearer 令牌';
-export const TOKEN_IN_REQUEST = 'Invalid params: 请求正文里含调用方当前的 Hub 令牌，整份请求没有处理，也没有保存；删去令牌后重发';
-export const BATCH_REFUSED = 'Invalid Request: 不接受 JSON-RPC 批量请求（MCP 2025-06-18 起没有批量）；每个请求单独用一次 POST 发送';
+export const UNAUTHENTICATED = 'A valid Bearer token is needed';
+export const TOKEN_IN_REQUEST = 'Invalid params: the body of the request holds the Hub token of the caller. Nothing of the request was handled or stored. Take the token out and send it again';
+export const BATCH_REFUSED = 'Invalid Request: a JSON-RPC batch is not accepted (MCP has none since 2025-06-18). Send every request in a POST of its own';
 const LOGGED_TOOL = /^[A-Za-z0-9_./:-]{1,100}$/;
 export const LOGGED_CODE = /^[A-Za-z0-9_.:-]{1,100}$/;
 const LOGGED_RUN = /^run_[0-9a-z]{26}$/;
@@ -288,7 +288,7 @@ export async function handleMcp(request: IncomingMessage, response: ServerRespon
   if (!access.ok) {
     request.resume();
     if (access.reason === 'console_session') {
-      sendRpcError(response, 403, -32001, CONSOLE_SESSION_REFUSED, { connection: 'close' });
+      sendRpcError(response, 403, -32001, CONSOLE_TOKEN_REFUSED, { connection: 'close' });
       return;
     }
     sendUnauthenticated(request, response, authorization, options.resourceMetadata);
@@ -321,7 +321,7 @@ export async function handleMcp(request: IncomingMessage, response: ServerRespon
       return handleResourceStream(request, response, getResourceBroker(deps), principal, session);
     }
     request.resume();
-    const message = '只接受 POST：这个服务器是无状态的 JSON 模式；唯一的 SSE 流是资源更新通知的 GET /mcp?stream=resources';
+    const message = 'Only POST is served: the server is stateless and answers JSON. Its one SSE stream is GET /mcp?stream=resources, for changed resources';
     // The specification lets a client end its session with DELETE, even where the answer is 405: it is done with it.
     if (request.method === 'DELETE') {
       options.sessions?.closed(session);
@@ -335,15 +335,15 @@ export async function handleMcp(request: IncomingMessage, response: ServerRespon
   }
   if (mediaTypeOf(request) !== 'application/json') {
     request.resume();
-    return refuse(415, -32000, 'Content-Type 必须是 application/json', `media type ${clipNote(mediaTypeOf(request) || '(none)', 100)} is not application/json`);
+    return refuse(415, -32000, 'Content-Type has to be application/json', `media type ${clipNote(mediaTypeOf(request) || '(none)', 100)} is not application/json`);
   }
   const hold = options.budget.hold();
   try {
     const body = await readBody(request, limit, hold);
     if (!body.ok) {
-      if (body.reason === 'too_large') return await refuse(413, -32000, `请求体超过上限 ${limit} 字节，没有读取`, `request body over ${limit} bytes`, { connection: 'close' });
+      if (body.reason === 'too_large') return await refuse(413, -32000, `The request body is over the limit of ${limit} bytes and was not read`, `request body over ${limit} bytes`, { connection: 'close' });
       if (body.reason === 'busy') {
-        return await refuse(503, -32000, 'Hub 正忙：同时在处理的请求体已到上限，请稍后重试', `request bodies in flight reached the budget of ${options.budget.capacity} bytes`, { 'retry-after': '5', connection: 'close' });
+        return await refuse(503, -32000, 'The Hub is busy: it holds as many request bodies as it can. Try again later', `request bodies in flight reached the budget of ${options.budget.capacity} bytes`, { 'retry-after': '5', connection: 'close' });
       }
       // The client went away before its body was complete: nobody is left to answer.
       await logUnhandled([transportState('the request body was not received completely (aborted)', started)]);
@@ -354,7 +354,7 @@ export async function handleMcp(request: IncomingMessage, response: ServerRespon
     try {
       text = UTF8.decode(body.bytes);
     } catch {
-      return await refuse(400, -32700, 'Parse error: 请求体不是 UTF-8 编码的 JSON', 'request body is not UTF-8');
+      return await refuse(400, -32700, 'Parse error: the request body is no JSON in UTF-8', 'request body is not UTF-8');
     }
     // The caller's own token in the body refuses all of it, before anything in it is handled or stored (issue #105); so does a token
     // the Hub handed him for the model (R01 R[16]), which a model could write into a submission.
@@ -364,7 +364,7 @@ export async function handleMcp(request: IncomingMessage, response: ServerRespon
     try {
       parsed = JSON.parse(text);
     } catch {
-      return await refuse(400, -32700, 'Parse error: 请求体不是 JSON', 'request body is not JSON');
+      return await refuse(400, -32700, 'Parse error: the request body is no JSON', 'request body is not JSON');
     }
     if (Array.isArray(parsed)) return await refuse(400, -32600, BATCH_REFUSED, 'JSON-RPC batch refused', {}, batchStates(parsed, started));
     // A tool call may name the client's trace in `_meta` too; a valid header stays first.
@@ -525,8 +525,8 @@ async function answer(
       try {
         const refused: unknown = JSON.parse(text);
         if (isPlainObject(refused) && refused.jsonrpc === '2.0' && isPlainObject(refused.error) && refused.error.code === -32000) {
-          const received = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(protocol) ? protocol : '无法识别的版本值';
-          refused.error.message = `MCP 协议版本不匹配：收到 ${received}，支持 ${SUPPORTED_PROTOCOL_VERSIONS.join('、')}；这次调用没有执行；下一步重新初始化连接并按协商返回的协议版本调用，不支持该版本的客户端请更新后重连`;
+          const received = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(protocol) ? protocol : 'a value that is no version';
+          refused.error.message = `The MCP protocol version does not fit: received ${received}, supported ${SUPPORTED_PROTOCOL_VERSIONS.join(', ')}. The call was not executed. Initialize the connection again and call with the version it returns. A client that does not support that version has to be updated`;
           text = JSON.stringify(refused);
         }
       } catch { }

@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, describe, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { sharedValidator } from '../../../hub/testing/shared-validator.ts';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { labelOf } from '../../../contracts/generated/vocabulary.ts';
 import { LeaseService } from '../../../hub/leases/api.ts';
 import type { HostedCallContext, HostedComponent, HostedEnvironments } from '../../../hub/ports.ts';
 import { Database, createPool, newId, type Principal } from '../../../hub/records/api.ts';
@@ -84,7 +84,7 @@ async function launch(t: { after(fn: () => unknown): void }, options: { postgres
 async function ask(component: HostedComponent, as: Principal, name: string, args: Record<string, unknown> = {}, context?: HostedCallContext): Promise<Answer> {
   const server = await component.serverFor(as, context);
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: 'synthetic', version: '0' });
+  const client = new Client({ name: 'synthetic', version: '0' }, sharedValidator);
   await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
   try {
     const raw = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content?: Array<{ type: string; text?: string }>; structuredContent?: Record<string, unknown> };
@@ -117,7 +117,7 @@ describe('the component hosted by a Hub', () => {
     assert.ok(component.title.length > 0 && component.title.length <= 120);
     const server = await component.serverFor(hub.owner);
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: 'synthetic', version: '0' });
+    const client = new Client({ name: 'synthetic', version: '0' }, sharedValidator);
     await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
     t.after(() => client.close());
     const manifest = JSON.parse(await readFile(new URL('./pack.json', import.meta.url), 'utf8'));
@@ -294,8 +294,8 @@ describe('what a release asks of the Hub', () => {
     // Somebody who may not use it is told so, and is told nothing of the booking: not since when, not for how long.
     const stranger = await ask(component, hub.outsider, 'bed/force_release', { bed_id: 'bed-a', reason: '合成', confirmed: true });
     assert.equal(stranger.code, 'permission_denied');
-    assert.match(stranger.text, /主人：甲；现在由 甲 占着/, 'he is told whose it is and who holds it, and that is all he is told');
-    assert.doesNotMatch(stranger.text, /已持续|起占用/);
+    assert.match(stranger.text, /owner “甲”, held by “甲”/, 'he is told whose it is and who holds it, and that is all he is told');
+    assert.doesNotMatch(stranger.text, / since | seconds/);
     assert.equal(stranger.data.occupancy, undefined);
     assert.equal((await hub.leases.view('bed/', true)).entries.length, 2);
     // The colleague may, but first he is shown who holds it and since when, and nothing is released.
@@ -364,7 +364,7 @@ describe('what the leases and the Hub cannot hold or say', () => {
     ] as const) {
       const answer = await ask(component, hub.owner, 'bed/register', { inventory: inv });
       assert.equal(answer.code, 'invalid_parameters', label);
-      assert.match(answer.text, /^参数无效：/, label);
+      assert.match(answer.text, /^Invalid parameters: /, label);
     }
     assert.equal(((await ask(component, hub.owner, 'bed/list')).data.beds as unknown[]).length, 0, 'none of them is registered');
     assert.deepEqual(await hub.leases.registrations('bed/'), [], 'and none of them took a lease prefix');
@@ -382,7 +382,7 @@ describe('what the leases and the Hub cannot hold or say', () => {
       const answer = await ask(component, hub.owner, name, args);
       assert.equal(answer.isError, true, name);
       assert.equal(answer.code, 'temporarily_unavailable', name);
-      assert.match(answer.text, /^暂时不可用：环境未知/, name);
+      assert.match(answer.text, /^Temporarily unavailable: .* not known/, name);
     }
     hub.control.unreadable = false;
     const back = (await ask(component, hub.owner, 'bed/list')).data.beds as Array<{ occupancy: { holder: string } | null }>;
@@ -503,16 +503,14 @@ const minuteOf = (iso: string): string => {
   return at.getFullYear() + '-' + two(at.getMonth() + 1) + '-' + two(at.getDate()) + ' ' + two(at.getHours()) + ':' + two(at.getMinutes());
 };
 /** The line of a listing that names an environment. */
-const lineOf = (text: string, bed: string): string => text.split('\n').find((line) => line.startsWith(bed + '：')) ?? '';
+const lineOf = (text: string, bed: string): string => text.split('\n').find((line) => line.startsWith(bed + ': ')) ?? '';
 /** Since when the leases hold an environment, as the Hub's leases say it: the earliest of its rows. */
 const heldSince = async (hub: { leases: LeaseService }, bed: string): Promise<string> =>
   (await hub.leases.view('bed/', true)).entries.filter((row) => row.key.startsWith('bed/' + bed + '/')).map((row) => row.since).sort()[0]!;
 /** What says since when or for how long an environment is held: told to a member who may use it, never to one who may not. */
-const SINCE_OR_LENGTH = /自 .* 起|已持续|\d{4}-\d{2}-\d{2}|T\d\d:\d\d/;
+const SINCE_OR_LENGTH = / since | seconds|\d{4}-\d{2}-\d{2}|T\d\d:\d\d/;
 
 describe('what the text of bed/list says (a model that reads the text alone has to be able to answer)', () => {
-  const AVAILABLE = labelOf('environment_state', 'available');
-  const IN_USE = labelOf('environment_state', 'in_use');
 
   test('one line for each environment he may use: its name, whether it is available or in use, who holds it and since when; his own booking is said to be his own, and no number or address is in it', async (t) => {
     const hub = await launch(t);
@@ -525,23 +523,23 @@ describe('what the text of bed/list says (a model that reads the text alone has 
 
     const owner = await ask(component, hub.owner, 'bed/list');
     assert.equal(owner.isError, false, owner.text);
-    assert.equal(owner.text.split('\n')[0], '当前账户能用的测试环境共 3 套：');
-    assert.equal(lineOf(owner.text, 'bed-a'), 'bed-a：' + AVAILABLE + '，现在没有人占用');
-    assert.equal(lineOf(owner.text, 'bed-b'), 'bed-b：' + IN_USE + '，由 乙 占用，自 ' + minuteOf(sinceB) + ' 起');
-    assert.equal(lineOf(owner.text, 'bed-c'), 'bed-c：' + IN_USE + '，是当前账户自己预订的，自 ' + minuteOf(sinceC) + ' 起');
-    assert.doesNotMatch(owner.text, /run_|usr_|192\.0\.2\.|已列出授权可访问环境/);
+    assert.equal(owner.text.split('\n')[0], '3 test environments that you may use:');
+    assert.equal(lineOf(owner.text, 'bed-a'), 'bed-a: free.');
+    assert.equal(lineOf(owner.text, 'bed-b'), 'bed-b: in use by “乙” since ' + minuteOf(sinceB) + '.');
+    assert.equal(lineOf(owner.text, 'bed-c'), 'bed-c: in use by you since ' + minuteOf(sinceC) + '.');
+    assert.doesNotMatch(owner.text, /run_|usr_|192\.0\.2\./);
     assert.equal(owner.data.count, 3);
 
     // The same environments, read by the colleague: what is his own booking is his, and what is not listed to him is not in the text.
     const colleague = await ask(component, hub.colleague, 'bed/list');
-    assert.equal(colleague.text.split('\n')[0], '当前账户能用的测试环境共 2 套：');
-    assert.equal(lineOf(colleague.text, 'bed-b'), 'bed-b：' + IN_USE + '，是当前账户自己预订的，自 ' + minuteOf(sinceB) + ' 起');
-    assert.equal(lineOf(colleague.text, 'bed-c'), 'bed-c：' + IN_USE + '，由 甲 占用，自 ' + minuteOf(sinceC) + ' 起');
+    assert.equal(colleague.text.split('\n')[0], '2 test environments that you may use:');
+    assert.equal(lineOf(colleague.text, 'bed-b'), 'bed-b: in use by you since ' + minuteOf(sinceB) + '.');
+    assert.equal(lineOf(colleague.text, 'bed-c'), 'bed-c: in use by “甲” since ' + minuteOf(sinceC) + '.');
     assert.equal(colleague.text.includes('bed-a'), false);
 
     // Let go, it is available again.
     assert.equal((await ask(component, hub.colleague, 'bed/release', { bed_id: 'bed-b' })).isError, false);
-    assert.equal(lineOf((await ask(component, hub.owner, 'bed/list')).text, 'bed-b'), 'bed-b：' + AVAILABLE + '，现在没有人占用');
+    assert.equal(lineOf((await ask(component, hub.owner, 'bed/list')).text, 'bed-b'), 'bed-b: free.');
   });
 
   test('a member who may use none is told so and what he can do; an administrator is told of all', async (t) => {
@@ -552,11 +550,11 @@ describe('what the text of bed/list says (a model that reads the text alone has 
     const none = await ask(component, hub.outsider, 'bed/list');
     assert.equal(none.isError, false, none.text);
     assert.equal(none.data.count, 0);
-    assert.match(none.text, /^当前账户现在没有能用的测试环境。/);
+    assert.match(none.text, /^There is no test environment that you may use\./);
     assert.equal(none.text.includes('bed-'), false);
     const everything = await ask(component, hub.admin, 'bed/list');
-    assert.equal(everything.text.split('\n')[0], '当前账户能用的测试环境共 2 套：');
-    assert.deepEqual(['bed-a', 'bed-b'].map((bed) => lineOf(everything.text, bed)), ['bed-a：' + AVAILABLE + '，现在没有人占用', 'bed-b：' + AVAILABLE + '，现在没有人占用']);
+    assert.equal(everything.text.split('\n')[0], '2 test environments that you may use:');
+    assert.deepEqual(['bed-a', 'bed-b'].map((bed) => lineOf(everything.text, bed)), ['bed-a: free.', 'bed-b: free.']);
   });
 
   test('the tool says what its text holds', () => {
@@ -582,7 +580,7 @@ describe('a member who already holds an environment', () => {
     assert.equal(again.isError, false, again.text);
     assert.equal(again.data.booking_id, booking, 'his booking, with its number');
     assert.equal(again.data.already_held, true);
-    assert.equal(again.text, '当前账户已经预订着环境 bed-a（预订号 ' + booking + '，自 ' + minuteOf(String(first.data.since)) + ' 起）：这次沿用这一份，没有再订。');
+    assert.equal(again.text, 'You hold the environment bed-a already (booking ' + booking + ', since ' + minuteOf(String(first.data.since)) + '). That booking stands, and nothing was booked again.');
     assert.deepEqual((await hub.leases.view('bed/', true)).entries, rows, 'the lease rows are what they were');
     assert.deepEqual((await trail(hub.records, 'bed-a')).map((entry) => entry.action), ['register', 'share', 'acquire'], 'asking again is not something that was done');
     // The colleague is told who holds it, not the number of a booking that is not his.
@@ -609,7 +607,7 @@ describe('a member who already holds an environment', () => {
     assert.equal(answer.data.booking_id, workflow);
     assert.equal(answer.data.already_held, true);
     assert.ok(answer.text.includes(workflow), 'the number is said in the text');
-    assert.doesNotMatch(answer.text, /已被占用|force_release/);
+    assert.doesNotMatch(answer.text, /Occupied|force_release/);
     assert.equal((await hub.leases.view('bed/', true)).entries.length, 2, 'no row was added');
   });
 
@@ -641,11 +639,11 @@ describe('a member who already holds an environment', () => {
     const mine = await ask(component, hub.owner, 'bed/match', { need: { devices: { 'load-balancer': 1 } } });
     assert.equal(mine.isError, false, mine.text);
     assert.deepEqual(mine.data.own_bookings, [{ bed_id: 'bed-a', booking_id: booking, since, eligible: true }]);
-    assert.ok(mine.text.includes('当前账户已预订着：bed-a（预订号 ' + booking + '，自 ' + minuteOf(since) + ' 起，能力符合，直接沿用这份预订，不用再订）'), mine.text);
+    assert.ok(mine.text.includes('Your bookings: bed-a (booking ' + booking + ', since ' + minuteOf(since) + '; it fits: use it, and do not book again)'), mine.text);
     assert.equal(mine.data.available_count, 1, 'bed-b is free');
     const lacking = await ask(component, hub.owner, 'bed/match', { need: { devices: { 'load-balancer': 3 } } });
     assert.deepEqual(lacking.data.own_bookings, [{ bed_id: 'bed-a', booking_id: booking, since, eligible: false }]);
-    assert.match(lacking.text, /bed-a（预订号 .*，自 .* 起，但能力不符合这次的需求）/);
+    assert.match(lacking.text, /bed-a \(booking .*, since .*; it does not fit this need\)/);
     // The colleague sees the booking as somebody else's: who holds it and since when, and not its number.
     const colleague = await ask(component, hub.colleague, 'bed/match', {});
     assert.deepEqual(colleague.data.own_bookings, []);
@@ -675,7 +673,7 @@ describe('what a member is told of who holds an environment that is not assigned
     const { hub, component } = await threeHeld(t);
     const colleague = [await ask(component, hub.colleague, 'bed/list'), await ask(component, hub.colleague, 'bed/match', {})] as const;
     assert.deepEqual([bedsOf(colleague[0], 'beds'), bedsOf(colleague[1], 'beds'), bedsOf(colleague[1], 'occupied_beds')], [['bed-a'], ['bed-a'], ['bed-a']]);
-    assert.match(lineOf(colleague[0].text, 'bed-a'), /由 甲 占用，自 .* 起/, 'what is his shows who holds it and since when');
+    assert.match(lineOf(colleague[0].text, 'bed-a'), /by “甲” since /, 'what is his shows who holds it and since when');
     for (const answer of colleague) assert.equal(/bed-b|bed-c/.test(saidBy(answer)), false, 'nothing of what is not his');
     const member = [await ask(component, hub.outsider, 'bed/list'), await ask(component, hub.outsider, 'bed/match', {})] as const;
     assert.deepEqual([bedsOf(member[0], 'beds'), bedsOf(member[1], 'beds'), bedsOf(member[1], 'occupied_beds')], [['bed-b'], ['bed-b'], ['bed-b']], 'what his team was given is his');
@@ -696,13 +694,13 @@ describe('what a member is told of who holds an environment that is not assigned
     for (const refused of refusals) {
       assert.equal(refused.code, 'permission_denied');
       assert.match(refused.text, /甲/);
-      assert.match(refused.text, /现在由 甲 占着/);
+      assert.match(refused.text, /held by “甲”/);
       assert.doesNotMatch(saidBy(refused), SINCE_OR_LENGTH);
     }
     assert.equal((await hub.leases.view('bed/', true)).entries.filter((row) => row.key.startsWith('bed/bed-c/')).every((row) => row.user === hub.owner.id), true, 'nothing was taken from the holder');
     // Somebody it is shared with is told since when: it is his to know.
     const shared = await ask(component, hub.colleague, 'bed/force_release', { bed_id: 'bed-a', reason: '合成：同事要用' });
-    assert.match(shared.text, /自 .* 起占用/);
+    assert.match(shared.text, /in use by .* since /);
   });
 
   test('an environment the Hub knows through executors that somebody holds: a member it is not given to is told who holds it by his registration, and not since when; the member it is given to is told since when', async (t) => {
@@ -720,11 +718,11 @@ describe('what a member is told of who holds an environment that is not assigned
     const declared = inventory('declared-bed', { dut: 'lb0' });
     const stranger = await ask(component, hub.outsider, 'bed/register', { inventory: declared });
     assert.equal(stranger.code, 'permission_denied');
-    assert.match(stranger.text, /现在由 甲 占着/);
+    assert.match(stranger.text, /held by “甲”/);
     assert.doesNotMatch(stranger.text + JSON.stringify(stranger.data), SINCE_OR_LENGTH);
     const given = await ask(component, hub.colleague, 'bed/register', { inventory: declared });
     assert.equal(given.code, 'occupied');
-    assert.match(given.text, /甲 自 .* 起占用/);
+    assert.match(given.text, /by “甲” since /);
   });
 });
 
@@ -739,7 +737,7 @@ describe('a member whose environment has no verification program installs one hi
   const ENDPOINT = 'https://192.0.2.50:8443/mcp';
   const DIGEST = 'c'.repeat(64);
   /** What the real port makes of a command: quotes, a digest and a pipe, which the member copies as they stand. */
-  const commandOf = (origin: string): string => 'S="$(curl -fsSk \'' + origin + '/program-kits/' + CODE + '/bootstrap.sh\')" && [ "$(printf \'%s\' "$S" | sha256sum | cut -d" " -f1)" = \'' + 'd'.repeat(64) + '\' ] || { echo \'停止：安装脚本没有从 Hub 取到\'; false; } && bash -c "$S"';
+  const commandOf = (origin: string): string => 'S="$(curl -fsSk \'' + origin + '/program-kits/' + CODE + '/bootstrap.sh\')" && [ "$(printf \'%s\' "$S" | sha256sum | cut -d" " -f1)" = \'' + 'd'.repeat(64) + '\' ] || { echo \'STOP: the install script was not fetched\'; false; } && bash -c "$S"';
   const receipt = (patch: Record<string, unknown> = {}): Record<string, unknown> => ({ ok: true, endpoint: ENDPOINT, certificate_sha256: DIGEST, ...patch });
   /** The last line the installation prints. */
   const printed = (patch: Record<string, unknown> = {}): string => `RECEIPT ${JSON.stringify(receipt(patch))}`;
@@ -822,7 +820,7 @@ describe('a member whose environment has no verification program installs one hi
     for (const answer of answers) {
       assert.equal(answer.isError, false, answer.text);
       assert.equal(verificationOf(answer).bound, true);
-      assert.match(answer.text, /^环境 bed-[abc] 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功），环境已绑定它，测试执行可以做了。$/);
+      assert.match(answer.text, /^The verification program of the environment bed-[abc] is registered: .* The environment is bound to it\. Test execution is possible\.$/);
     }
     // What the Hub was asked to register: the program at the address of the receipt, for the member who owns the environment, on his jump host.
     assert.deepEqual(kit.attached, [
@@ -851,28 +849,28 @@ describe('a member whose environment has no verification program installs one hi
     const component = await hub.start({ environments: kit.environments });
     assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') }, { origin: ORIGIN })).isError, false);
     const refusals: Array<[string, Record<string, unknown>, RegExp]> = [
-      ['an installation that did not succeed, as the line', { bed_id: 'bed-a', receipt: 'RECEIPT {"ok":false,"error":"synthetic"}' }, /^参数无效：这份回执写的是安装没有成功（ok 为 false）.*STOP 或“停止”.*再把新的 RECEIPT 填进 receipt。$/],
-      ['an installation that did not succeed, as the object', { bed_id: 'bed-a', receipt: receipt({ ok: false }) }, /^参数无效：这份回执写的是安装没有成功（ok 为 false）/],
-      ['text that is not the line', { bed_id: 'bed-a', receipt: 'hello' }, /^参数无效：\/receipt 不是安装命令输出的 RECEIPT 那一行/],
-      ['the word and nothing after it', { bed_id: 'bed-a', receipt: 'RECEIPT' }, /^参数无效：\/receipt 不是安装命令输出的 RECEIPT 那一行/],
-      ['the line with something that is no JSON after the word', { bed_id: 'bed-a', receipt: 'RECEIPT {"ok":true' }, /^参数无效：\/receipt 不是安装命令输出的 RECEIPT 那一行/],
-      ['an empty text', { bed_id: 'bed-a', receipt: '' }, /^参数无效：\/receipt 不是安装命令输出的 RECEIPT 那一行/],
-      ['no receipt', { bed_id: 'bed-a' }, /^参数无效：\/receipt 必填/],
-      ['a receipt that is a number', { bed_id: 'bed-a', receipt: 5 }, /^参数无效：\/receipt 要写成对象/],
-      ['a receipt that is a list', { bed_id: 'bed-a', receipt: [] }, /^参数无效：\/receipt 要写成对象/],
-      ['a digest that is not hexadecimal', { bed_id: 'bed-a', receipt: receipt({ certificate_sha256: 'xyz' }) }, /^参数无效：\/receipt\/certificate_sha256 /],
-      ['a digest of upper-case digits', { bed_id: 'bed-a', receipt: receipt({ certificate_sha256: 'C'.repeat(64) }) }, /^参数无效：\/receipt\/certificate_sha256 /],
-      ['a digest one digit short', { bed_id: 'bed-a', receipt: receipt({ certificate_sha256: 'c'.repeat(63) }) }, /^参数无效：\/receipt\/certificate_sha256 /],
-      ['no digest', { bed_id: 'bed-a', receipt: { ok: true, endpoint: ENDPOINT } }, /^参数无效：\/receipt\/certificate_sha256 必填/],
-      ['no address', { bed_id: 'bed-a', receipt: { ok: true, certificate_sha256: DIGEST } }, /^参数无效：\/receipt\/endpoint 必填/],
-      ['an address that is empty', { bed_id: 'bed-a', receipt: receipt({ endpoint: '' }) }, /^参数无效：\/receipt\/endpoint /],
-      ['an address that is too long', { bed_id: 'bed-a', receipt: receipt({ endpoint: `https://192.0.2.50/${'x'.repeat(300)}` }) }, /^参数无效：\/receipt\/endpoint /],
-      ['an address that is a number', { bed_id: 'bed-a', receipt: receipt({ endpoint: 5 }) }, /^参数无效：\/receipt\/endpoint 要写成字符串/],
-      ['no statement that it succeeded', { bed_id: 'bed-a', receipt: { endpoint: ENDPOINT, certificate_sha256: DIGEST } }, /^参数无效：\/receipt\/ok /],
-      ['a statement that is the word', { bed_id: 'bed-a', receipt: receipt({ ok: 'true' }) }, /^参数无效：\/receipt\/ok /],
-      ['no environment', { receipt: printed() }, /^参数无效：bed\/program 需要 bed_id/],
-      ['an empty environment', { bed_id: '', receipt: printed() }, /^参数无效：bed\/program 需要 bed_id/],
-      ['an environment that is a number', { bed_id: 5, receipt: printed() }, /^参数无效：bed\/program 需要 bed_id/],
+      ['an installation that did not succeed, as the line', { bed_id: 'bed-a', receipt: 'RECEIPT {"ok":false,"error":"synthetic"}' }, /^Invalid parameters: \/receipt says that the install did not succeed \(ok is false\).*STOP.*fill in the new RECEIPT line\.$/],
+      ['an installation that did not succeed, as the object', { bed_id: 'bed-a', receipt: receipt({ ok: false }) }, /^Invalid parameters: \/receipt says that the install did not succeed \(ok is false\)/],
+      ['text that is not the line', { bed_id: 'bed-a', receipt: 'hello' }, /^Invalid parameters: \/receipt is not the RECEIPT line of the install command/],
+      ['the word and nothing after it', { bed_id: 'bed-a', receipt: 'RECEIPT' }, /^Invalid parameters: \/receipt is not the RECEIPT line of the install command/],
+      ['the line with something that is no JSON after the word', { bed_id: 'bed-a', receipt: 'RECEIPT {"ok":true' }, /^Invalid parameters: \/receipt is not the RECEIPT line of the install command/],
+      ['an empty text', { bed_id: 'bed-a', receipt: '' }, /^Invalid parameters: \/receipt is not the RECEIPT line of the install command/],
+      ['no receipt', { bed_id: 'bed-a' }, /^Invalid parameters: \/receipt is required/],
+      ['a receipt that is a number', { bed_id: 'bed-a', receipt: 5 }, /^Invalid parameters: \/receipt must be an object/],
+      ['a receipt that is a list', { bed_id: 'bed-a', receipt: [] }, /^Invalid parameters: \/receipt must be an object/],
+      ['a digest that is not hexadecimal', { bed_id: 'bed-a', receipt: receipt({ certificate_sha256: 'xyz' }) }, /^Invalid parameters: \/receipt\/certificate_sha256 /],
+      ['a digest of upper-case digits', { bed_id: 'bed-a', receipt: receipt({ certificate_sha256: 'C'.repeat(64) }) }, /^Invalid parameters: \/receipt\/certificate_sha256 /],
+      ['a digest one digit short', { bed_id: 'bed-a', receipt: receipt({ certificate_sha256: 'c'.repeat(63) }) }, /^Invalid parameters: \/receipt\/certificate_sha256 /],
+      ['no digest', { bed_id: 'bed-a', receipt: { ok: true, endpoint: ENDPOINT } }, /^Invalid parameters: \/receipt\/certificate_sha256 is required/],
+      ['no address', { bed_id: 'bed-a', receipt: { ok: true, certificate_sha256: DIGEST } }, /^Invalid parameters: \/receipt\/endpoint is required/],
+      ['an address that is empty', { bed_id: 'bed-a', receipt: receipt({ endpoint: '' }) }, /^Invalid parameters: \/receipt\/endpoint /],
+      ['an address that is too long', { bed_id: 'bed-a', receipt: receipt({ endpoint: `https://192.0.2.50/${'x'.repeat(300)}` }) }, /^Invalid parameters: \/receipt\/endpoint /],
+      ['an address that is a number', { bed_id: 'bed-a', receipt: receipt({ endpoint: 5 }) }, /^Invalid parameters: \/receipt\/endpoint must be a string/],
+      ['no statement that it succeeded', { bed_id: 'bed-a', receipt: { endpoint: ENDPOINT, certificate_sha256: DIGEST } }, /^Invalid parameters: \/receipt\/ok /],
+      ['a statement that is the word', { bed_id: 'bed-a', receipt: receipt({ ok: 'true' }) }, /^Invalid parameters: \/receipt\/ok /],
+      ['no environment', { receipt: printed() }, /^Invalid parameters: \/bed_id is required/],
+      ['an empty environment', { bed_id: '', receipt: printed() }, /^Invalid parameters: \/bed_id is required/],
+      ['an environment that is a number', { bed_id: 5, receipt: printed() }, /^Invalid parameters: \/bed_id is required/],
     ];
     for (const [label, args, said] of refusals) {
       const refused = await ask(component, hub.owner, 'bed/program', args);
@@ -898,12 +896,11 @@ describe('a member whose environment has no verification program installs one hi
     for (const who of [hub.colleague, hub.outsider]) {
       const refused = await ask(component, who, 'bed/program', { bed_id: 'bed-a', receipt: printed() });
       assert.equal(refused.code, 'permission_denied', who.name);
-      assert.match(refused.text, /^无权限：/);
-      assert.match(refused.text, /联系主人/);
+      assert.match(refused.text, /^Permission denied: .* Next: Ask its owner\.$/);
     }
     const missing = await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-zzz', receipt: printed() });
     assert.equal(missing.code, 'not_found');
-    assert.match(missing.text, /^未找到：自动化平台里没有环境 bed-zzz/);
+    assert.match(missing.text, /^Not found: There is no environment “bed-zzz”/);
     assert.match(missing.text, /bed\/register/);
     assert.equal(kit.attached.length, 0, 'the Hub was asked to register nothing');
     assert.equal(await storedEndpoint(hub.records, 'bed-a'), 'http://192.0.2.50:8443/mcp', 'the environment is as it was');
@@ -930,16 +927,16 @@ describe('a member whose environment has no verification program installs one hi
     const component = await hub.start({ environments: kit.environments });
     assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') }, { origin: ORIGIN })).isError, false);
     const cases: Array<['receipt' | 'unreachable' | 'setup', string, string, string]> = [
-      ['receipt', '这个地址上的程序出示的证书不是安装回执里的那一张，Hub 没有向它发送密钥。', 'invalid_parameters', '参数无效：'],
-      ['unreachable', 'Hub 连不上跳板机上的验证程序（192.0.2.50:8443 没有应答）。', 'temporarily_unavailable', '暂时不可用：'],
-      ['setup', 'Hub 上没有验证程序的安装包，登记不了。缺的是管理员把安装包放到 Hub 上。', 'temporarily_unavailable', '暂时不可用：'],
+      ['receipt', 'The certificate of the program is not the one in the receipt.', 'invalid_parameters', 'Invalid parameters: '],
+      ['unreachable', 'The Hub cannot reach the verification program on the jump host.', 'temporarily_unavailable', 'Temporarily unavailable: '],
+      ['setup', 'The Hub has no installation kit.', 'temporarily_unavailable', 'Temporarily unavailable: '],
     ];
     for (const [kind, said, code, prefix] of cases) {
       kit.behaviour.refuse = { kind, said };
       const refused = await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-a', receipt: printed() });
       assert.equal(refused.isError, true, kind);
       assert.equal(refused.code, code, kind);
-      assert.equal(refused.text, prefix + '环境 bed-a 的验证程序没有登记。' + said, kind);
+      assert.equal(refused.text, prefix + 'The verification program of the environment bed-a is not registered. ' + said, kind);
       assert.equal(await storedEndpoint(hub.records, 'bed-a'), 'http://192.0.2.50:8443/mcp', kind + ': the address he registered the environment with');
       assert.deepEqual(hub.booking.bound, [], kind);
     }
@@ -963,16 +960,16 @@ describe('a member whose environment has no verification program installs one hi
     assert.equal(registered.isError, false, registered.text);
     assert.equal(verificationOf(registered).bound, false);
     assert.equal(verificationOf(registered).install, undefined);
-    assert.match(registered.text, /点名了环境 bed-a 里没有的设备：ghost0/);
-    assert.doesNotMatch(registered.text, /bed\/program|RECEIPT|用户自己安装/);
+    assert.match(registered.text, /names devices that the environment bed-a does not have: ghost0/);
+    assert.doesNotMatch(registered.text, /bed\/program|RECEIPT|A user cannot install/);
     assert.equal(kit.prepared.length, 0, 'the Hub was not asked for a command');
     // A program that is registered and bound to another environment is the administrator's to sort out: it is said as it is.
-    kit.behaviour.program = { ok: false, said: '现在还不能测试执行：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。' };
+    kit.behaviour.program = { ok: false, said: 'No test execution on this environment yet. This verification program is bound to another environment.' };
     const taken = await ask(component, hub.owner, 'bed/register', { inventory: { ...inventory('bed-c'), gateway_endpoint: 'http://192.0.2.52:8443/mcp' } }, { origin: ORIGIN });
     assert.equal(taken.isError, false, taken.text);
     assert.equal(verificationOf(taken).install, undefined);
-    assert.ok(taken.text.endsWith('环境 bed-c 已登记。现在还不能测试执行：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。'), taken.text);
-    assert.doesNotMatch(taken.text, /bed\/program|RECEIPT|用户自己安装/);
+    assert.ok(taken.text.endsWith('The environment bed-c is registered. No test execution on this environment yet. This verification program is bound to another environment.'), taken.text);
+    assert.doesNotMatch(taken.text, /bed\/program|RECEIPT|A user cannot install/);
     assert.equal(kit.prepared.length, 0, 'nor was it asked for this one');
     kit.behaviour.program = null;
     // An environment whose program is no program anywhere is offered one.
@@ -988,7 +985,7 @@ describe('a member whose environment has no verification program installs one hi
     const refused = await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-a', receipt: printed() });
     assert.equal(refused.isError, true);
     assert.equal(refused.code, 'temporarily_unavailable');
-    assert.match(refused.text, /^暂时不可用：/);
+    assert.match(refused.text, /^Temporarily unavailable: /);
     assert.equal(await storedEndpoint(hub.records, 'bed-a'), 'http://192.0.2.50:8443/mcp');
   });
 
@@ -997,7 +994,7 @@ describe('a member whose environment has no verification program installs one hi
     const component = await hub.start();
     const server = await component.serverFor(hub.owner);
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: 'synthetic', version: '0' });
+    const client = new Client({ name: 'synthetic', version: '0' }, sharedValidator);
     await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
     t.after(() => client.close());
     const tool = (await client.listTools()).tools.find((one) => one.name === 'bed/program')!;

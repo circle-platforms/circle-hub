@@ -338,8 +338,48 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
     }
     structuralLines=[...new Set(structuralLines)];if(structuralLines.length!==1)throw unresolved('/version',structuralLines.length?'来源结构存在多个版本层，不能自动选择':'来源结构未声明版本；缺版本事实，请在 start_run 指定版本', [...new Set((await knowledge.builds(pid)).map(build=>build.line))]);
   }
+  const named = (name: string): string => name.normalize('NFC').toLowerCase();
+  /**
+   * The roots the runs among `runs` that locked a root of this product line all locked, when they are all runs of this run's target
+   * (the build `buildName` or another name of it, the same version of the product pack); else the roots of `now`, the current ones. `odd` is
+   * the first of them that is not of this target, `found` whether the roots they locked are the ones returned.
+   */
+  const lockedBy = async (runs: readonly RunRecord[], buildName: string, now: { root: RootInfo | null; unversionedRoot: RootInfo<null> | null } = { root: null, unversionedRoot: null }) => {
+    const rooted = runs.filter((run) => run.product === pid && run.root !== undefined);
+    let base: string | null | undefined;
+    let odd: { run: RunRecord; of: 'product_pack' | 'build' } | null = null;
+    for (const run of rooted) {
+      if (run.product_pack_digest !== product.digest) odd = { run, of: 'product_pack' };
+      else if (run.build === undefined) odd = { run, of: 'build' };
+      // The same name, or another name of the build whose tree this one uses (both followed to the end of their aliases).
+      else if (named(run.build) !== named(buildName)) {
+        base ??= (await knowledge.resolveBuild(pid, buildName))?.base ?? null;
+        if (base === null || (await knowledge.resolveBuild(pid, run.build))?.base !== base) odd = { run, of: 'build' };
+      }
+      if (odd !== null) break;
+    }
+    const theirs = rooted.length > 0 && odd === null ? lockedTogether(rooted) : null;
+    let { root, unversionedRoot } = now, found = false;
+    if (theirs !== null) {
+      const versioned = theirs.root.root === now.root?.root
+        ? now.root
+        : (await knowledge.rootInfo(theirs.root.root)).find((row): row is RootInfo => row.product === pid && row.build !== null && row.composition === theirs.root.composition);
+      const productWide = theirs.unversioned === null ? null
+        : theirs.unversioned.root === now.unversionedRoot?.root ? now.unversionedRoot
+          : (await knowledge.rootInfo(theirs.unversioned.root)).find((row): row is RootInfo<null> => row.product === pid && row.build === null && row.composition === theirs.unversioned!.composition);
+      // Both or neither: a root that cannot be found by the composition its run recorded leaves the default for the two.
+      if (versioned !== undefined && productWide !== undefined) { root = versioned; unversionedRoot = productWide; found = true; }
+    }
+    return { rooted, odd, theirs, root, unversionedRoot, found };
+  };
+  /** The runs this one is bound to, with the one it is opened beside. */
+  const withNamed = beside === undefined || taken.some((run) => run.run === beside.run) ? taken : [...taken, beside];
+  // The sources of the current knowledge are checked before a run locks it, and the start waits for that check, up to 45 s. A run whose build the
+  // caller names and whose roots these runs settle locks them whatever the check finds, so it does not ask for one: 12 of the 60 starts of one
+  // compile took 47 s on average (2026-12-23). A start that names no build does ask: the rule chooses the build from what the check leaves.
+  const settled = input.build !== undefined && ((await lockedBy(withNamed, input.build)).found || (withNamed !== taken && (await lockedBy(taken, input.build)).found));
   const requestedLine=input.version??structuralLines[0];
-  const ensuredVersion = await knowledge.ensureVersionReady?.(pid, { build: input.build ?? null, line: requestedLine ?? null }, user) ?? null;
+  const ensuredVersion = settled ? null : await knowledge.ensureVersionReady?.(pid, { build: input.build ?? null, line: requestedLine ?? null }, user) ?? null;
   if (ensuredVersion?.pending !== undefined) {
     // The version is still being read from the source systems and this call has waited its bounded time (K01). No run is opened on a
     // version whose knowledge is not settled: the caller is told the missing fact and when to ask again, and the reading goes on.
@@ -481,40 +521,6 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
   // refused the recompositions accepted on the old one). So a run bound to the results of earlier runs of the same product line, build
   // and product pack version locks the roots they all locked, the versioned one and the product-wide one together; an old root is
   // kept (K01 R[6]). A run among them of another build or product pack version, or runs that locked different roots, leave the default.
-  const named = (name: string): string => name.normalize('NFC').toLowerCase();
-  let base: string | null | undefined;
-  /**
-   * The roots the runs among `runs` that locked a root of this product line all locked, when they are all runs of this run's target
-   * (the build resolved here or another name of it, the same version of the product pack); else the current roots. `odd` is the first
-   * of them that is not of this target, `found` whether the roots they locked are the ones returned.
-   */
-  const lockedBy = async (runs: readonly RunRecord[]) => {
-    const rooted = runs.filter((run) => run.product === pid && run.root !== undefined);
-    let odd: { run: RunRecord; of: 'product_pack' | 'build' } | null = null;
-    for (const run of rooted) {
-      if (run.product_pack_digest !== product.digest) odd = { run, of: 'product_pack' };
-      else if (run.build === undefined) odd = { run, of: 'build' };
-      // The same name, or another name of the build whose tree this one uses (both followed to the end of their aliases).
-      else if (named(run.build) !== named(buildName)) {
-        base ??= (await knowledge.resolveBuild(pid, buildName))?.base ?? null;
-        if (base === null || (await knowledge.resolveBuild(pid, run.build))?.base !== base) odd = { run, of: 'build' };
-      }
-      if (odd !== null) break;
-    }
-    const theirs = rooted.length > 0 && odd === null ? lockedTogether(rooted) : null;
-    let root = current, unversionedRoot: RootInfo<null> | null = currentUnversioned, found = false;
-    if (theirs !== null) {
-      const versioned = theirs.root.root === current?.root
-        ? current
-        : (await knowledge.rootInfo(theirs.root.root)).find((row): row is RootInfo => row.product === pid && row.build !== null && row.composition === theirs.root.composition);
-      const productWide = theirs.unversioned === null ? null
-        : theirs.unversioned.root === currentUnversioned?.root ? currentUnversioned
-          : (await knowledge.rootInfo(theirs.unversioned.root)).find((row): row is RootInfo<null> => row.product === pid && row.build === null && row.composition === theirs.unversioned!.composition);
-      // Both or neither: a root that cannot be found by the composition its run recorded leaves the default for the two.
-      if (versioned !== undefined && productWide !== undefined) { root = versioned; unversionedRoot = productWide; found = true; }
-    }
-    return { rooted, odd, theirs, root, unversionedRoot, found };
-  };
   // A run opened beside another (knowledge_of) reads the knowledge that run locked wherever that can be done: one piece of work reads one
   // tree, whatever revisions its version line gets meanwhile (2026-12-16: the batches of a compile that were opened after a manual got a
   // new revision locked another root than the plans they were to judge). The named run is counted with the runs this one is bound to.
@@ -522,8 +528,8 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
   // rule above, else the current ones) and its basis says which fact stood in the way. It is not refused for that: the checks that had
   // stopped that compile no longer compare roots, and a quotation is read for its words wherever it stands (B03 R[10]), so a refusal
   // here would stop work for no error.
-  const withNamed = beside === undefined || taken.some((run) => run.run === beside.run) ? taken : [...taken, beside];
-  let locked = await lockedBy(withNamed), notKept = '';
+  const currentRoots = { root: current, unversionedRoot: currentUnversioned };
+  let locked = await lockedBy(withNamed, buildName, currentRoots), notKept = '';
   if (beside !== undefined && !(locked.found && locked.rooted.some((run) => run.run === beside.run))) {
     const { rooted: counted, odd, theirs } = locked;
     const others = counted.filter((run) => run.run !== beside.run).map((run) => run.run);
@@ -539,7 +545,7 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
     notKept = `；开运行时写明沿用运行 ${beside.run} 锁定的知识根，没有沿用：${fact}`;
     const seen = counted.map((run) => `${run.run} build=${run.build ?? '-'} product_pack=${(run.product_pack_digest ?? '-').slice(0, 12)} root=${(run.root ?? '-').slice(0, 12)} unversioned=${(run.unversioned_root ?? '-').slice(0, 12)}`).join('; ');
     ctx.log({ traceId, run: null, what: 'start_run', detail: `knowledge_of ${beside.run} is not followed (product ${beside.product ?? '-'}, this run ${pid} build=${buildName} product_pack=${product.digest.slice(0, 12)}): ${seen || 'no run of this product line with a root'}` });
-    if (withNamed !== taken) locked = await lockedBy(taken);
+    if (withNamed !== taken) locked = await lockedBy(taken, buildName, currentRoots);
   }
   const { rooted } = locked, root = locked.root, unversionedRoot = locked.unversionedRoot;
   /** The run named with knowledge_of, when its roots are the ones this run locks. */

@@ -60,7 +60,8 @@ export async function privateDiagnosticScope(deps: DiagnosticPorts, principal: P
   const seen = new Set<string>();
   for (const [name, call] of originalCalls(tool, args)) {
     if (name === 'list_task_packs') {
-      const packs = await deps.workflows.summaries(principal);
+      const one = typeof call.pack_id === 'string' ? call.pack_id : undefined;
+      const packs = await deps.workflows.summaries(principal, one);
       if (packs.some(pack => pack.space && pack.space !== 'team' && (call.pack_id === undefined || call.pack_id === pack.id))) return true;
     }
     for (const [kind, raw] of boundObjects(name, call)) {

@@ -1,4 +1,5 @@
 // The pre-migration core is frozen as test data, with its original imports and verified bytes.
+import '../../../../hub/testing/own-folder.ts';
 import {createHash} from 'node:crypto';
 import {mkdir,mkdtemp,readFile,rm,symlink,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';

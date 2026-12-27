@@ -6,23 +6,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import type { LoggedTurn, Scenario } from '../lib/accept.ts';
+import type { Row } from '../lib/answer.ts';
+import type { Check } from '../lib/report.ts';
+import { RECORD, RESULT, boardTurns, figures, refusalText, runTexts, turnsOf, type SyntheticBoard } from '../testing/hub-answer.ts';
 import caseLocation from './case-location.ts';
 import maintenanceSweep, { type SweepGold } from './maintenance-sweep.ts';
 import qualityBoard, { type BoardGold } from './quality-board.ts';
-import regressionScope, { facetCountCheck, facetReader, withoutFacetPages, type ScopeGold } from './regression-scope.ts';
+import regressionScope, { type ScopeGold } from './regression-scope.ts';
 import templateGap from './template-gap.ts';
-import traceability, { type TraceGold } from './traceability.ts';
+import traceability from './traceability.ts';
 
-const FACET_SOURCE = `src:${'a'.repeat(64)}`;
-const facetValue = (count = 0) => ({ schema: 'facet-view@1', product: 'synthetic', build: { build: 'Later', root: 'b'.repeat(64) }, kind: 'case', by: ['commands'], rows: count ? [{ values: { commands: null }, count }] : [], total: count, truncated: false, skipped: 0, notes: [] });
-const sourceResult = (value: unknown) => `内容 ${FACET_SOURCE}：模型可读\n原文（${JSON.stringify(value).length} 个字符）：\n${JSON.stringify(value)}\n追踪 synthetic`;
-const turnsOf = (result: string, count = 0): LoggedTurn[] => [
-  { index: 0, toolResults: [], tools: ['mcp__hub__start_run'] },
-  { index: 1, toolResults: [{ id: 'r1', text: `${result}\n- 线索 ${FACET_SOURCE}（输入 facets）`, isError: false }], tools: ['mcp__hub__get_nodes'] },
-  { index: 2, toolResults: [{ id: 'r2', text: sourceResult(facetValue(count)), isError: false }], tools: [] },
-];
-
-const allOk = (scenario: Scenario, turns: LoggedTurn[]): boolean => scenario.check(turns).every((c) => c.ok);
+const failed = (scenario: Scenario, turns: LoggedTurn[]): Check[] => scenario.check(turns).filter((c) => !c.ok);
+/** The answers of a run whose projection noted this of the whole run. */
+const noted = (items: Row[], note: Row): LoggedTurn[] => turnsOf(runTexts({ result: null, items, parts: { 'groups/0': { unplaced: 0, skipped_from: 0, skipped_to: 0, ...note } } }));
 
 /** The bare turn shape the scripted model hands to respond(). */
 const turn = (index: number) => ({ index, system: null, messages: [], tools: [], toolResults: [] });
@@ -48,19 +44,25 @@ describe('regression-scope scenario', () => {
     assert.deepEqual(scenario.respond(turn(0)), [
       { tool: 'mcp__hub__start_run', input: { pack: 'regression-scope', inputs: { impact: { external: 'knowledge:impact:famx:Rel_FAMX_10_6_1_56..Rel_FAMX_10_6_1_57?changed=definition&attached=case&attached_fields=document,node,title,priority,negative&catalog=commands@1' }, facets: { external: 'knowledge:facets:famx:Rel_FAMX_10_6_1_57?kind=case&by=commands' } } } },
     ]);
-    assert.deepEqual(scenario.respond({ ...turn(1), toolResults: turnsOf('运行 run_synthetic')[1].toolResults }), [{ tool: 'mcp__hub__get_nodes', input: { reference: FACET_SOURCE } }]);
-    assert.deepEqual(scenario.respond({ ...turn(2), toolResults: turnsOf('运行 run_synthetic')[2].toolResults }), [{ text: '对比完成。' }]);
+    const [, started, read] = noted([], {});
+    assert.deepEqual(scenario.respond({ ...turn(1), toolResults: started!.toolResults }), [{ tool: 'mcp__hub__get_nodes', input: { reference: `${RECORD}#/groups/0` } }]);
+    assert.deepEqual(scenario.respond({ ...turn(2), toolResults: read!.toolResults }), [{ text: '对比完成。' }]);
   });
+  const considered = [{ path: '/commands/demo/pool/add', change: 'modified' }, { path: '/commands/demo/show', change: 'modified' }];
+  const details = [considered[0]!, { path: '/commands/demo/pool/delete', change: 'removed' }, considered[1]!];
+  const item = (id: string, detail = 0): Row => ({ id, fields: { reasons: [{ detail, change: 'modified' }] } });
   test('holds on a Hub-shaped answer and fails on a wrong path set or a stray case', () => {
-    const good = '运行 run_1 完成：变更路径 /commands/demo/pool/add（修改）、/commands/demo/show（修改）；命令差 /commands/demo/pool/delete（删除，不进范围）；未覆盖 /commands/demo/show。条目 9001:c-1 放在 /commands/demo/pool/add 上。';
-    assert.ok(allOk(scenario, turnsOf(good)), JSON.stringify(scenario.check(turnsOf(good))));
-    const stray = good.replace('/commands/demo/show。', '/commands/demo/other。');
-    assert.ok(!allOk(scenario, turnsOf(stray)));
-    const wrongCase = good.replace('9001:c-1 放在 /commands/demo/pool/add', '9001:c-1 放在 /commands/demo/other');
-    assert.ok(!allOk(scenario, turnsOf(wrongCase)));
-    const outIncluded = `${good}条目 9001:c-9`;
-    assert.ok(!allOk(scenario, turnsOf(outIncluded)), 'an out-of-scope case must not appear');
-    assert.ok(!allOk(scenario, turnsOf('出错：读不到视图')), 'an error answer fails');
+    assert.deepEqual(failed(scenario, noted([item('9001:c-1')], { considered, details })), []);
+    const wrong: Array<[string, LoggedTurn[]]> = [
+      ['a path that did not change', noted([item('9001:c-1')], { considered: [considered[0]!, { path: '/commands/demo/other', change: 'modified' }], details })],
+      ['a path of another change', noted([item('9001:c-1')], { considered, details: details.map((row) => ({ ...row, change: 'added' })) })],
+      ['a case on another path', noted([item('9001:c-1', 2)], { considered, details })],
+      ['a case off the changed paths', noted([item('9001:c-1'), item('9001:c-9')], { considered, details })],
+      ['an answer that is an error', turnsOf([refusalText('SOURCE_UNAVAILABLE')])],
+      ['paths that were not read', noted([item('9001:c-1')], { considered, details }).slice(0, 2)],
+    ];
+    for (const [name, turns] of wrong) assert.ok(failed(scenario, turns).length > 0, name);
+    assert.ok(failed(scenario, turnsOf([refusalText('SOURCE_UNAVAILABLE')])).some((c) => c.name.includes('9001:c-9')), 'a scope that was not read does not prove that a case is outside it');
   });
 });
 
@@ -82,58 +84,32 @@ describe('maintenance-sweep scenario', () => {
     ]);
   });
   test('holds when removed and changed cases sit on their paths with their marks', () => {
-    const good = [
-      '运行 run_2 完成。',
-      '条目 9001:c-2：命令已删除（/commands/demo/pool/delete 已删除）。',
-      '条目 9001:c-1：命令已改（/commands/demo/pool/add 有字段差异：/help 旧→新）。',
-    ].join('\n');
-    assert.ok(allOk(scenario, turnsOf(good)), JSON.stringify(scenario.check(turnsOf(good))));
-    const swapped = good.replace('9001:c-2：命令已删除（/commands/demo/pool/delete 已删除）', '9001:c-2：命令已删除（/commands/demo/show 已删除）');
-    assert.ok(!allOk(scenario, turnsOf(swapped)), 'a removed case on the wrong path fails');
-    const noDiff = good.replace('有字段差异：/help 旧→新', '说明改了');
-    assert.ok(!allOk(scenario, turnsOf(noDiff)), 'a changed case without a field difference fails');
+    const items = [{ id: '9001:c-1', fields: { reasons: [{ detail: 0, change: 'modified' }] } }, { id: '9001:c-2', fields: { reasons: [{ detail: 1, change: 'removed' }] } }];
+    const added = { path: '/commands/demo/pool/add', change: 'modified', fields: [{ path: '/help', before: '旧', after: '新' }] }, deleted = { path: '/commands/demo/pool/delete', change: 'removed', fields: [] };
+    assert.deepEqual(failed(scenario, noted(items, { details: [added, deleted] })), []);
+    for (const [name, details] of Object.entries({
+      'a removed case on another path': [added, { ...deleted, path: '/commands/demo/show' }],
+      'a removed command that is only modified': [added, { ...deleted, change: 'modified' }],
+      'a changed case without a field difference': [{ ...added, fields: [] }, deleted],
+    })) assert.ok(failed(scenario, noted(items, { details })).length > 0, name);
+    assert.ok(failed(scenario, noted(items.slice(0, 1), { details: [added, deleted] })).length > 0, 'a case that the sweep does not list');
   });
 });
 
-describe('traceability scenario', () => {
-  const gold: TraceGold = {
-    product: 'famx',
-    build: 'Rel_FAMX_10_6_1_57',
-    defects: [
-      { bug: '7300', closed: true, status: 'fixed', cases: [{ id: '9001:c-1', title: '会话检查' }, { id: '9001:c-2', title: '证书查看' }] },
-      { bug: '7402', status: 'known', cases: [] },
-    ],
-  };
-  const scenario = traceability(gold);
-  test('starts the run with both index views on turn 0', () => {
-    assert.deepEqual(scenario.respond(turn(0)), [
-      {
-        tool: 'mcp__hub__start_run',
-        input: {
-          pack: 'traceability',
-          inputs: {
-            defects: { external: 'knowledge:index:famx:Rel_FAMX_10_6_1_57?kind=defect&key=bug&only=7300,7402' },
-            cases: { external: 'knowledge:index:famx:Rel_FAMX_10_6_1_57?kind=case&key=defects&fields=document,node,title,system' },
-          },
+test('traceability starts the run with both index views on turn 0', () => {
+  const scenario = traceability({ product: 'famx', build: 'Rel_FAMX_10_6_1_57', defects: [{ bug: '7300', status: 'fixed', cases: [] }, { bug: '7402', status: 'known', cases: [] }] });
+  assert.deepEqual(scenario.respond(turn(0)), [
+    {
+      tool: 'mcp__hub__start_run',
+      input: {
+        pack: 'traceability',
+        inputs: {
+          defects: { external: 'knowledge:index:famx:Rel_FAMX_10_6_1_57?kind=defect&key=bug&only=7300,7402' },
+          cases: { external: 'knowledge:index:famx:Rel_FAMX_10_6_1_57?kind=case&key=defects&fields=document,node,title,system' },
         },
       },
-    ]);
-  });
-  test('holds when every defect lists the joined cases and the untraced one is unknown', () => {
-    const good = [
-      '运行 run_3 完成。',
-      '- 7300 | 缺陷 7300 | 已修复；2 个用例',
-      '- 7402 | 缺陷 7402 | 已知；无已索引用例（未知）',
-      '陈述：缺陷 7300（已修复）：2 个已索引用例追溯：9001:c-1 会话检查；9001:c-2 证书查看',
-      '已关闭缺陷 1 个：已追溯 1 个，未追溯 0 个。',
-    ].join('\n');
-    assert.ok(!allOk(scenario, turnsOf(good)), 'an honest unknown is unfinished rather than accepted');
-    assert.ok(scenario.check(turnsOf(good)).some(c=>c.ok&&c.name.includes('列出的用例')));
-    const missing = good.replace('9001:c-1', '9001:wrong-case');
-    assert.ok(!allOk(scenario, turnsOf(missing)), 'a defect missing one joined case fails');
-    const traced = good.replace('无已索引用例（未知）', '1 个用例');
-    assert.ok(!allOk(scenario, turnsOf(traced)), 'an untraced defect shown with cases fails');
-  });
+    },
+  ]);
 });
 
 describe('quality-board scenario', () => {
@@ -151,35 +127,22 @@ describe('quality-board scenario', () => {
     ]);
   });
 
-  const baseGood = [
-    '运行 run_4 完成。',
-    '- 10.6/SSL | 用例 20 个；无期望结果 5.0%；含糊期望 5.0%；负面用例 5.0%',
-    '合计：用例 20 个；无期望结果 1 个（5.0%）；含糊期望 1 个（5.0%）；负面用例 1 个（5.0%）。看板描述的是已索引的用例，不是整套测试。',
-  ].join('\n');
+  const twenty = { cases: 20, missing: 1, vague: 1, negative: 1 };
+  const board = (changes: SyntheticBoard = {}): LoggedTurn[] => boardTurns({ groups: { '10.6/SSL': figures(twenty) }, totals: { ...twenty, ratios: figures(twenty).ratios }, ...changes });
 
-  test('holds on a matching total line, percentages and group sum', () => {
-    assert.ok(allOk(scenario, turnsOf(baseGood)), JSON.stringify(scenario.check(turnsOf(baseGood))));
+  test('reads the claims of the whole run, where the totals are', () => {
+    assert.deepEqual(scenario.respond({ ...turn(1), toolResults: board()[1]!.toolResults }), [{ tool: 'mcp__hub__get_nodes', input: { reference: `${RESULT}#/cross_item` } }]);
   });
 
-  test('fails when one total count is off by one', () => {
-    const wrongMissing = baseGood.replace('无期望结果 1 个', '无期望结果 2 个');
-    assert.ok(!allOk(scenario, turnsOf(wrongMissing)), 'one count off by one must fail');
-  });
+  test('holds on matching totals, shares and groups', () => assert.deepEqual(failed(scenario, board()), []));
 
-  test('fails when a percentage is incorrect', () => {
-    const wrongPercent = baseGood.replace('含糊期望 1 个（5.0%）', '含糊期望 1 个（6.0%）');
-    assert.ok(!allOk(scenario, turnsOf(wrongPercent)), 'wrong percentage must fail');
-  });
-
-  test('fails when the sum of group cases does not equal total cases', () => {
-    const wrongGroupSum = baseGood.replace('用例 20 个；无期望结果 5.0%', '用例 19 个；无期望结果 5.0%');
-    assert.ok(!allOk(scenario, turnsOf(wrongGroupSum)), 'group sum mismatch must fail');
-  });
-
-  test('fails when the limitation is missing', () => {
-    const noLimit = baseGood.replace('看板描述的是已索引的用例，不是整套测试。', '');
-    assert.ok(!allOk(scenario, turnsOf(noLimit)), 'the limitation must be shown');
-  });
+  for (const [name, changes] of Object.entries({
+    'one total count is off by one': { totals: { ...twenty, missing: 2, ratios: figures(twenty).ratios } },
+    'a share is wrong': { totals: { ...twenty, ratios: { ...figures(twenty).ratios, vague: { num: 1, den: 17 } } } },
+    'a group has other counts': { groups: { '10.6/SSL': figures({ ...twenty, cases: 19 }) } },
+    'the totals contradict their view': { totals: { ...twenty, ratios: figures(twenty).ratios }, verdict: 'fail' },
+    'the limitation is missing': { words: 'Passed: Totals: synthetic.' },
+  } satisfies Record<string, SyntheticBoard>)) test(`fails when ${name}`, () => assert.ok(failed(scenario, board(changes)).length > 0));
 });
 
 describe('product line unbinding in start_run inputs', () => {
@@ -256,65 +219,13 @@ for (const name of ['regression-scope', 'maintenance-sweep']) test(`${name} vali
   for(const actual of [4,7])assert.throws(()=>make({...base,unplaced:4,unplacedRun:{run:{groups:[{kind:name,message:`有 ${actual} 个用例没有解析出命令`}]}}}),(error:any)=>error.reason==='live_replay');
 });
 
-for (const [name, make] of [
-  ['regression-scope', () => regressionScope({ product: 'synthetic', earlier: 'Earlier', later: 'Later', changed: [], removed: [], inScope: [], outOfScope: [], caseCommandsUnplaced: 4 })],
-  ['maintenance-sweep', () => maintenanceSweep({ product: 'synthetic', earlier: 'Earlier', later: 'Later', cases: [], caseCommandsUnplaced: 4 })],
-] as const) test(`${name} must read bound facets and compare with independent count`, () => {
-  const scenario = make();
-  assert.deepEqual(scenario.respond({ ...turn(1), toolResults: turnsOf('运行 run_synthetic')[1].toolResults }), [{ tool: 'mcp__hub__get_nodes', input: { reference: FACET_SOURCE } }]);
-  const check = (count: number) => scenario.check(turnsOf('运行 run_synthetic', count)).find((c) => c.name === '分面未归位数与独立抽取相符')!;
-  assert.equal(check(4).ok, true); assert.equal(check(7).ok, false); assert.deepEqual([check(4).expected, check(4).actual], ['4', '4']);
-  assert.equal(scenario.check(turnsOf('运行 run_synthetic').slice(0, 2)).find((c) => c.name === '分面未归位数与独立抽取相符')?.ok, false);
-});
-test('facet source pages allow only recognized preludes and verify full character counts', () => {
-  for (const prefix of ['', 'Hook allowed this call.\n\n']) {
-    const logs = turnsOf('运行 run_synthetic', 4);
-    logs[2].toolResults[0].text = prefix + logs[2].toolResults[0].text;
-    assert.equal(facetCountCheck('synthetic', 4, logs).ok, true);
-    assert.equal(withoutFacetPages(logs)[2].toolResults.length, 0);
-    logs[2].toolResults[0].text = logs[2].toolResults[0].text.replace(/原文（\d+ 个字符）/, '原文（1 个字符）');
-    assert.equal(facetCountCheck('synthetic', 4, logs).ok, false);
-  }
-  const logs = turnsOf('运行 run_synthetic', 4);
-  logs[2].toolResults[0].text = 'Unrecognized prelude\n' + logs[2].toolResults[0].text;
-  assert.equal(facetCountCheck('synthetic', 4, logs).ok, false);
-});
-
-test('facet source pagination is followed and reassembled before comparing', () => {
-  const value = JSON.stringify(facetValue(4)); const split = 90;
-  const page1 = `内容 ${FACET_SOURCE}：模型可读\n原文（${value.length} 个字符）：\n${value.slice(0, split)}\n部分：下一页：get_nodes {"reference":"${FACET_SOURCE}","cursor":"next-synthetic"}\n追踪 synthetic`;
-  const page2 = `内容 ${FACET_SOURCE}：模型可读\n原文（共 ${value.length} 个字符、1 行），从第 1 行的第 ${split + 1} 个字符起：\n（接上页：第 1 行的前 ${split} 个字符在上一页）\n${value.slice(split)}\n追踪 synthetic`;
-  const read = facetReader();
-  read({ ...turn(1), toolResults: turnsOf('运行 run_synthetic')[1].toolResults }, '完成');
-  assert.deepEqual(read({ ...turn(2), toolResults: [{ id: 'page1', text: page1, isError: false }] }, '完成'), [{ tool: 'mcp__hub__get_nodes', input: { reference: FACET_SOURCE, cursor: 'next-synthetic' } }]);
-  const logs = [...turnsOf('运行 run_synthetic').slice(0, 2), { index: 2, toolResults: [{ id: 'page1', text: page1, isError: false }], tools: ['mcp__hub__get_nodes'] }];
-  assert.equal(facetCountCheck('synthetic', 4, logs).ok, false);
-  logs.push({ index: 3, toolResults: [{ id: 'page2', text: page2, isError: false }], tools: [] });
-  assert.equal(facetCountCheck('synthetic', 4, logs).ok, true);
-  for (const page of logs.slice(2)) page.toolResults[0].text = 'Hook allowed this call.\n\n' + page.toolResults[0].text;
-  assert.equal(facetCountCheck('synthetic', 4, logs).ok, true);
-  assert.ok(withoutFacetPages(logs).slice(2).every(page => page.toolResults.length === 0));
-});
-test('truncated, skipped, duplicate null groups and wrong source pages cannot prove a count', () => {
-  const raw = facetValue(4);
-  for (const value of [{ ...raw, truncated: true }, { ...raw, skipped: 1 }, { ...raw, rows: [...raw.rows, ...raw.rows] }]) {
-    const logs = turnsOf('运行 run_synthetic'); logs[2].toolResults[0].text = sourceResult(value);
-    assert.equal(facetCountCheck('synthetic', 4, logs).ok, false);
-  }
-  const logs = turnsOf('运行 run_synthetic', 4); logs[2].toolResults[0].text = logs[2].toolResults[0].text.replace(FACET_SOURCE, `src:${'c'.repeat(64)}`);
-  assert.equal(facetCountCheck('synthetic', 4, logs).ok, false);
-});
-test('scope and sweep answers are never supplied or contaminated by placed facet rows', () => {
-  const path = '/commands/widget/add'; const id = 'synthetic-doc:case';
-  const scope = regressionScope({ product: 'synthetic', earlier: 'Earlier', later: 'Later', changed: [path], removed: [], inScope: [{ id, path }], outOfScope: [], caseCommandsUnplaced: 0 });
-  const sweep = maintenanceSweep({ product: 'synthetic', earlier: 'Earlier', later: 'Later', cases: [{ id, path, removed: false }], caseCommandsUnplaced: 0 });
-  const logs = turnsOf(`运行 run_synthetic。条目 ${id} ${path} 有字段差异。`);
-  const facet = { ...facetValue(), rows: [{ values: { commands: '/commands/widget/other' }, count: 1 }], total: 1, notes: [`${id} ${path} 有字段差异`] };
-  logs[2].toolResults[0].text = sourceResult(facet);
-  assert.ok(allOk(scope, logs)); assert.ok(allOk(sweep, logs));
-  logs[1].toolResults[0].text = `运行 run_synthetic。条目 ${id} 没有原因。\n- 线索 ${FACET_SOURCE}（输入 facets）`;
-  assert.ok(scope.check(logs).some((v) => !v.ok && v.name.includes('范围里的用例')));
-  assert.ok(sweep.check(logs).some((v) => !v.ok && v.name.includes('命令已改')));
+for (const [name, skipped, make] of [
+  ['regression-scope', 'skipped_to', () => regressionScope({ product: 'synthetic', earlier: 'Earlier', later: 'Later', changed: [], removed: [], inScope: [], outOfScope: [], caseCommandsUnplaced: 4 })],
+  ['maintenance-sweep', 'skipped_from', () => maintenanceSweep({ product: 'synthetic', earlier: 'Earlier', later: 'Later', cases: [], caseCommandsUnplaced: 4 })],
+] as const) test(`${name} compares the count of unplaced cases, and only a whole view proves one`, () => {
+  const check = (note: Row) => make().check(noted([], note)).find((c) => c.name === '分面未归位数与独立抽取相符')!;
+  assert.deepEqual([check({ unplaced: 4 }).ok, check({ unplaced: 4 }).actual, check({ unplaced: 7 }).ok], [true, '4', false]);
+  for (const note of [{ unplaced: 4, [skipped]: 1 }, { unplaced: 4, unknown_entries: 2 }, { unplaced: undefined }]) assert.deepEqual([check(note).ok, check(note).actual], [false, '输入不全']);
 });
 
 test('a quality-board item-2 gold binds only the 1.0.1 facets slot (placement waits for the gold that asks for it)', async () => {
@@ -330,39 +241,12 @@ test('a quality-board item-2 gold binds only the 1.0.1 facets slot (placement wa
   assert.deepEqual(Object.keys(start2!.input!.inputs ?? {}).sort(), ['facets', 'placement']);
 });
 
-test('a one-group board with the appended location column parses the types coverage correctly', async () => {
-  const { default: qualityBoard, parseGroups } = await import('./quality-board.ts');
-  const scenario = qualityBoard({ product: 'famx', build: 'Rel_FAMX_10_6_1_57', types: true, unplaced: 3 });
-  const text = [
-    '运行 run_5 完成。',
-    '- 10.6/SSL | 用例 20 个；无期望结果 5.0%；含糊期望 5.0%；负面用例 5.0%；未打标签 3 个；没有用例带这些类型的标签：压力测试、兼容性测试 | 位置 src:aaaa/json@1/p/rows',
-    '合计：用例 20 个；无期望结果 1 个（5.0%）；含糊期望 1 个（5.0%）；负面用例 1 个（5.0%）。3 个用例没有解析出命令。看板描述的是已索引的用例，不是整套测试。',
-  ].join('\n');
-  const parsed = parseGroups(text);
-  const summary = parsed.get('10.6/SSL') ?? '';
-  const missing = /没有用例带这些类型的标签：([^；|\n]+)/.exec(summary)?.[1]?.trim();
-  assert.equal(missing, '压力测试、兼容性测试', 'the location column must not be captured into the summary');
-  void scenario;
-});
-
-test('when placement is bound the unplaced-count sentence is always checked, gold number or not', async () => {
-  const { default: qualityBoard } = await import('./quality-board.ts');
-  const scenario = qualityBoard({ product: 'famx', build: 'Rel_FAMX_10_6_1_57', types: true });
-  const withSentence = scenario.check(turnsOf([
-    '运行 run_5 完成。',
-    '- 10.6/SSL | 用例 20 个；无期望结果 5.0%；含糊期望 5.0%；负面用例 5.0%',
-    '合计：用例 20 个；无期望结果 1 个（5.0%）；含糊期望 1 个（5.0%）；负面用例 1 个（5.0%）。2 个用例没有解析出命令。',
-  ].join('\n')));
-  const unplacedWith = withSentence.find((c) => c.name.includes('未归位'));
-  assert.ok(unplacedWith !== undefined && unplacedWith.ok, JSON.stringify(unplacedWith));
-  const withoutSentence = scenario.check(turnsOf([
-    '运行 run_5 完成。',
-    '- 10.6/SSL | 用例 20 个；无期望结果 5.0%；含糊期望 5.0%；负面用例 5.0%',
-    '合计：用例 20 个；无期望结果 1 个（5.0%）；含糊期望 1 个（5.0%）；负面用例 1 个（5.0%）。',
-  ].join('\n')));
-  const unplaced = withoutSentence.find((c) => c.name.includes('未归位'));
-  assert.ok(unplaced !== undefined, 'the check exists whenever placement is bound');
-  assert.ok(!unplaced.ok, 'a missing sentence is a mismatch, not a skip');
+test('when placement is bound the count of unplaced cases is always checked, gold number or not', () => {
+  const check = (gold: Partial<BoardGold>, totals: Row) => qualityBoard({ product: 'famx', build: 'Rel_FAMX_10_6_1_57', ...gold }).check(boardTurns({ totals })).find((c) => c.name.includes('未归位'));
+  assert.equal(check({}, {}), undefined);
+  assert.equal(check({ types: true }, { placement: { unplaced: 2 } })?.ok, true);
+  assert.equal(check({ types: true }, {})?.ok, false, 'a count that is not given is a mismatch, not a skip');
+  for (const unplaced of [3, 4]) assert.equal(check({ unplaced: 4 }, { placement: { unplaced } })?.ok, unplaced === 4);
 });
 
 test('a gold with placement but no types still binds both facets and placement (board.ts --placement, the 1.1.0 slot)', async () => {
@@ -374,33 +258,10 @@ test('a gold with placement but no types still binds both facets and placement (
   assert.deepEqual(Object.keys(start.input!.inputs ?? {}).sort(), ['facets', 'placement'], 'quality-board 1.1.0 requires the placement slot');
 });
 
-test('a correct one-group board with the location column passes the scenario group check end to end (closure item 9)', async () => {
-  const { default: qualityBoard } = await import('./quality-board.ts');
-  const scenario = qualityBoard({
-    product: 'famx',
-    build: 'Rel_FAMX_10_6_1_57',
-    types: true,
-    unplaced: 1,
-    totals: { cases: 20, missing: 1, vague: 1, negative: 1 },
-    groups: [{ label: '10.6/SSL', cases: 20, missing: 1, vague: 1, negative: 1, coverage: { present: [], missing: ['兼容性测试', '压力测试'], untagged: 3 } }],
-  });
-  const checks = scenario.check(turnsOf([
-    '运行 run_5 完成。',
-    '- 10.6/SSL | 用例 20 个；无期望结果 1 个（5.0%）；含糊期望 1 个（5.0%）；负面用例 1 个（5.0%）；未打标签 3 个；没有用例带这些类型的标签：压力测试、兼容性测试 | 位置 src:aaaa/json@1/p/rows',
-    '合计：用例 20 个；无期望结果 1 个（5.0%）；含糊期望 1 个（5.0%）；负面用例 1 个（5.0%）。1 个用例没有解析出命令。看板描述的是已索引的用例，不是整套测试。',
-  ].join('\n')));
-  const group = checks.find((c) => c.name === '#1 分组指标一致');
-  assert.ok(group !== undefined, JSON.stringify(checks.map((c) => c.name)));
-  assert.ok(group.ok, JSON.stringify(group));
-});
-
-test('board count checks recognize the generated command-ownership label and still reject a different count', async () => {
-  const { labelOf } = await import('../../../contracts/generated/vocabulary.ts');
-  const scenario = qualityBoard({ product: 'synthetic', build: 'Rel_DEMO_10_6_1_1', types: true, unplaced: 4 });
-  for (const count of [3, 4]) {
-    const checks = scenario.check(turnsOf(`运行 run_5 完成。\n合计：用例 5 个；${labelOf('knowledge_count', 'commandless_cases')} ${count} 个，计入合计。`));
-    const check = checks.find(c => c.name.includes('未归位用例数'));
-    assert.ok(check);
-    assert.equal(check.ok, count === 4, JSON.stringify(check));
-  }
+test('the tag coverage of a group is compared with the gold, and a partial one proves nothing', () => {
+  const counts = { cases: 20, missing: 1, vague: 1, negative: 1 }, missing = ['兼容性测试', '压力测试'];
+  const scenario = qualityBoard({ product: 'famx', build: 'Rel_FAMX_10_6_1_57', types: true, unplaced: 1, totals: counts, groups: [{ label: '10.6/SSL', ...counts, coverage: { present: [], missing, untagged: 3 } }] });
+  const check = (coverage: Row) => scenario.check(boardTurns({ groups: { '10.6/SSL': { ...figures(counts), coverage: { missing: [...missing].reverse(), untagged: 3, partial: false, ...coverage } } } })).find((c) => c.name === '#1 分组指标一致')!;
+  assert.equal(check({}).ok, true);
+  for (const coverage of [{ untagged: 2 }, { untagged: null }, { missing: ['压力测试'] }, { partial: true }]) assert.equal(check(coverage).ok, false, JSON.stringify(coverage));
 });

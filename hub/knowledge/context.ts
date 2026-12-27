@@ -35,7 +35,7 @@ export interface KnowledgeLimits {
   /** Largest statement of an entry in bytes (default 1 MiB) and its data as canonical JSON (default 4 MiB). */
   maxStatementBytes: number;
   maxDataBytes: number;
-  /** External objects of the list slots of one production read at the same time (default 4). */
+  /** External objects of the list slots of one production, or of the directory walk that lists them, read at the same time (default 4). */
   listReadConcurrency: number;
   /** A list source the knowledge package stored at most this many seconds ago is used again without a new read (default 86400; 0 reads every one again). */
   listMaxAgeSeconds: number;

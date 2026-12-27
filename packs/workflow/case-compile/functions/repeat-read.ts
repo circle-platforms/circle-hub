@@ -12,7 +12,7 @@ import type { VerifiedScope } from './partition-route.ts';
 import { deviceCommandLines, planCommands } from './plan-commands.ts';
 import { allowedCall, type AllowedCall, type RuntimeProfile } from './profile.ts';
 import { repeatWords } from './repeat-log.ts';
-import { commandParameter, repeatMethods, type Range } from './repeat-method.ts';
+import { commandParameter, repeatMethods, type Range, type RepeatMethod } from './repeat-method.ts';
 import { runtimeMethod, sourceDocument, type RuntimeContract } from './runtime-contract.ts';
 import type { PlanExpect, PlanSlots, PlanStep } from './slots.ts';
 import { isRecord } from './text.ts';
@@ -52,6 +52,12 @@ export function waitNumbers(checks: readonly Wanted[]): Array<number | null> {
   const seen: string[] = [];
   return checks.map((check) => { if ((check.operator ?? check.op) === 'not_found') return null; const pattern = waitedFor(check, (check.operator ?? check.op) === 'abs_found'); if (!seen.includes(pattern)) seen.push(pattern); return seen.indexOf(pattern) + 1; });
 }
+/** Whether the executor of the run sends a command again through this method, in the number and with the pauses that the program gives, where each read may take so many seconds. An executor that was certified method by method takes no other. */
+function sendsAgain(contract: RuntimeContract, profile: RuntimeProfile, method: RepeatMethod, seconds: number): boolean {
+  if (repeatCall(profile, method.object, method.method) === null || !holds(method.times, TIMES) || !holds(method.pause, PAUSE) || !holds(method.timeout, seconds) || (TIMES - 1) * PAUSE > method.seconds) return false;
+  const [command, until] = runtimeMethod(contract, method.object, method.method)!.parameters, certified = profile.certification?.methods.find((one) => one.object === method.object && one.method === method.method);
+  return !profile.certification || certified !== undefined && [command!.name, until!.name, 'by', 'times', 'pause', 'timeout'].every((name) => certified.parameters[name] !== undefined);
+}
 /** The call that reads again, where the step may be read again by all that the plan and the contract say. Whether its command only reads is not looked at here. */
 function readAgain(contract: RuntimeContract, profile: RuntimeProfile, slots: PlanSlots, index: number): { row: PlanStep; pointer: string } | null {
   const step = slots.steps[index]!, method = repeatMethods(contract).find((one) => one.object === step.object && one.by.includes(step.method) && repeatCall(profile, one.object, one.method) !== null), command = method && commandParameter(contract, step.object, step.method);
@@ -66,11 +72,10 @@ function readAgain(contract: RuntimeContract, profile: RuntimeProfile, slots: Pl
   if (typeof line?.value !== 'string' || timeout === null || Object.keys(others).length || context !== undefined && !again.parameters.some((one) => one.name === 'context')) return null;
   // Each output begins with the echo of the command, where a text of the command stands in the first read already. Where a cell is put into the command, the runner takes braces in the command alone.
   if (!commandEchoIsolated(contract, step.object, step.method) && patterns.some((one) => new RegExp(one).test(line.value as string)) || step.input_register !== undefined && patterns.some((one) => /[{}]/.test(one))) return null;
-  if (!holds(method.times, TIMES) || !holds(method.pause, PAUSE) || !holds(method.timeout, seconds) || (TIMES - 1) * PAUSE > method.seconds) return null;
+  if (!sendsAgain(contract, profile, method, seconds)) return null;
   const row: PlanStep = { ...step, method: method.method, args: [line.value, ...new Set(patterns)], keywords: { ...(context === undefined ? {} : { context }), by: step.method, times: TIMES, pause: PAUSE, timeout: seconds }, description: `${step.description ?? ''}${repeatWords(TIMES, PAUSE)}` };
-  // An executor that was certified method by method takes no other.
   const certified = profile.certification?.methods.find((one) => one.object === row.object && one.method === row.method);
-  if (profile.certification && (!certified || [again.parameters[0]!.name, again.parameters[1]!.name, ...Object.keys(row.keywords)].some((name) => certified.parameters[name] === undefined) || context !== undefined && certified.contexts[context] === undefined)) return null;
+  if (certified && context !== undefined && (certified.parameters.context === undefined || certified.contexts[context] === undefined)) return null;
   try { if (encodeG(row, { keywordNames: again.parameters.map((one) => one.name) }).length > FORMAT.max_cell_chars) return null; } catch (error) { if (error instanceof GSyntaxError) return null; throw error; }
   return { row, pointer: line.pointer };
 }
@@ -86,6 +91,18 @@ export function repeatedReads(contract: RuntimeContract, profile: RuntimeProfile
     if (path !== undefined && !answers.has(index) && policy.read_only.some((prefix) => within(path, prefix))) found.set(index, row);
   }
   return found;
+}
+/** The methods by which a command to a device is read again in this run. seconds: the longest timeout with which one is. echoes: its output begins with the command itself. */
+export interface ReadAgain { object: string; method: string; seconds: number; echoes: boolean }
+export function readAgainBy(contract: RuntimeContract, profile: RuntimeProfile): ReadAgain[] {
+  return repeatMethods(contract).filter((one) => sendsAgain(contract, profile, one, LEAST_TIMEOUT)).flatMap((one) => one.by.filter((name) => commandParameter(contract, one.object, name)?.role === 'device_cli').map((method) => ({ object: one.object, method, seconds: one.timeout[1], echoes: !commandEchoIsolated(contract, one.object, method) })));
+}
+/** The same as a rule, for whoever writes a plan: a step behind such a read runs later than the plan has it, and only the auditor was told. `open`: whether this case can make a call. Null where the executor of this run reads nothing again for it. */
+export function readAgainRule(methods: readonly ReadAgain[], open: (object: string, method: string) => boolean = () => true): string | null {
+  const own = methods.filter((one) => open(one.object, one.method)), objects = Map.groupBy([...Map.groupBy(own, (one) => one.object)], ([, rows]) => rows.map((one) => one.method).join(', ')), limits = [...new Set(own.map((one) => one.seconds))].sort((a, b) => a - b);
+  if (!own.length) return null;
+  const by = [...objects].map(([names, rows]) => `${rows.map(([object]) => object).join(', ')}: ${names}`).join('; '), above = limits.length === 1 ? `above ${limits[0]} s` : `above the most of its object (${[...new Set(own.map((one) => `${one.object}: ${one.seconds} s`))].join(', ')})`;
+  return `a device command that only reads, sent with one of these methods (${by}) and with a check that looks for something in its output, is sent until one output has every text that its checks look for, at most ${TIMES} times with ${PAUSE} s between two reads. The checks see that output, or the last one. Where the texts do not come, the next step begins ${(TIMES - 1) * PAUSE} s later, and by as much more as the reads take. A command is sent once where its checks only want a text to be absent, where its timeout is ${above}, where a later step uses its output${own.some((one) => one.echoes) ? ', and where what a check looks for is found in the command itself' : ''}`;
 }
 /** The same with the whole command tree of a run at hand, for a check beside the plan. */
 export function repeatedInTree(contract: RuntimeContract, profile: RuntimeProfile, slots: PlanSlots, tree: LockedTree, policy: unknown): Map<number, PlanStep> {

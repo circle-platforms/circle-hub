@@ -3,6 +3,7 @@ import type { ExecutionScope } from './execution-context.ts';
 import { AS_A_NOTE, executorFactLines } from './executor-rules.ts';
 import { FIDELITY_AUDITOR_ROLE } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
 import { PLAN_FAULT_READER } from './plan-fault.ts';
+import { SPECIFICATION_FINDER } from './specification-search.ts';
 import { dirname, join } from 'node:path';
 import { CallFailure, wrapProseLine } from './text.ts';
 import { renderRecomposeTask, type RecomposeTask } from './recompose-task.ts';
@@ -15,8 +16,8 @@ import {
   type StreakAnalysis,
 } from './rework-history.ts';
 
-export type SubagentRoleKey = 'recompose' | 'plan' | 'fidelity' | 'attribute' | 'fault';
-export type SubagentCliRole = 'recompose' | 'write' | 'fidelity' | 'attribution' | 'plan-fault';
+export type SubagentRoleKey = 'recompose' | 'plan' | 'fidelity' | 'attribute' | 'fault' | 'specification';
+export type SubagentCliRole = 'recompose' | 'write' | 'fidelity' | 'attribution' | 'plan-fault' | 'specification';
 
 export const PACK_ID = 'case-compile';
 
@@ -114,7 +115,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
     localCheck: { script: 'check-record.ts', withBrief: false, skill: 'recompose', more: '--new yes' },
     maxTurns: 80,
     localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools', forms: 'commands' },
-    tools: ['read_file', 'write_file', 'edit_file', 'grep', 'execute'],
+    tools: ['read_file', 'write_file', 'edit_file', 'ls', 'grep', 'execute'],
     forbiddenTools: [],
     // The page lies beside the check of the record, in the skill that is installed: the two are published together, so that neither is read with another version of the other.
     referenceFiles: [{ label: 'Page on the record', relPath: 'tools/record-file.md', skill: 'recompose' }],
@@ -131,7 +132,7 @@ In \`knowledge/\` and in the answers of the look-up a line \`· Ref tree:...\` s
   {
     key: 'plan',
     cliRole: 'write',
-    maxTurns: 100,
+    maxTurns: 150,
     localCheck: { script: 'check-plan.ts', withBrief: false },
     localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools' },
     stageLabel: '脚本编写',
@@ -159,7 +160,7 @@ In \`knowledge/\` and in the answers of the look-up a line \`· Ref tree:...\` s
 2. An expected result can name several things. Each one that it names in words of its own, including that something does not happen, has a check that fails when the device does otherwise. Where a step is done several times or in several ways, every answer in which it has to show has that check. An audit looks for these checks, and for the author's conditions in the commands of the plan.
 3. The value that a check looks for comes from the author, the manual, the specification or the plan's own commands. The words around it can be those that a device printed in a run that the task names. Where no source has them they are your judgment, and \`check-plan.ts\` takes them with a \`rationale\`. Only a number that no source settles, such as an age, is checked by a range, and plainly wrong numbers lie outside it.
 4. What the steps need and the author does not say is set up before them: the conditions in the task, and what the manual of this build asks for. Where the case is about something that is missing, it stays missing.
-5. A device command that neither the author nor the recomposition asks for names the place in the manual that does: \`precondition_locator\` on a step, \`block_context.preconditions\` for a block.
+5. A device command that neither the author nor the recomposition asks for names the place in the manual or in a specification that does: \`precondition_locator\` on a step, \`block_context.preconditions\` for a block.
 6. The last steps remove what shell commands leave on a test host, processes and files. The executor ends what the scripts of the plan started and removes their folder.
 7. \`text\`, \`description\`, \`rationale\` and \`purpose\` are for the people who read the workbook. Each that you write is one short Chinese sentence, without ids of runs or references.
 
@@ -204,6 +205,15 @@ In \`knowledge/\` and in the answers of the look-up a line \`· Ref tree:...\` s
     forbiddenTools: ['execute', 'question', 'task', 'Hub MCP', 'test-bed'],
     stageLabel: '自动化用例复核',
     stageName: 'plan check',
+    referenceFiles: [],
+  },
+  {
+    key: 'specification',
+    cliRole: 'specification',
+    ...SPECIFICATION_FINDER,
+    forbiddenTools: ['read_file', 'ls', 'execute', 'question', 'task', 'Hub MCP', 'test-bed'],
+    stageLabel: '找规格书',
+    stageName: 'search for specifications',
     referenceFiles: [],
   },
 ];

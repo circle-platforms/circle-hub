@@ -39,6 +39,8 @@ export function runStop(value:unknown,d:ExecutorDefinition,items:readonly string
  const log=d.result.log?at(placed[last],d.result.log):undefined;
  return {last:items[last],closed:d.result.closing_marker&&filled(log)?(log as string).includes(d.result.closing_marker):null,unreached:items.slice(last+1)};
 }
+// The report is read only after the target said that the job ended, and again for a while where it is not complete (report-read.ts).
+const ENDED='执行已结束，报告在补读时限内仍不完整：管理员可再 job resume 一次，读到的仍是同一份就不会再有新内容；按本条已有的日志和会话找出执行没有写完报告的原因，处理后另开一次测试执行，不重新提交这次测试执行';
 const RESUME='按该指针对照已保存原件：原件未齐时稍后 job resume；原件已齐时修正执行器 result 相对指针或完全相等映射后 job resume；不重新提交';
 function downWords(down:DeviceDown,d:ExecutorDefinition,id:string,foundCount:number):{missing_fact:string;next_action:string}{
  const atTime=toolLocalMinute(down.since);
@@ -82,7 +84,7 @@ export function reportOutcome(value:unknown,d:ExecutorDefinition,id:string,stop:
    check=make('result.item_outcome',pointer,d.result.item_outcome,raw);
   }else{
    const said=stop?stopWords(stop,d,id,deviceDown):deviceDown?downWords(deviceDown,d,id,found.length):null;
-   check=make('result.complete',d.result.complete,d.result.complete,at(value,d.result.complete),said?.missing_fact??`结果完整字段 ${d.result.complete} 尚不为 true，缺完整报告`,said?.next_action);
+   check=make('result.complete',d.result.complete,d.result.complete,at(value,d.result.complete),said?.missing_fact??`结果完整字段 ${d.result.complete} 尚不为 true，缺完整报告`,said?.next_action??ENDED);
   }
  }
  else if(!Array.isArray(rows))check=make('result.items',d.result.items,d.result.items,rows,`结果条目字段 ${d.result.items} 缺失或不是数组`);

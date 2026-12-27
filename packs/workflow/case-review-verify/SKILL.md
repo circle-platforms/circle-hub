@@ -15,7 +15,7 @@ You are the verifier (review-verifier). Check another reviewer's first pass. Con
 - `inputs.draft` may be omitted. With `predecessor`, the Hub binds the accepted result and says so. An explicit value is the `rec:<摘要>` from the first review's submit_result, with no # pointer. The Hub checks that value and does not replace it. That run must be readable by you.
 - `predecessor` is required. Without it the Hub refuses the start. A first review shared with you under the current grant is allowed; an unshared or withdrawn one is refused in the same shape. Build and parameters (stories, bugs, id_ranges, case_rule, and the rest) stay as the first review froze them. To compare one build, put build and version on start_run, not in parameters. The Hub rebinds the same expected sources. Strategy and history are clues. The Hub carries the expected entries and the recognition parameters. An old first review with no snapshot is redone on the current version.
 
-Items are the first review's items. Each row summarizes that case's findings (code/rank). The full findings are `draft_findings` on the run record, each with `reference` (`rec:`), code, rank, text, location and quotations. Read `#/items/<序号>/fields` with `get_nodes` (the record reference is on the “完整的槽位模式” line), or `resolve_reference` on each finding. `draft_level` is the first review's level.
+Items are the first review's items. Each row summarizes that case's findings (code/rank). The full findings are `draft_findings` on the run record, each with `reference` (`rec:`), code, rank, text, location and quotations. Read `#/items/<序号>/fields` with `get_nodes` (the record reference is `record` in the start answer), or `resolve_reference` on each finding. `draft_level` is the first review's level.
 
 ## 2. Steps
 
@@ -40,7 +40,7 @@ The Hub checks that the conclusion matches the dispositions. A mismatch is retur
 
 ## 4. Blocks and the report
 
-The last step opens case-review-report. 不分块也 opens it (one verifications row). Each block is its own first review and verification. The report binds the same target. The Hub takes the worst block and lays the table out by original case. The first reviewer pastes the table 原样 and writes a short note, without transcribing each finding or adding a suggestion. See that pack's SKILL. A receipt that is still unfinished is completed from its missing fact and next step. It is not a finished report.
+The last step opens case-review-report, also when the map was not split (one verifications row). Each block is its own first review and verification. The report binds the same target. The Hub takes the worst block and lays the table out by original case. The first reviewer pastes the table as it stands and writes a short note, without transcribing each finding or adding a suggestion. See that pack's SKILL. A receipt that is still unfinished is completed from its missing fact and next step. It is not a finished report.
 
 ## 5. Submission shape
 

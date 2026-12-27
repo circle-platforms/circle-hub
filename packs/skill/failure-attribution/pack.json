@@ -42,6 +42,11 @@
       "size": 322
     },
     {
+      "path": "tables/english.json",
+      "sha256": "f3a7105f3514e1cdfede3d09ec804eef946e17670c183abe3bbef5744febaab6",
+      "size": 533
+    },
+    {
       "path": "tables/failure-analysis.input.schema.json",
       "sha256": "576704f804f9d194a83ddb96710e648864128a431359e3dd7819b2fbb21e61d3",
       "size": 792

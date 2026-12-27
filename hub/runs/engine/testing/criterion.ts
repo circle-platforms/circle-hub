@@ -1,4 +1,5 @@
 // Shared synthetic W10 fixture: generic source bindings, no product line, device or model service.
+import '../../../testing/own-folder.ts';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';

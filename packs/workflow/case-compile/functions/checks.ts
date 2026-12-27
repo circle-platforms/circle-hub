@@ -34,7 +34,7 @@ import { readonlyLinuxRefusal } from './readonly-linux.ts';
 import {identityOf} from './typed-contract.ts';
 import { replacedQuote } from './addresses.ts';
 import { citedCriterion, type FrozenItemCriterion } from './subject.ts';
-import { authorPath, authorStepCoverage, fidelityBrief, fidelityScope, fidelityProblems, fidelityState, isAdvice, uncoveredAuthorStep, type FidelityScope } from './fidelity.ts';
+import { authorPath, authorStepCoverage, fidelityBrief, fidelityScope, fidelityProblems, fidelityState, isAdvice, stepPlaces, uncoveredAuthorStep, type FidelityScope } from './fidelity.ts';
 interface CheckSubject {
   path?: string[];
   branch_notes?: unknown;
@@ -155,10 +155,10 @@ function runnerCleanupText(contract: RuntimeContract, covered: readonly RunnerCo
   return `；其中 ${covered.length} 条配置命令由执行器自己清理，不要求逆命令（规则 ${c.source}@${c.sha256.slice(0, 12)}：自第 2 条用例开始前及整本关闭连接时，按清配对象（${c.objects.join('、')}）上发出的配置命令行逐条比前缀、第一条命中即用${tailText}${beforeText}；${pinned}）：${listed}${covered.length > 5 ? ` 等 ${covered.length} 条` : ''}`;
 }
 /** The commands that the product gives no undo for, each with the one that the plan gives. That it really undoes the command is not known here, and is not said to be. */
-export function undosOfPlanText(rows: readonly UndoOfPlan[]): string {
-  if (!rows.length) return '';
-  const listed = rows.slice(0, 5).map(({ object, line, undo }) => `${object} 的“${line}”用“${undo}”`).join('；');
-  return `；产品没有给出 ${rows.length} 条配置命令的撤销命令，用的是自动化用例自己给出的，程序没有检查它是否真的撤销了这条配置：${listed}${rows.length > 5 ? ` 等 ${rows.length} 条` : ''}`;
+export function undosOfPlanText(all: readonly UndoOfPlan[]): string {
+  const rows = all.filter((row) => row.made_on === undefined), peers = all.filter((row) => row.made_on !== undefined), more = (n: number): string => (n > 5 ? ` 等 ${n} 条` : '');
+  return (rows.length ? `；产品没有给出 ${rows.length} 条配置命令的撤销命令，用的是自动化用例自己给出的，程序没有检查它是否真的撤销了这条配置：${rows.slice(0, 5).map(({ object, line, undo }) => `${object} 的“${line}”用“${undo}”`).join('；')}${more(rows.length)}` : '')
+    + (peers.length ? `；${peers.length} 条撤销命令收回的是自动化用例在另一台设备上建立或设置的，程序没有检查这台设备上有没有：${peers.slice(0, 5).map(({ object, line, undo, made_on }) => `${object} 的“${undo}”（“${line}”是在 ${made_on} 上执行的）`).join('；')}${more(peers.length)}` : '');
 }
 /** How device commands are authorised (decision 114): by the locked command tree except the declared destructive commands. */
 function destructiveText(contract: RuntimeContract): string {
@@ -201,8 +201,9 @@ function contractShape(s: CheckSubject): Outcome[] {
     }
     if(out.length===beforeStep)try { encodeG(step,gOptions(step.object,step.method,s.contract!,s.profile!)); } catch(error) { if(error instanceof GSyntaxError)out.push(refute(s,'param_value',`G 写法 ${error.rule}：${error.message}；修正该步骤后自动重核`,`column G cannot take this call (${error.rule}): ${error.english}; the step is checked again when it is corrected`,at+'/G')); else throw error; }
   }
-  const cleanup = s.contract!.cleanup;
-  return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用的执行器规则，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已检查；单格实际值在测试执行时取得':'参数角色、签名和值规则均已检查'}${runnerCleanupText(s.contract!, covered)}${undosOfPlanText(undosOfPlan)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(undosOfPlan.length ? { undos_of_plan: undosOfPlan } : {}), ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
+  // The report names those of the first kind for a command without an undo of the product (undosOf of delivery.ts).
+  const cleanup = s.contract!.cleanup, own = undosOfPlan.filter((row) => row.made_on === undefined);
+  return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用的执行器规则，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已检查；单格实际值在测试执行时取得':'参数角色、签名和值规则均已检查'}${runnerCleanupText(s.contract!, covered)}${undosOfPlanText(undosOfPlan)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(own.length ? { undos_of_plan: own } : {}), ...(own.length < undosOfPlan.length ? { undos_elsewhere: undosOfPlan.filter((row) => row.made_on !== undefined) } : {}), ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
 }
 const ONE_TO_ONE = 'a replacement has to map one address to one address of the same declared family, by their numeric values';
 const UNREACHABLE = 'the environment cannot be reached, and this workbook will not run its test.', BLIND = 'The address is on a blind segment, one without a trigger device';
@@ -456,8 +457,9 @@ function expectedSources(s: CheckSubject): Outcome[] {
         configurationSources??=configuredExpectedSources(s.contract!,s.profile!,slots,s.command_catalog,requiredFor(s,slots));
         if(configurationSources.problems.length)for(const problem of configurationSources.problems)out.push(problem.verdict==='inconc'?missing(problem.message,problem.english):refute(s,'expect_not_in_quote',problem.message,problem.english,`${pointer}/text`));
         else {
-          // What was removed on one device says nothing of another that never showed that it had it: the peer of a pair passed so where nothing had ever been synchronised to it.
-          const reader=(after:number)=>slots.steps[after-1]?.object,seenThere=(source:{configured:number;inverse:number})=>slots.expects.some(other=>other.op!=='not_found'&&other.text===expect.text&&reader(other.after)===reader(expect.after)&&other.after-1>source.configured&&other.after-1<source.inverse);
+          // What was removed on one device says nothing of another that never showed that it had it: the peer of a pair passed so where nothing had ever been synchronised to it. Nor does it where a command of the plan gave that device the name itself and
+          // still has it there: the first look had found that one.
+          const reader=(after:number)=>slots.steps[after-1]?.object,seenThere=(source:{configured:number;inverse:number;until_on?:Record<string,number>})=>!(expect.after-1>=(source.until_on?.[reader(expect.after)??'']??Infinity))&&slots.expects.some(other=>other.op!=='not_found'&&other.text===expect.text&&reader(other.after)===reader(expect.after)&&other.after-1>source.configured&&other.after-1<source.inverse);
           const sources=configurationSources.sources.filter(source=>(source.object===reader(expect.after)||seenThere(source))&&source.literals.includes(expect.text)&&source.inverse<expect.after-1&&(source.until===undefined||expect.after-1<source.until));
           const source=sources.find(source=>source.direction_known)??sources[0];
           if(source&&!source.direction_known)out.push(missing('产品撤销命令声明不能确定唯一配置方向；下一步：资料维护者明确有向撤销命令声明，或保留原始预期结果的字面片段','the undo declaration of the product does not settle which of the two commands configures. Next: the maintainer of the source declares the direction of the undo, or the check keeps a verbatim piece of the original expected result'));
@@ -541,6 +543,6 @@ export function checkScenarioFidelity(input: unknown): Outcome[] {
   const judged = fidelityProblems(brief, fidelity), refused = judged.problems.filter((p) => !isAdvice(p));
   if (refused.length) return refused.map((p) => refute(s, p.code, p.message, null, p.pointer));
   const against = judged.rows.filter((row) => row.verdict !== 'preserved'), of = `判断针对这份自动化用例的简报 ${brief.brief_sha256.slice(0, 12)}…；审核由客户端新开的会话做出，Hub 只检查格式和简报摘要`;
-  return [support(s, against.length ? `测试步骤 ${judged.rows.length} 条原句由审核逐条判断，对其中 ${against.length} 条提了意见（测试步骤 ${against.map((row) => row.n).join('、')}）；审核只提意见，不拒绝自动化用例；${of}` : `测试步骤 ${judged.rows.length} 条原句逐条判为保留，${of}`,
+  return [support(s, against.length ? `测试步骤 ${judged.rows.length} 条原句由审核逐条判断，对其中 ${against.length} 条提了意见（测试步骤 ${against.map((row) => stepPlaces(judged.rows.map(({ n }) => n))(row.n)).join('、')}）；审核只提意见，不拒绝自动化用例；${of}` : `测试步骤 ${judged.rows.length} 条原句逐条判为保留，${of}`,
     { brief_sha256: brief.brief_sha256, steps: judged.rows, disclosure: (fidelity as { disclosure: string }).disclosure, ...(against.length ? { audit_advice: against.map(({ n, verdict, rationale }) => ({ n, verdict, rationale })) } : {}) })];
 }

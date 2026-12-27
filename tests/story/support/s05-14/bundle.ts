@@ -8,7 +8,7 @@
 // module of a skill pack (as case-compile embeds its skills) and takes the results of another workflow (a test environment
 // pack) as one of its inputs (as it takes the results of its sub-workflows). The folders are named so that their order in the
 // file is the reverse of the order the packs have to be loaded in: the Hub, not the file, puts the needed packs first.
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writePack, type PackDescription } from '../../../../hub/runs/packs/testing/builder.ts';
 import type { TestUser } from '../../../../hub/server/testing-real.ts';
@@ -40,8 +40,6 @@ export interface BundleOptions {
   folder?: string;
   /** Packs the compile pack needs but the file does not hold. */
   leaveOut?: BundleRole[];
-  /** A file that the manifest of this pack lists and the folder lacks. */
-  incomplete?: { role: BundleRole; file: string };
 }
 
 const MODULE = 'helper';
@@ -113,7 +111,6 @@ export async function writeBundle(root: string, tag: string, options: BundleOpti
       manifest.embeds = [{ pack: ids.skill, version, module: MODULE }];
       await writeFile(join(folder, 'pack.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     }
-    if (options.incomplete?.role === role) await rm(join(folder, options.incomplete.file));
     packs.push({ role, id: ids[role], version, dir: folder });
   }
   return { dir, version, ids, packs };

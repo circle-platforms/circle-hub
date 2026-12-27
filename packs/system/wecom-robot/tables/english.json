@@ -1,0 +1,20 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "类型不是 user": "The read type is not user",
+    "成员标识无效（1 到 64 位字母、数字、_ @ . -）": "The user id is not valid (1 to 64 characters: letters, digits, _ @ . -)",
+    "成员应答不是对象": "The answer for the user is not an object",
+    "企业微信不认识成员 {0}": "WeCom does not know the user {0}",
+    "类型不是 chat": "The read type is not chat",
+    "群标识无效（1 到 64 位字母、数字、_ -）": "The id of the group chat is not valid (1 to 64 characters: letters, digits, _ -)",
+    "群应答不是对象": "The answer for the group chat is not an object",
+    "企业微信不认识群 {0}": "WeCom does not know the group chat {0}",
+    "企业微信智能机器人的只读系统包：通讯录成员与应用群会话两条读路由；发送不在路由里，外发走执行器写声明在部署时登记": "Read-only system pack of the WeCom intelligent robot. It has two read routes: a user in the address book, and an app group chat. Sending is not among the routes. Outgoing messages go through the write declaration of an executor, which is registered at deployment",
+    "企业微信智能机器人系统包的只读面：通讯录成员（wecom:user，为请求的外部身份映射提供证据）与应用群会话（wecom:chat）。发送与回调不在路由里：外发按 executor@1 的写声明在部署时登记，长连接回调事件由 bot 宿主处理后再触发这些读取（事件是提示，收到后重读对象）。应答 HTTP 200 带信封 {errcode, errmsg}，errcode 0 为成功；令牌由密钥库保管，按 Bearer 放进请求头。真实企业微信以 GET /cgi-bin/gettoken 用 corpid 与 corpsecret 换 access_token 并放查询参数，现有登录档案只支持 POST 加 JSON 模板，表达不了这一形态，见包 README 的 Needs。本档案只镜像真实系统的形状，全部取值是合成的，未经真实端点验证。": "The read-only side of the system pack for the WeCom intelligent robot. It reads a user in the address book (wecom:user), as evidence for the mapping of the external identity in a request, and an app group chat (wecom:chat). Sending and callbacks are not among the routes. Outgoing messages are registered at deployment by the write declaration of executor@1. The bot host handles the callback events of the long connection and then triggers these reads. An event is only a hint. After it arrives, the object is read again. WeCom answers with HTTP 200 and the envelope {errcode, errmsg}. errcode 0 means success. The vault keeps the token, which goes into the request header as Bearer. The real WeCom gives an access_token for corpid and corpsecret through GET /cgi-bin/gettoken, and the token goes into the query parameters. The present sign-in profile supports only POST with a JSON template and cannot express this. See Needs in the README of the pack. This profile only mirrors the shape of the real system. All its values are synthetic. It was not verified against a real endpoint.",
+    "企业自建应用与机器人接口的基地址": "Base address of the interfaces for the apps that the company built itself and for robots",
+    "通讯录成员详情（读接口）": "Details of a user in the address book (a read interface)",
+    "应用群会话详情（读接口，用 POST）": "Details of an app group chat (a read interface that uses POST)",
+    "一个通讯录成员：content {userid, name, department, status, mobile, email}，应答没有的字段为 null，不猜；meta {userid, name}。身份映射的回答要落到具名账号，以这条读取的原件为证据。企业微信不认识的成员是确定的缺档（wecom.absent），不是失败，也不报成功": "One user in the address book: content {userid, name, department, status, mobile, email} and meta {userid, name}. A field that the answer does not have is null. It is not guessed. An answer that maps an identity must lead to a named account. The original of this read is the evidence for it. A user that WeCom does not know is definitely absent (wecom.absent). This is not a failure, and it is not reported as a success",
+    "一个应用群会话：content {chatid, name, owner, users, department}，meta {chatid, name, owner}；owner 与 users 供送达受众检查。未知的群是确定的缺档（wecom.absent）": "One app group chat: content {chatid, name, owner, users, department} and meta {chatid, name, owner}. owner and users are there to check who receives a delivery. A group chat that is not known is definitely absent (wecom.absent)"
+  }
+}

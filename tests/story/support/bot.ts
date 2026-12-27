@@ -798,11 +798,16 @@ export async function inboundRecords(story: StoryHub): Promise<unknown[]> {
   return listed.items.filter((item: { schema: string }) => item.schema === 'member-bot-inbound@1');
 }
 
+export interface PlacesToRead {
+  members?: readonly TestUser[];
+  named?: Record<string, string>;
+}
+
 /**
  * Every place the Hub speaks, read as the administrator (his pages, the commands he runs, the operator's log, the records) and as
- * these members (their pages), with the texts the test names itself: where a text (a key, something a member said) shows up.
+ * these members (their pages), with the texts the test names itself. Read once, it can be searched for several texts.
  */
-export async function whereItAppears(story: StoryHub, needle: string, options: { members?: readonly TestUser[]; named?: Record<string, string> } = {}): Promise<string[]> {
+export async function everyPlace(story: StoryHub, options: PlacesToRead = {}): Promise<Record<string, string>> {
   const places: Record<string, string> = { ...(options.named ?? {}) };
   const admin = await story.console();
   for (const [path, body] of Object.entries(await readPages(admin))) places['管理员的页面 ' + path] = body;
@@ -815,7 +820,13 @@ export async function whereItAppears(story: StoryHub, needle: string, options: {
   }
   places['Hub 的运行日志'] = story.hub.logs.join('\n');
   places['Hub 的记录（动作）'] = JSON.stringify((await story.hub.records.store.list({ kind: 'action', limit: 500 })).items);
-  return Object.entries(places).filter(([, text]) => text.includes(needle)).map(([place]) => place);
+  return places;
 }
+
+/** The places a text shows up in (a key, something a member said). */
+export const placesWith = (places: Record<string, string>, needle: string): string[] => Object.entries(places).filter(([, text]) => text.includes(needle)).map(([place]) => place);
+
+/** Reads every place and says where one text shows up. */
+export const whereItAppears = async (story: StoryHub, needle: string, options: PlacesToRead = {}): Promise<string[]> => placesWith(await everyPlace(story, options), needle);
 
 export { mainText, pageText };

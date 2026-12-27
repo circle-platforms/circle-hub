@@ -122,7 +122,7 @@ test('a consumer run binds a stage run after the start and follows its accepted 
 
   const none = await fetch(`${hub.url}/run-export/${stageRun}/late`, { headers: { authorization: `Bearer ${writer.token}` } });
   assert.equal(none.status, 404);
-  assert.match(await none.text(), /运行没有开运行后再绑定的输入/);
+  assert.match(await none.text(), /no input that is bound after its start/);
 
   // Maintenance has nothing to do for these runs: a pass over every run and a scheduled one find the stage run's accepted
   // result behind its refused hand-in and write no record.

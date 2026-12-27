@@ -1,24 +1,23 @@
+// What the six tools say to a model, in English: the first text block of an answer. It says what the call came to, what is wrong and
+// where, in short sentences; everything else is in the machine-readable answer beside it. The values given here went through forModel:
+// what is still Chinese in them is a name, a source or what an older record says, and is quoted.
 import { createHash } from 'node:crypto';
 import type { DispatchNote } from '../dispatch/api.ts';
-import { viewIdExample } from '../knowledge/api.ts';
+import type { SearchedPart } from '../knowledge/api.ts';
 import { z } from 'zod';
-import { CALL_ERROR_CATEGORY, CHECK_TIER, DELIVERY_DISPOSITION, LAYER, REQUIREMENT_STATUS, UNSATISFIED_REASON, VERDICT, labelOf, isReason, isKnowledgeEntryStatus, type DeliveryDisposition, type KnowledgeEntryStatus, type Layer, type Reason, type SourceRole } from '../../contracts/generated/vocabulary.ts';
+import { formatCallErrorEnglish } from '../../contracts/generated/protocol.ts';
+import { DELIVERY_DISPOSITION, isKnowledgeEntryStatus, type DeliveryDisposition, type KnowledgeEntryStatus, type KnowledgeSearchScope, type PermissionRole } from '../../contracts/generated/vocabulary.ts';
 import type { Claim } from '../../contracts/src/claim.ts';
 import type { ProtocolError } from '../../contracts/src/common.ts';
-import { ItemProjection, type PackSummary, type RequirementSummary, type RunSummary, type SlotSchema } from '../../contracts/src/run.ts';
-import { Submission } from '../../contracts/src/submission.ts';
-import { StartRunInput, type GetNodesOutput, type ListTaskPacksOutput, type ResolveReferenceOutput, type StartRunOutput, type SubmitResultOutput, type UploadFileOutput } from '../../contracts/src/tools.ts';
-import { DeliveryCounts, StoredValidationResult, StoredPartitionItem, DeliveryDispositions, ValidationResult, deliveryCountsOf, isUnknownVerdict, type ItemResult, type RequirementResult } from '../../contracts/src/validation.ts';
-import { oneLine, type Entry, type Omission } from './budget.ts';
-import { DEFAULT_ITEM_LABEL, MODEL_LABELS, NOT_APPLICABLE, coverageText, terminalLabel, terminalSymbol, userClaimText, userVerdict, userReason, userNextStep, USER_DECIDER, USER_REASON, type Labels, type LayerTerminal } from './claims.ts';
-import { callErrorFact, callErrorNext } from './call-error-category.ts';
-import { SOURCE_UNKNOWN_CODES, callErrorCategoryOf, errorPresentationOf } from './error-reasons.ts';
-import { fixByRole, proseByRole, type CallerRole } from './fix-by-role.ts';
-import { packListHead } from './pack-words.ts';
-import { isEscalatedError } from './refusal-escalate.ts';
-import { UNAVAILABLE_MESSAGE } from '../refs/api.ts';
-import { toolLocalMinute } from '../telemetry/api.ts';
-import { memberProse } from './member-prose.ts';
+import { ItemProjection } from '../../contracts/src/run.ts';
+import type { GetNodesOutput, ListTaskPacksOutput, ResolveReferenceOutput, StartRunOutput, SubmitResultOutput, UploadFileOutput } from '../../contracts/src/tools.ts';
+import { DeliveryDispositions, StoredPartitionItem, StoredValidationResult, ValidationResult, isUnknownVerdict, type DeliveryCounts, type ItemResult, type RequirementResult } from '../../contracts/src/validation.ts';
+import { toolLocalMinuteEnglish } from '../telemetry/api.ts';
+import { callErrorCategoryOf } from './error-reasons.ts';
+import { countOf, quoted } from '../../contracts/src/english.ts';
+import { forModel, said } from './for-model.ts';
+import { commandOf } from './admin-fixes.ts';
+import { teamPath } from './console/routes.ts';
 
 type ListOut = z.infer<typeof ListTaskPacksOutput>;
 type UploadOut = z.infer<typeof UploadFileOutput>;
@@ -31,9 +30,7 @@ type SubmitOut = z.infer<typeof SubmitResultOutput>;
 
 export interface TextContext {
   /** list_task_packs: the exact filters and absolute offset needed to continue the same list. */
-  packList?: { offset: number; kind?: string; packId?: string; contextUnread?: boolean };
-  /** The server takes get_nodes {reference, cursor} and passes the cursor back here: only then are page cursors offered. */
-  paging?: boolean;
+  packList?: { offset: number; kind?: string; packId?: string };
   /** get_nodes with a reference: the page cursor the caller gave (made by pageCursor for an earlier page). */
   cursor?: string | null;
   /** start_run: the validation result that answer.result names (a production run), so that its problems can be listed. */
@@ -41,400 +38,93 @@ export interface TextContext {
   items?: readonly ItemProjection[];
   /** start_run: rec:<digest> of the run record; submit_result: rec:<digest> of the stored validation result, accepted or not. */
   record?: string | null;
-  /** start_run: the expected sources the run could not bind (evidence gaps). */
-  unavailable?: readonly { external: string; role: SourceRole }[];
-  /** start_run: what the pack's expected-sources function reported, its failure included (further evidence gaps). */
-  gaps?: readonly { code: string; message: string }[];
-  /**
-   * start_run: what the Hub did itself when it accepted the run (a knowledge base it built, vectors it stored, a choice it
-   * recorded). The answer then says that, and nothing of the items: they are not cases to verify.
-   */
-  done?: readonly string[];
-  /** start_run: what the member needs to know of the version the run locked, in words (a manual that is not there and his choices, the sources he set for it). */
-  notices?: readonly string[];
-  searchQuery?: { search: string; scope: string };
-  nodeContext?: { version?: string };
-  caller?: { role: CallerRole; name?: string };
-  /** What the workflow of the run calls its items (workflow.json item_label); absent: the model's word 条目. */
-  itemLabel?: string;
+  /** get_nodes with search: what was looked for and where, or `nowhere`. `entries` and `passages` (of the knowledge bases) are how many there are in all. */
+  searchQuery?: { search: string; scope: KnowledgeSearchScope; paths?: readonly string[]; entries?: number; passages?: number; nowhere?: boolean };
+  caller?: { role: PermissionRole };
 }
-
-/** How an answer speaks of the run it is about: the word for one of its items and what a reader may see of a generated sentence. */
-interface Voice {
-  /** What the run's workflow calls one of its items (workflow.json item_label), else the model's word 条目. */
-  word: string;
-  /** A generated sentence as its reader may see it: an administrator reads it whole, a member without the Hub's identifiers. */
-  say: (text: string) => string;
-}
-
-function voiceOf(context: TextContext): Voice {
-  return { word: context.itemLabel ?? DEFAULT_ITEM_LABEL, say: callerRole(context) === 'admin' ? (text) => text : memberProse };
-}
-
-function callerRole(context: TextContext): CallerRole {
-  return context.caller?.role === 'admin' ? 'admin' : 'user';
-}
-
-function callerName(context: TextContext): string | undefined {
-  const name = context.caller?.name;
-  return typeof name === 'string' && name.length > 0 ? name : undefined;
-}
-/** The longest a field is shown inside a line; a longer one keeps its start and is marked (Clip). */
-const CLIP = { name: 300, code: 200, label: 300, summary: 300, problemLabel: 80, problemMessage: 200, field: 1500, message: 1000, fix: 500, path: 1000, data: 4000, line: 3000 } as const;
-
-/** The example reference of an upload in example calls: valid syntax, plainly not a real digest. */
-const EXAMPLE_SOURCE = `src:${'0'.repeat(64)}`;
-const MODEL_PLACEHOLDER = '<模型名与配置>';
-/** An input slot that takes an external object type, written system:type (the rule of hub/server/tools.ts isExternalType). */
-const EXTERNAL_TYPE = /^[a-z][a-z0-9-]*:[a-z][a-z0-9_-]*$/;
-const required = (yes: boolean): string => (yes ? '必填' : '可选');
-/** How to read a field shortened with a 全文 marker. */
-const WHOLE_MORE = '读全文：用 get_nodes 读各处“全文”后面的引用';
-const CATEGORY_HEAD = new RegExp(`^(${CALL_ERROR_CATEGORY.map((code) => labelOf('call_error_category', code)).join('|')})：`);
-const CATEGORY_PROSE = new RegExp(`${CATEGORY_HEAD.source}(.+)$`, 's');
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 const recordsOf = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
 
-/**
- * Shortens fields on one line and remembers what it left out, for the entry being built: a field longer than its limit
- * keeps its start (cut at a character boundary) and is marked …（共 N 个字符，全文 <reference>）.
- */
-class Clip {
-  readonly omitted: Omission[] = [];
-  readonly #whole: string | null;
-  readonly #more: string | null;
+// ---------------------------------------------------------------- sentences
 
-  constructor(whole: string | null = null, more: string | null = null) {
-    this.#whole = whole;
-    this.#more = more ?? (whole !== null ? WHOLE_MORE : null);
+/** Line breaks of Unicode (UAX #14 mandatory breaks): CR LF, LF, CR, VT, FF, NEL, LINE and PARAGRAPH SEPARATOR. */
+const BREAKS = new RegExp(`\r\n|[\n\r\v\f${String.fromCharCode(0x85, 0x2028, 0x2029)}]`, 'g');
+
+/** A text on one line: every line break becomes a space. */
+function oneLine(text: string): string {
+  return text.replace(BREAKS, ' ');
+}
+
+/** A text of the answer as one sentence: quoted where it is not English, with a full stop where it has no end of its own. */
+function sentence(text: string): string {
+  const shown = said(text.trim());
+  return shown === '' || /[.!?…:]$|^“.*”$/s.test(shown) ? shown : `${shown}.`;
+}
+
+/** Texts one after another as sentences, each once. */
+const sentences = (texts: readonly string[]): string => [...new Set(texts.map((text) => text.trim()).filter((text) => text !== ''))].map(sentence).join(' ');
+/** A value of the vocabulary in a sentence: its code, which is English, with spaces. */
+const words = (code: string): string => code.replaceAll('_', ' ');
+
+/** Equal lines once, with how often each came. */
+function sayOnce(lines: readonly string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
+  return [...counts].map(([line, count]) => (count > 1 ? `${line} (×${count})` : line));
+}
+
+// ---------------------------------------------------------------- errors
+
+/** At most this many allowed values are written out; the answer's options hold the rest. */
+const SHOWN_OPTIONS = 20;
+
+/** What is wrong, where, what is missing and what is allowed there: the message of an error, its place when the message does not name it, its options. */
+function errorFact(error: ProtocolError): string {
+  const place = error.path === undefined || error.path === '' || error.message.includes(error.path) ? '' : ` (at ${error.path}).`;
+  const fact = said(oneLine(error.message).trim());
+  const parts = [place === '' ? sentence(fact) : `${fact.replace(/\.$/, '')}${place}`];
+  if (error.missing !== undefined && !error.message.includes(error.missing)) parts.push(`Missing: ${sentence(oneLine(error.missing))}`);
+  if (error.options !== undefined && error.options.length > 0) {
+    const total = error.options_coverage?.total ?? error.options.length, shown = error.options.slice(0, SHOWN_OPTIONS), cut = total > shown.length;
+    parts.push(`Allowed${cut ? ` (${shown.length} of ${total})` : ''}: ${shown.join(', ')}.`, ...(cut && error.options_coverage?.note ? [sentence(oneLine(error.options_coverage.note))] : []));
   }
-
-  field(text: string, max: number, what: string, more: string | null = this.#more): string {
-    const line = oneLine(text);
-    if (line.length <= max) return line;
-    let end = max;
-    const code = line.charCodeAt(end - 1);
-    if (code >= 0xd800 && code <= 0xdbff) end--;
-    this.omitted.push({ what, more });
-    return `${line.slice(0, end)}…（共 ${line.length} 个字符${this.#whole !== null ? `，全文 ${this.#whole}` : ''}）`;
-  }
-
-  entry(lines: string | readonly string[]): Entry {
-    if (this.omitted.length === 0) return lines;
-    return { lines: typeof lines === 'string' ? [lines] : lines, omitted: [...this.omitted] };
-  }
+  return parts.join(' ');
 }
 
-/**
- * The claim fields of an error after its statement (B01, D05 R[8]): qualifier, grounds, rule, the missing fact and the
- * candidate causes, the residual 其他 always last; open hypotheses are not told apart (V08 R[2]). `field` clips a value.
- */
-function errorClaimParts(e: ProtocolError, field: (text: string, what: string) => string): string[] {
-  const parts: string[] = [];
-  const qualifier = [
-    e.provenance !== undefined ? labelOf('provenance_type', e.provenance) : null,
-    e.collected_at !== undefined ? `采集于 ${e.collected_at}` : null,
-    e.coverage !== undefined ? `查找范围${coverageText(e.coverage)}` : null,
-  ].filter((part): part is string => part !== null);
-  if (qualifier.length > 0) parts.push(`限定：${qualifier.join('，')}`);
-  if (e.grounds !== undefined && e.grounds.length > 0) parts.push(`根据：${e.grounds.map((g) => field(g, '根据的超出部分')).join('、')}`);
-  if (e.warrant !== undefined) parts.push(`规则：${field(e.warrant, '规则的超出部分')}`);
-  if (e.missing !== undefined) parts.push(`缺失事实：${field(e.missing, '缺失事实的超出部分')}`);
-  if (e.hypotheses !== undefined && e.hypotheses.length > 0) {
-    const open = e.hypotheses.filter((h) => h.status === 'open').length + 1;
-    const listed = e.hypotheses.map((h, i) => {
-      const about = [
-        labelOf('hypothesis_status', h.status),
-        h.prediction !== undefined ? `规则的预测：${field(h.prediction, '预测的超出部分')}` : null,
-        h.support !== undefined && h.support.length > 0 ? `支持：${h.support.map((s) => field(s, '支持的超出部分')).join('、')}` : null,
-        h.refute !== undefined && h.refute.length > 0 ? `反驳：${h.refute.map((s) => field(s, '反驳的超出部分')).join('、')}` : null,
-      ].filter((part): part is string => part !== null);
-      return `${i + 1}. ${field(h.statement, '假设的超出部分')}（${about.join('；')}）`;
-    });
-    listed.push(`${e.hypotheses.length + 1}. 其他（${labelOf('hypothesis_status', 'open')}：以上都不是）`);
-    parts.push(`原因未定，假设${open > 1 ? `（${open} 个开放，未区分）` : ''}：${listed.join('；')}`);
-  }
-  return parts;
-}
-
-/** The options of an error with their coverage: how many there are, how many are listed and where the rest are (A05 R[1]). */
-function optionsPart(e: ProtocolError, option: (text: string) => string): string | null {
-  if (e.options === undefined || e.options.length === 0) return null;
-  const coverage = e.options_coverage;
-  const head = coverage === undefined ? '可选' : `可选（${coverage.complete ? `共 ${coverage.examined} 个，全部列出` : `列出 ${coverage.examined} 个${coverage.total !== undefined ? `，共 ${coverage.total} 个` : '，总数未知'}`}${coverage.note ? `；${coverage.note}` : ''}）`;
-  return `${head}：${e.options.map(option).join('、')}`;
-}
-
-export function errorLine(e: ProtocolError): string {
-  const parts = [`- ${e.code}：${oneLine(e.message)}`, ...errorClaimParts(e, (text) => oneLine(text))];
-  if (e.fix) parts.push(`修正：${oneLine(e.fix)}`);
-  if (e.path !== undefined) parts.push(`位置 ${e.path === '' ? '（整份）' : oneLine(e.path)}`);
-  if (e.item !== undefined) parts.push(`条目 ${oneLine(e.item)}`);
-  if (e.requirement !== undefined) parts.push(`要求 ${oneLine(e.requirement)}`);
-  if (e.rounds_left !== undefined) parts.push(`剩余修复轮数 ${e.rounds_left}`);
-  const options = optionsPart(e, oneLine);
-  if (options !== null) parts.push(options);
-  return parts.join('；');
-}
-
-/** One claim on one line: its fields in DISPLAY_ORDER, as label：text. `item` is what the run's workflow calls its items. */
-export function claimLine(claim: Claim, item: string = DEFAULT_ITEM_LABEL): string {
-  return userClaimText(claim, item);
-}
-
-/** One claim as a sentence for the reader of this answer: the statement without identifiers a member may not see. */
-function claimFor(claim: Claim, voice: Voice): string {
-  return userClaimText({ ...claim, statement: { ...claim.statement, text: voice.say(claim.statement.text) } }, voice.word);
-}
-
-/** The reasons of the items a partition holds with a reason (held back, incomplete), counted in order of first use: （模型声明跳过 47，提交未覆盖 3）; nothing when none carries one. */
-function reasonCounts(items: readonly ItemResult[] | undefined, { of: labelOf }: Labels = MODEL_LABELS): string {
-  const counted = new Map<Reason, number>();
-  for (const item of items ?? []) if ('reason' in item) counted.set(item.reason, (counted.get(item.reason) ?? 0) + 1);
-  return counted.size === 0 ? '' : `（${[...counted].map(([reason, n]) => `${labelOf('reason', reason)} ${n}`).join('，')}）`;
-}
-
-/** Items per delivery disposition (a declared skip is told apart from an item the submission did not cover) and the items with an unknown verdict (V03 R[4]); unknown is never an error. */
-export function countsText(counts: DeliveryCounts, partitions?: DeliveryDispositions, labels: Labels = MODEL_LABELS): string {
-  const { of: labelOf, axis: axisLabel } = labels;
-  const shown = DELIVERY_DISPOSITION.map((p) => `${labelOf('delivery_disposition', p)} ${counts[p]}${reasonCounts(partitions?.[p], labels)}`).join('，');
-  return `${axisLabel('delivery_disposition')}：${shown}；${labelOf('verdict', 'inconc')} ${counts.unknown}${counts.pending_unknown ? `；其中 ${counts.pending_unknown} 个还有未决未知` : ''}`;
-}
-
-/** The delivery counts line: receipt, items per disposition and the items with an unknown verdict. */
-export function countsLine(acceptance: SubmitOut['acceptance'], partitions: DeliveryDispositions | undefined, labels: Labels = MODEL_LABELS): string {
-  const receipt = `${labels.axis('acceptance')}：${labels.of('acceptance', acceptance)}`;
-  if (partitions === undefined) return `${receipt}；没有分区（未受理的提交不分区）`;
-  return `${receipt}；${countsText(deliveryCountsOf(partitions), partitions, labels)}`;
-}
-
-function unknownError(error: ProtocolError): boolean {
-  return isReason(error.code) || Object.hasOwn(SOURCE_UNKNOWN_CODES, error.code);
-}
-
-function asSentence(text: string): string {
-  const trimmed = text.trim();
-  if (trimmed.length === 0) return '';
-  return /[。！？]$/.test(trimmed) ? trimmed : `${trimmed}。`;
-}
-
-const D3_FACT_REWRITE = new Set([
-  'SOURCE_NOT_PERMITTED',
-  'LEASE_UNAVAILABLE',
-  'LEASE_EXPIRED',
-  'SOURCE_INTEGRITY_UNPROVEN',
-  'SOURCE_ABSENT',
-  'SHARE_DUPLICATE',
-  'MEMORY_CURSOR_STALE',
-  'EFFECT_CONTENT_UNVERIFIED',
-  'EFFECT_RELEASE_UNMET',
-  'TEAM_PARSER_REQUIRED',
-  'SYNC_MODE_LOCAL',
-  'SOURCE_PENDING_REVIEW',
-  'SYNC_PURGE_CONFIRMATION_REQUIRED',
-  'RUN_SUPERSEDED',
-  'RUN_ABANDONED',
-]);
-
-function callErrorLine(category: string, message: string, fix: string | undefined, roundsLeft?: number): string {
-  const { fact, next, rounds } = callErrorParts(category, message, fix, roundsLeft);
-  return `${category}：${fact}${next}${rounds}`;
-}
-
-interface CallErrorParts { category: string; fact: string; next: string; rounds: string }
-
-function callErrorParts(category: string, message: string, fix: string | undefined, roundsLeft?: number): CallErrorParts {
-  const factBody = message.replace(CATEGORY_HEAD, '').trim();
-  const fact = asSentence(factBody);
-  const nextRaw = fix && fix.trim().length > 0 ? fix.trim() : '由用户检查输入资料';
-  const nextSentence = asSentence(nextRaw);
-  const factHasNext = nextRaw.length > 0 && (factBody.includes(nextRaw) || fact.includes(nextSentence));
-  const next = factHasNext ? '' : nextSentence;
-  const rounds = roundsLeft === undefined ? '' : asSentence(`还可以重新提交 ${roundsLeft} 次`);
-  return { category, fact, next, rounds };
-}
-
-function callErrorLines(rows: readonly (CallErrorParts | string)[]): string[] {
-  const keyOf = (row: CallErrorParts): string => `${row.category}\0${row.next}\0${row.rounds}`;
-  const shared = new Map<string, CallErrorParts[]>();
-  for (const row of rows) if (typeof row !== 'string' && row.next !== '') shared.set(keyOf(row), [...(shared.get(keyOf(row)) ?? []), row]);
-  const lines: string[] = [];
-  const said = new Set<string>();
-  for (const row of rows) {
-    if (typeof row === 'string') { lines.push(row); continue; }
-    const group = row.next === '' ? undefined : shared.get(keyOf(row));
-    if (group === undefined || group.length < 2) { lines.push(`${row.category}：${row.fact}${row.next}${row.rounds}`); continue; }
-    if (said.has(keyOf(row))) continue;
-    said.add(keyOf(row));
-    lines.push(`${row.category}：`, ...group.map((member) => `- ${member.fact}`), row.next.startsWith('下一步') ? row.next : `下一步${row.next}`);
-    if (row.rounds !== '') lines.push(row.rounds);
-  }
-  return lines;
-}
-
-function packMarkedDeterminedError(claim: Claim): boolean {
-  const data = claim.statement.data;
-  return isRecord(data) && data.determination === 'error';
-}
-
-function requirementDeterminedError(requirement: RequirementResult): boolean {
-  if (requirement.unsatisfied_reason === 'outcome_mismatch') return true;
-  return requirement.claims.some((claim) => claim.statement.verdict === 'fail' || packMarkedDeterminedError(claim));
-}
-
-function conclusionErrorLine(error: ProtocolError, message: string, fix: string | undefined, options: { rounds?: boolean } = {}): string {
-  const withRounds = options.rounds !== false;
-  const presentation = errorPresentationOf(error.code);
-  if (presentation.kind === 'unavailable' && error.message === UNAVAILABLE_MESSAGE) {
-    return [
-      '当前账户读不到这份资料',
-      '状态未知',
-      '原因缺资料',
-      '下一步由用户联系管理员检查',
-      withRounds && error.rounds_left !== undefined ? `还可以重新提交 ${error.rounds_left} 次` : null,
-      '决定者程序',
-    ].filter((part) => part !== null).join('；');
-  }
-  const status = unknownError(error) ? ['状态未知', isReason(error.code) ? `原因${labelOf('reason', error.code)}` : '原因缺资料'] : [];
-  const next = fix && fix.trim().length > 0 ? fix.trim() : '缺少来源声明的修正指引，需补齐这次调用的下一步处理资料';
-  return [
-    message, ...status,
-    `下一步${next.replace(/^下一步/, '')}`,
-    withRounds && error.rounds_left !== undefined ? `还可以重新提交 ${error.rounds_left} 次` : null,
-    unknownError(error) ? '决定者程序' : null,
-  ].filter((part) => part !== null).join('；');
-}
-
-function submitErrorBlocks(
-  errors: readonly ProtocolError[],
-  context: TextContext,
-  represented: ReadonlySet<string>,
-): string[] {
-  const role = callerRole(context);
-  const account = callerName(context);
-  const voice = voiceOf(context);
-  type Row = { error: ProtocolError; fact: string; category: string | null; fix: string | undefined; escalated: boolean };
-  const groups = new Map<string, { label: string; rows: Row[]; rounds?: number }>();
-
+/** Errors as lines: one line each; those of one kind with the same next step share it, below their facts. */
+function errorLines(errors: readonly ProtocolError[]): string[] {
+  const groups = new Map<string, { category: ReturnType<typeof callErrorCategoryOf>; next: string; facts: string[]; rounds: number | undefined }>();
   for (const error of errors) {
-    if (error.item !== undefined && represented.has(error.item)) continue;
-    const original = context.items?.find((item) => item.id === error.item);
-    const missingRecord = error.code === 'SOURCE_RETRYABLE' && error.path === '/result';
-    const message = missingRecord ? '检查结果的读取资料尚未取回' : error.message;
-    const escalated = isEscalatedError(error);
-    const fix = missingRecord
-      ? proseByRole(role, 'missing_result_record')
-      : escalated
-        ? error.fix
-        : fixByRole(error.code, role, error.fix, account);
-    const category = callErrorCategoryOf(error.code);
-    const factCore = !missingRecord && category !== null && D3_FACT_REWRITE.has(error.code) && original === undefined
-      ? callErrorFact(error.code, error.message)
-      : message;
-    const labelled = original === undefined ? factCore : `${caseName(original, original.label, voice)}，${factCore}`;
-    const key = error.item ?? `\0${error.path ?? ''}\0${error.code}\0${error.message}`;
-    const group = groups.get(key) ?? {
-      label: original ? caseName(original, original.label, voice) : '',
-      rows: [],
-      rounds: undefined,
-    };
-    const resolvedFix = missingRecord
-      ? fix
-      : category !== null
-        ? (escalated
-          ? fix
-          : D3_FACT_REWRITE.has(error.code)
-            ? callErrorNext(error.code, role, fix, error.message, account, error.path)
-            : fix)
-        : (fix ?? '缺少来源声明的下一步处理资料');
-    group.rows.push({
-      error,
-      fact: voice.say(labelled),
-      category,
-      fix: resolvedFix === undefined ? undefined : voice.say(resolvedFix),
-      escalated,
-    });
-    if (error.rounds_left !== undefined) {
-      group.rounds = group.rounds === undefined ? error.rounds_left : Math.min(group.rounds, error.rounds_left);
-    }
+    const category = callErrorCategoryOf(error.code), next = error.fix === undefined ? '' : oneLine(error.fix).trim();
+    const key = `${category}\0${next}\0${error.rounds_left ?? ''}`;
+    const group = groups.get(key) ?? { category, next, facts: [], rounds: error.rounds_left };
+    group.facts.push(errorFact(error));
     groups.set(key, group);
   }
-
-  const lines: (CallErrorParts | string)[] = [];
-  for (const group of groups.values()) {
-    const byFact = new Map<string, { row: Row; count: number }>();
-    for (const row of group.rows) {
-      const factKey = row.fact;
-      const seen = byFact.get(factKey);
-      if (seen) seen.count += 1;
-      else byFact.set(factKey, { row, count: 1 });
-    }
-    const unique = [...byFact.values()];
-    const roundsLeft = group.rounds;
-    if (group.label && (unique.every(({ row }) => row.category === null) || unique.length > 1 || (unique[0]?.count ?? 0) > 1)) {
-      lines.push(`${group.label}：`);
-      for (const { row, count } of unique) {
-        const mark = count > 1 ? `（×${count}）` : '';
-        const factOnly = row.fact.startsWith(group.label) ? row.fact.slice(group.label.length).replace(/^，/, '') : row.fact;
-        lines.push(`- ${row.category !== null ? `${row.category}：` : ''}${factOnly}${mark}`);
-      }
-      const nextSteps = [...new Set(group.rows.map(row => row.fix?.trim()).filter((fix): fix is string => Boolean(fix)))];
-      if (nextSteps.length === 0) nextSteps.push('缺少来源声明的下一步处理资料');
-      for (const next of nextSteps) lines.push(asSentence(next.startsWith('下一步') ? next : `下一步${next}`));
-      if (roundsLeft !== undefined) lines.push(asSentence(`还可以重新提交 ${roundsLeft} 次`));
-      const conclusions = group.rows.filter(row => row.category === null);
-      if (conclusions.length > 0 && conclusions.every(row => unknownError(row.error))) lines.push('决定者程序。');
-      continue;
-    }
-
-    for (const { row, count } of unique) {
-      const mark = count > 1 ? `（×${count}）` : '';
-      if (row.category !== null) {
-        const next = row.escalated
-          ? row.fix
-          : (row.fix ?? '由用户检查输入资料');
-        lines.push(callErrorParts(row.category, `${row.fact}${mark}`, next, roundsLeft));
-      } else {
-        lines.push(conclusionErrorLine(row.error, `${row.fact}${mark}`, row.fix, { rounds: true }));
-      }
-    }
-  }
-  return callErrorLines(lines);
+  return [...groups.values()].flatMap(({ category, next, facts, rounds }) => {
+    // Some refusals give the same words as the fact and as the next step. They are compared as they were written: `sentence` quotes what holds Chinese.
+    const unique = sayOnce(facts), step = next === '' || facts.every((fact) => fact.includes(next.replace(/\.$/, ''))) ? '' : `Next: ${sentence(next)}`, left = rounds === undefined ? '' : `Submissions left: ${rounds}.`;
+    const head = category === null ? '' : formatCallErrorEnglish(category, '');
+    if (unique.length === 1) return [[head, unique[0], step, left].filter((part) => part !== '').join(' ')];
+    return [...(head === '' ? [] : [head]), ...unique.map((fact) => `- ${fact}`), ...[step, left].filter((part) => part !== '')];
+  });
 }
 
-function errorText(v: { errors: ProtocolError[]; trace: string }, context: TextContext = {}): string {
-  const role = callerRole(context);
-  const account = callerName(context);
-  const allUnknown = v.errors.length > 0 && v.errors.every(unknownError);
-  const lead = allUnknown ? '资料尚未取得。' : null;
-  const voice = voiceOf(context);
-  const lines = v.errors.map((error): CallErrorParts | string => {
-    const escalated = isEscalatedError(error);
-    const registrationRead = error.code === 'SOURCE_READ_FAILED' && error.path === '/booking/run';
-    const said = (text: string | undefined): string | undefined => (text === undefined ? undefined : voice.say(text));
-    const fix = said(escalated || registrationRead ? error.fix : fixByRole(error.code, role, error.fix, account));
-    const presentation = errorPresentationOf(error.code);
-    if (presentation.kind === 'unavailable') {
-      return conclusionErrorLine(error, voice.say(error.message), fix);
-    }
-    const category = callErrorCategoryOf(error.code);
-    if (category !== null) {
-      const fact = voice.say(D3_FACT_REWRITE.has(error.code)
-        ? callErrorFact(error.code, error.message)
-        : error.message.replace(CATEGORY_HEAD, ''));
-      const next = escalated
-        ? fix
-        : D3_FACT_REWRITE.has(error.code)
-          ? said(callErrorNext(error.code, role, fix, error.message, account, error.path))
-          : (fix ?? '由用户检查输入资料');
-      return callErrorParts(category, fact, next, error.rounds_left);
-    }
-    return conclusionErrorLine(error, voice.say(error.message), fix);
-  });
-  return [lead, ...callErrorLines(lines)].filter((part): part is string => part !== null && part.length > 0).join('\n');
+const errorText = (v: { errors: readonly ProtocolError[] }): string => errorLines(v.errors).join('\n');
+
+/** The errors of a hand-in: those of one item under its name, but none of an item whose result the answer states already. */
+function submissionErrors(errors: readonly ProtocolError[], items: readonly ItemProjection[], stated: ReadonlySet<string>): string[] {
+  const lines: string[] = [], byItem = new Map<string, ProtocolError[]>();
+  for (const error of errors) if (error.item !== undefined && !stated.has(error.item)) byItem.set(error.item, [...(byItem.get(error.item) ?? []), error]);
+  lines.push(...errorLines(errors.filter((error) => error.item === undefined)));
+  for (const [id, own] of byItem) {
+    const [first, ...more] = errorLines(own), name = itemName(items.find((item) => item.id === id), id, '');
+    lines.push(...(more.length === 0 ? [`${name}: ${first}`] : [`${name}:`, first!, ...more]));
+  }
+  return lines;
 }
 
 // ---------------------------------------------------------------- page cursors (get_nodes with a reference)
@@ -451,445 +141,326 @@ export function pageCursor(reference: string, line: number, offset = 0): string 
 }
 
 /** Where a page cursor starts, or null when it was not made for this (canonical) reference. */
-export function cursorPosition(reference: string, cursor: string): { line: number; offset: number } | null {
+function cursorPosition(reference: string, cursor: string): { line: number; offset: number } | null {
   const match = CURSOR.exec(cursor);
   if (match === null || match[3] !== bindingOf(reference)) return null;
   return { line: Number(match[1]), offset: match[2] === undefined ? 0 : Number(match[2]) };
 }
 
-/** The line a page cursor starts at, or null when it was not made for this (canonical) reference. */
-export function cursorLine(reference: string, cursor: string): number | null {
-  return cursorPosition(reference, cursor)?.line ?? null;
-}
-
-/** Why a cursor cannot page the content of this reference (Chinese, for the caller), or null when it can. */
+/** Why a cursor cannot page the content of this reference, or null when it can. */
 export function pageCursorProblem(reference: string, cursor: string): string | null {
-  return cursorPosition(reference, cursor) === null ? 'cursor 不是这个引用的翻页位置：照抄上一页末尾给出的 cursor，并且和同一个引用一起给' : null;
+  return cursorPosition(reference, cursor) === null ? 'The cursor is no page position of this reference' : null;
 }
 
 // ---------------------------------------------------------------- list_task_packs
 
-/** The input binding an example call gives for one accepted type: an upload reference, or an external object identity. */
-function bindingExample(accepts: string): { reference: string } | { external: string } {
-  // A knowledge view is not named by one number: show the form its parser requires, with the required parameters.
-  const view = accepts.startsWith('knowledge:') ? viewIdExample(accepts.slice('knowledge:'.length)) : null;
-  if (view !== null) return { external: view };
-  return EXTERNAL_TYPE.test(accepts) ? { external: `${accepts}:<编号>` } : { reference: EXAMPLE_SOURCE };
-}
-
-/**
- * An example start_run call for a pack, on one line: the pack, the first name of the product lines it is bound to (a pack
- * bound to several lines refuses a call without one), each required input with the binding shape of its first accepted
- * type and each required parameter with a placeholder. It always parses with StartRunInput.
- */
-export function startRunExample(pack: PackSummary): string {
-  const product = pack.products.length > 0 ? { product: pack.products[0] } : {};
-  const inputs = Object.fromEntries(pack.inputs.filter((i) => i.required).map((i) => [i.slot, bindingExample(i.accepts[0] ?? '')]));
-  const parameters = Object.fromEntries(pack.parameters.filter((p) => p.required).map((p) => [p.name, `<${p.name}>`]));
-  const call = { pack: pack.pack, ...(pack.space?{pack_space:pack.space}:{}),...product, inputs, ...(Object.keys(parameters).length > 0 ? { parameters } : {}) };
-  return JSON.stringify(StartRunInput.safeParse(call).success ? call : { pack: pack.pack, inputs: {} });
-}
-
 function listText(v: ListOut, context: TextContext): string {
-  if (v.call_result === 'error') return errorText(v, context);
+  if (v.call_result === 'error') return errorText(v);
   const index = v.index ?? v.packs;
-  const capabilities = (v as ListOut & {
-    member_capabilities?: {
-      workflows?: readonly unknown[];
-      skills?: readonly unknown[];
-      unassigned_workflows_count?: number;
-    };
-  }).member_capabilities;
-  const unassigned = capabilities?.unassigned_workflows_count;
-  const role = callerRole(context);
-  const skillLookup = context.packList?.kind === 'skill' || context.packList?.packId !== undefined;
-  let head: string;
-  if (skillLookup && index.length > 0 && index.every(pack => pack.kind === 'skill')) {
-    head = `本次查询找到 ${index.length} 个可用 skill。`;
-  } else {
-    const assigned = capabilities?.workflows?.length === 0 && capabilities.skills?.length === 0 ? 0 : index.length;
-    head = typeof unassigned === 'number' && unassigned > 0
-      ? proseByRole(role, 'unassigned_packs', { usable: index.length, unassigned, assigned })
-      : packListHead(index.length, undefined, assigned);
+  const capabilities = (v as ListOut & { member_capabilities?: { workflows?: readonly unknown[]; skills?: readonly unknown[]; unassigned_workflows_count?: number } }).member_capabilities;
+  const admin = context.caller?.role === 'admin';
+  const lines: string[] = [], { kind, packId } = context.packList ?? {};
+  const kinds = kind !== undefined ? [kind] : packId !== undefined ? [...new Set(index.map((pack) => pack.kind))] : [];
+  const counted = kinds.length === 1 ? countOf(index.length, kinds[0]!) : countOf(index.length, 'workflow or skill', 'workflows and skills');
+  // What was asked for by its id, or as another kind than workflows, says nothing of how many the account can use: also where nothing was found.
+  if (packId !== undefined || kind !== undefined && kind !== 'workflow') lines.push(`${counted} found.`);
+  else {
+    lines.push(`You can use ${counted}.`);
+    const unassigned = capabilities?.unassigned_workflows_count ?? 0;
+    if (unassigned > 0) lines.push(`${unassigned} more ${unassigned === 1 ? 'is' : 'are'} not assigned to you, and the names are not listed.${admin ? ` ${commandOf('pack.assign')} or the console page ${teamPath()} assigns them.` : ''}`);
+    if (index.length === 0 || capabilities?.workflows?.length === 0 && capabilities.skills?.length === 0) lines.push('An administrator has to add the account to a team or assign a workflow to it.');
   }
-  const lines = [head, ...index.map(pack => pack.title)];
-  for (const observation of v.context?.observations ?? []) {
-    lines.push(`测试环境 ${observation.label}，${observation.build === null ? '构建未知' : `构建 ${observation.build}`}；读取时间 ${toolLocalMinute(observation.observed_at)}`);
-  }
-  if (context.packList?.contextUnread) lines.push(proseByRole(role, 'context_unread'));
+  // Every choice is in the answer whatever the offset; a pack whose details follow is named there.
+  const detailed = new Set(v.packs.map((pack) => pack.pack));
+  for (const row of index) if (!detailed.has(row.pack)) lines.push(`- ${row.pack} (${row.kind}): ${quoted(row.title)}`);
   for (const pack of v.packs) {
-    lines.push(`${pack.title}，${pack.description}`);
-    if (pack.products.length) lines.push(`产品 ${pack.products.join('、')}`);
-    lines.push(...pack.inputs.map(input => `${input.description}，${required(input.required)}`));
-    lines.push(...pack.parameters.map(parameter => `${parameter.description}，${required(parameter.required)}`));
-    if (pack.local_tools) lines.push(`已提供 ${pack.local_tools.count} 个本地工具。`);
-    if (pack.engines?.circle) lines.push(`需要客户端最低版本 ${pack.engines.circle}。`);
+    lines.push(`- ${pack.pack} (${pack.kind}): ${quoted(pack.title)}. ${sentence(pack.description)}`);
+    if (pack.products.length > 0) lines.push(`  Products: ${pack.products.join(', ')}.`);
+    for (const input of pack.inputs) lines.push(`  Input ${input.slot} (${input.required ? 'required' : 'optional'}): ${sentence(input.description)}`);
+    for (const parameter of pack.parameters) lines.push(`  Parameter ${parameter.name} (${parameter.required ? 'required' : 'optional'}): ${sentence(parameter.description)}`);
+    if (pack.local_tools) lines.push(`  It ships ${countOf(pack.local_tools.count, 'file')} for the client.`);
+    if (pack.engines?.circle) lines.push(`  It needs Circle ${pack.engines.circle} or later.`);
   }
+  for (const observation of v.context?.observations ?? []) lines.push(environmentLine(observation.label, observation.build, observation.observed_at));
+  if (v.context_unread) lines.push('The bookings and the builds on the devices could not be read. The reason is in the call log of the Hub, which an administrator can read.');
   return lines.join('\n');
 }
+
+const environmentLine = (label: string, build: string | null, at: string | undefined): string =>
+  `Environment ${quoted(label)}: ${build === null ? 'the build is not known' : `build ${build}`}${at === undefined ? '' : `, read ${toolLocalMinuteEnglish(at)}`}.`;
 
 // ---------------------------------------------------------------- upload_file
 
-function uploadText(v: UploadOut, context: TextContext): string {
-  if (v.call_result === 'error') return errorText(v, context);
-  if (v.memory_write) return '记忆已保存。';
-  if (v.memory_share) return '记忆共享已检查。';
-  if (v.share) return '共享已检查，个人资料保留。';
-  if (v.withdrawn_reference) return '资料已撤回。';
-  if (v.personal_entry) return '个人资料已保存。';
-  return `资料已上传${v.size === undefined ? '' : `，共 ${v.size} 字节`}。`;
+function uploadText(v: UploadOut): string {
+  if (v.call_result === 'error') return errorText(v);
+  if (v.memory_write) return v.memory_write.unchanged ? 'The memory is stored already, with the same content.' : 'The memory is saved.';
+  if (v.memory_share) return v.memory_share.share === undefined ? 'The memory can be shared. It is not shared yet.' : 'The memory is shared.';
+  if (v.share) return `The entry is in the public space now${v.share.reference === null ? '' : `: ${v.share.reference}`}. The personal entry stays.`;
+  if (v.withdrawn_reference) return `Withdrawn: ${v.withdrawn_reference}`;
+  if (v.personal_entry) return `The entry is saved in your personal space: ${v.personal_entry.reference}`;
+  return `Uploaded, ${countOf(v.size ?? 0, 'byte')}: ${v.reference}`;
 }
 
-/** The item slot keys of a slot schema (one list per key in every handled item's slots). */
-const slotKeys = (slots: SlotSchema | undefined): string[] => Object.keys(recordsOf(slots?.schema.properties));
-const crossKeys = (slots: SlotSchema | undefined): string[] => Object.keys(recordsOf(slots?.schema.$defs));
-const isProductionRun = (run: RunSummary): boolean => run.requirements.length > 0 && run.requirements.every((r) => r.accepted_producer === 'fact');
+// ---------------------------------------------------------------- items and claims
 
-/**
- * The example submit_result of a run on one line: one handled item per example item (the first two) with an empty list for
- * each slot key, an empty cross_item when the slots declare cross-item entries. A production run takes commentary only: no
- * item slots, one cross-item judgment. Once the lists are filled it parses with Submission.
- */
-export function submitExample(run: RunSummary): string {
-  const model = run.model_identity !== undefined && run.session !== undefined ? {} : {model: MODEL_PLACEHOLDER};
-  if (isProductionRun(run)) {
-    const commentary = (grounds: string[]) => ({ run: run.run, ...model, items: [], cross_item: [{ epistemic: 'model_judgment', statement: '<你的评论>', grounds }] });
-    const grounded = commentary(run.items.length > 0 ? [run.items[0].location] : []);
-    return JSON.stringify(Submission.safeParse(grounded).success ? grounded : commentary([]));
-  }
-  const keys = slotKeys(run.slots);
-  const items = run.items.slice(0, 2).map((item) => ({ item: item.id, handling: 'handled', slots: Object.fromEntries(keys.map((key) => [key, []])) }));
-  const example = { run: run.run, ...model, items, ...(crossKeys(run.slots).length > 0 ? { cross_item: [] } : {}) };
-  return JSON.stringify(Submission.safeParse(example).success ? example : { run: run.run, model: MODEL_PLACEHOLDER, items: [] });
+/** How an answer names one item: the id a hand-in repeats, then the number and the title of its case where it has them, else its label. */
+function itemName(item: ItemProjection | undefined, id: string, label: string): string {
+  const number = item?.fields.autoid ?? item?.fields.case_id, titled = item?.fields.title;
+  const title = typeof titled === 'string' && titled !== '' ? titled : label || (item?.label ?? '');
+  const numbered = (typeof number === 'string' || typeof number === 'number') && String(number) !== id ? `, case ${number}` : '';
+  return `Item ${id}${numbered}${title === '' || title === id || title === String(number) ? '' : ` ${quoted(title)}`}`;
 }
-
-// ---------------------------------------------------------------- validation results
-
-/** Items in partition order with their partition and index in it. */
-function itemsOf(partitions: DeliveryDispositions): { partition: DeliveryDisposition; index: number; item: ItemResult }[] {
-  return DELIVERY_DISPOSITION.flatMap((partition) => partitions[partition].map((item, index) => ({ partition, index, item })));
-}
-
-/**
- * Per requirement over the items of a result (display rule 4): how many items satisfy it, do not (by reason) or are not
- * decided, then per layer how many items have each terminal, violations and failures by check tier; a layer the
- * requirement does not declare is not applicable. A requirement no item carries (a run-level one) is counted by its
- * cross-item claims. `declared` gives the order, the names and the declared layers.
- */
-export function requirementCounts(result: ValidationResult, declared: readonly Pick<RequirementSummary, 'key' | 'name' | 'layers'>[] = []): string[] {
-  interface Tally {
-    status: Map<string, number>;
-    reasons: Map<string, number>;
-    terminals: Map<string, number>;
-    tiers: Map<string, number>;
-    layers: Set<Layer>;
-  }
-  const add = (map: Map<string, number>, key: string): void => {
-    map.set(key, (map.get(key) ?? 0) + 1);
-  };
-  const keys: string[] = declared.map((d) => d.key);
-  const tallies = new Map<string, Tally>();
-  for (const { item } of itemsOf(result.partitions)) {
-    for (const r of item.requirements) {
-      let t = tallies.get(r.requirement);
-      if (t === undefined) {
-        t = { status: new Map(), reasons: new Map(), terminals: new Map(), tiers: new Map(), layers: new Set() };
-        tallies.set(r.requirement, t);
-        if (!keys.includes(r.requirement)) keys.push(r.requirement);
-      }
-      add(t.status, r.status);
-      if (r.unsatisfied_reason !== undefined) add(t.reasons, r.unsatisfied_reason);
-      for (const l of r.layers) {
-        t.layers.add(l.layer);
-        add(t.terminals, `${l.layer}:${l.verdict}`);
-        if (l.tier !== undefined) add(t.tiers, `${l.layer}:${l.verdict}:${l.tier}`);
-      }
-    }
-  }
-  return keys.map((key) => {
-    const d = declared.find((x) => x.key === key);
-    const name = `${new Clip().field(key, CLIP.code, '')}${d !== undefined ? ` ${new Clip().field(d.name, CLIP.name, '')}` : ''}`;
-    const t = tallies.get(key);
-    if (t === undefined) {
-      const claims = result.cross_item.filter((c) => c.requirement === key).length;
-      return `- ${name}：没有条目结果${claims > 0 ? `；跨条目主张 ${claims} 条` : ''}`;
-    }
-    const status = REQUIREMENT_STATUS.map((s) => {
-      const reasons = s === 'unsatisfied' ? UNSATISFIED_REASON.filter((r) => t.reasons.has(r)).map((r) => `${labelOf('unsatisfied_reason', r)} ${t.reasons.get(r)}`) : [];
-      return `${labelOf('requirement_status', s)} ${t.status.get(s) ?? 0}${reasons.length > 0 ? `（${reasons.join('，')}）` : ''}`;
-    }).join('，');
-    const layers = d?.layers ?? LAYER.filter((l) => t.layers.has(l));
-    const perLayer = LAYER.map((layer) => {
-      if (!layers.includes(layer)) return `${labelOf('layer', layer)}：${NOT_APPLICABLE}`;
-      const counted = VERDICT.flatMap((verdict) => {
-        const n = t.terminals.get(`${layer}:${verdict}`) ?? 0;
-        if (n === 0) return [];
-        const tiers = CHECK_TIER.filter((tier) => t.tiers.has(`${layer}:${verdict}:${tier}`)).map((tier) => `${labelOf('check_tier', tier)} ${t.tiers.get(`${layer}:${verdict}:${tier}`)}`);
-        const shown: LayerTerminal = { layer, verdict };
-        return [`${terminalSymbol(shown)} ${terminalLabel(shown)} ${n}${tiers.length > 0 ? `（${tiers.join('，')}）` : ''}`];
-      });
-      return `${labelOf('layer', layer)}：${counted.length > 0 ? counted.join('，') : '没有结果'}`;
-    });
-    return `- ${name}：${status}；${perLayer.join('；')}`;
-  });
-}
-
-/** The message of a requirement's problem: the statement of the claim with the layer's code, else of its first claim. */
-function messageOf(r: RequirementResult): string | null {
-  const code = r.layers.find((l) => l.code !== undefined)?.code;
-  const claim = r.claims.find((c) => code !== undefined && c.statement.code === code) ?? r.claims[0];
-  return claim === undefined ? null : claim.statement.text;
-}
-
-const entryLines = (entry: Entry): readonly string[] => (typeof entry === 'string' ? [entry] : Array.isArray(entry) ? (entry as readonly string[]) : (entry as { lines: readonly string[] }).lines);
-
-const visibly = (line: string): string => line.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, control => `\\x${control.charCodeAt(0).toString(16).padStart(2, '0')}`);
 
 function itemSummary(item: ItemProjection): string {
   const counts = recordsOf(recordsOf(item.fields.review_counts).total);
-  if (typeof counts.cases === 'number' && typeof counts.affectedCases === 'number' && typeof counts.findings === 'number') return `已检查 ${counts.cases} 条测试用例，其中 ${counts.affectedCases} 条有问题，共 ${counts.findings} 处问题${typeof counts.suggestions === 'number' ? `、${counts.suggestions} 条建议` : ''}`;
-  return item.summary || '等待检查';
+  if (typeof counts.cases === 'number' && typeof counts.affectedCases === 'number' && typeof counts.findings === 'number') return `${countOf(counts.cases, 'test case')} checked, ${counts.affectedCases} with problems, ${countOf(counts.findings, 'problem')}${typeof counts.suggestions === 'number' ? `, ${countOf(counts.suggestions, 'suggestion')}` : ''}.`;
+  return sentence(item.summary ?? '');
 }
 
-/** How an answer names one item: what its workflow calls items, then the case number and title when it has them, else its label. */
-function caseName(item: ItemProjection | undefined, label: string, voice: Voice): string {
-  if (item && isRecord(item.fields.review_counts)) return voice.say(label);
-  const id = item?.fields.autoid ?? item?.fields.case_id;
-  const titled = item?.fields.title;
-  const title = typeof titled === 'string' && titled.length > 0
-    ? titled
-    : item?.fields.case_id !== undefined && item.fields.title === undefined
-      ? '标题未知'
-      : label;
-  return voice.say(`${voice.word} ${typeof id === 'string' || typeof id === 'number' ? `${id} ` : ''}${title}`);
+/** A check of the pack that is sure of its finding although it gives no verdict (statement.data.determination). */
+const determinedError = (claim: Claim): boolean => isRecord(claim.statement.data) && claim.statement.data.determination === 'error';
+const madeByModel = (claim: Claim): boolean => claim.qualifier.epistemic === 'model_judgment' || claim.warrant.producer === 'model';
+const readInPart = (claim: Claim): boolean => claim.qualifier.coverage?.complete === false || claim.qualifier.marks.includes('partial');
+const against = (claim: Claim): boolean => claim.statement.verdict === 'fail' || determinedError(claim);
+const undecided = (claim: Claim): boolean => claim.validity.status !== 'valid' || claim.statement.verdict === 'inconc' || claim.statement.verdict === 'error' || claim.statement.verdict === 'none';
+/** What a claim says, after the place in the hand-in it is about. */
+const stated = (claim: Claim): string => (claim.pointer === undefined || claim.pointer === '' || claim.statement.text.includes(claim.pointer) ? sentence(claim.statement.text) : `${claim.pointer}: ${sentence(claim.statement.text)}`);
+const inBrackets = (codes: readonly string[]): string => (codes.length === 0 ? '' : ` (${[...new Set(codes)].map(words).join(', ')})`);
+const READ_IN_PART = 'The sources were read only in part.';
+const MODEL_JUDGEMENT = 'A model judged this. Nobody has confirmed it.';
+
+/** The exact words a claim rests on, where the claim does not say them itself. */
+function evidence(claims: readonly Claim[]): string[] {
+  const shown = claims.map((claim) => claim.statement.text).join('\n');
+  const texts = [...new Set(claims.flatMap((claim) => (claim.resolutions ?? []).filter((value) => !value.references.includes(value.text)).map((value) => value.text)))].filter((text) => !shown.includes(text));
+  return texts.length === 0 ? [] : [`Evidence: ${texts.map(quoted).join(', ')}.`];
 }
 
-function conclusionStatements(texts: readonly string[]): string[] {
-  return [...new Set(texts.filter((text) => text.length > 0))];
+/** One claim that belongs to no item, as a line. */
+function claimLine(claim: Claim): string {
+  const verdict = claim.statement.verdict;
+  const head = claim.validity.status !== 'valid' ? `No longer valid${inBrackets([claim.validity.status])}: `
+    : undecided(claim) ? `No conclusion${inBrackets(claim.statement.reason === undefined ? [] : [claim.statement.reason])}: `
+    : against(claim) ? 'Failed: ' : verdict === 'pass' ? 'Passed: ' : '';
+  return [`${head}${stated(claim)}`, ...(readInPart(claim) ? [READ_IN_PART] : []), ...evidence([claim]), ...(madeByModel(claim) ? [MODEL_JUDGEMENT] : [])].join(' ');
 }
 
-function itemConclusion(item: ItemResult, original: ItemProjection | undefined, voice: Voice, dispatchRunning = false): string {
-  const word = voice.word;
-  const pending = item.requirements.some(requirement => requirement.status === 'pending' || requirement.unsatisfied_reason === 'independence_unknown');
-  const wrong = item.requirements.filter(requirement => requirement.status === 'unsatisfied' && requirement.unsatisfied_reason === 'outcome_mismatch');
-  const claims = item.requirements.flatMap(requirement => requirement.claims);
-  const model = claims.some(claim => claim.qualifier.epistemic === 'model_judgment' || claim.warrant.producer === 'model');
-  const partial = claims.some(claim => claim.qualifier.coverage?.complete === false || claim.qualifier.marks.includes('partial'));
-  const packDetermined = item.requirements.some(requirement => requirement.claims.some(packMarkedDeterminedError));
-  const determined = wrong.length > 0 || packDetermined || item.requirements.some(requirementDeterminedError);
-  const unknown = !determined && (partial || pending || item.requirements.length === 0 || claims.some(claim => claim.validity.status !== 'valid' || userVerdict(claim.statement.verdict) === null) || item.requirements.some(requirement => requirement.layers.some(layer => isUnknownVerdict(layer))));
-  const status = determined ? (model ? '未确认' : '已确认') : unknown ? '未知' : model ? '未确认' : '已确认';
-  const judgment = determined ? '错误' : unknown ? null : '正确';
-  const problems = item.requirements.filter(requirement => requirement.status !== 'satisfied' || requirement.layers.some(layer => isUnknownVerdict(layer)) || requirement.claims.some(packMarkedDeterminedError));
-  const layers = problems.flatMap(requirement => requirement.layers.filter(layer => layer.verdict !== 'pass'));
-  const gapFacts = [...new Set(problems.flatMap((requirement) => {
-    const fromLayers = requirement.layers.flatMap((layer) => typeof layer.missing === 'string' ? [layer.missing] : []);
-    const fromClaims = requirement.claims
-      .filter((claim) => claim.statement.verdict === 'inconc' || claim.statement.verdict === 'error' || claim.statement.verdict === 'fail' || packMarkedDeterminedError(claim))
-      .map((claim) => claim.statement.text);
-    return [...fromLayers, ...fromClaims];
-  }).filter((text) => text.length > 0))];
-  const inFlight = unknown && !partial && dispatchRunning && layers.length > 0 && layers.every((layer) => layer.layer === 'dynamic');
-  const statement = voice.say(determined
-    ? conclusionStatements([
-      ...wrong.map((requirement) => messageOf(requirement)).filter((text): text is string => Boolean(text)),
-      ...gapFacts,
-    ]).join('；') || '检查发现错误'
-    : inFlight
-      ? '测试执行还在进行，还没有设备输出'
-      : unknown
-        ? (gapFacts.length > 0 ? gapFacts.join('；') : '还没有确认结论')
-        : conclusionStatements(claims.map(claim => claim.statement.text)).join('；') || '已按要求检查');
-  const statedNext = statement.includes('下一步');
-  const parts = [`${caseName(original, item.label, voice)}：${statement}`, `状态${status}`];
-  if (judgment !== null) parts.push(`判断${judgment}`);
-  if (inFlight) {
-    parts.push('下一步由模型在测试执行结束后读取设备输出');
-  } else if (determined) {
-    parts.push(`原因${[...new Set(layers.map(userReason))].join('、') || USER_REASON.unattributed}`);
-    if (!statedNext) parts.push('下一步由模型改正');
-  } else if (unknown) {
-    parts.push(`原因${partial ? USER_REASON.data_gap : [...new Set(layers.map(userReason))].join('、') || USER_REASON.unattributed}`);
-    if (!statedNext) {
-      const exits = layers.filter((layer) => layer.exit !== undefined).map((layer) => userNextStep(layer, word));
-      const next = exits.length > 0 ? exits : [
-        partial ? '用户补齐资料后重新交给 Hub 检查' : userNextStep({}, word),
-      ];
-      parts.push(`下一步${conclusionStatements(next).join('；')}`);
-    }
-  }
-  const quotes = [...new Set(claims.flatMap(claim => claim.resolutions?.filter(value => !value.references.includes(value.text)).map(value => value.text) ?? []))].filter((text) => !statement.includes(text));
-  if (quotes.length) parts.push(`证据${quotes.join('；')}`);
-  if (item.replaced_criteria?.length) parts.push(...item.replaced_criteria.map(change => `${word}的要求由${change.old}改为${change.new}`));
-  parts.push(`决定者${[...new Set(claims.map(claim => USER_DECIDER[claim.warrant.producer]))].join('、') || USER_DECIDER.function}`);
-  return parts.join('；');
+/** What the check of one requirement came to and why; nothing where it is satisfied and nothing speaks against it. */
+function requirementSentences(requirement: RequirementResult, running: boolean): string[] {
+  const { claims, status, unsatisfied_reason: why } = requirement;
+  const open = requirement.layers.filter((layer) => isUnknownVerdict(layer)), missed = requirement.layers.filter((layer) => layer.verdict !== 'pass');
+  if (running && missed.length > 0 && missed.every((layer) => layer.layer === 'dynamic' && isUnknownVerdict(layer)) && !claims.some(against)) return ['Running on the devices, no result yet.'];
+  const speaking = claims.filter((claim) => against(claim) || undecided(claim));
+  if (status === 'satisfied' && open.length === 0 && speaking.length === 0) return [];
+  const lapsed = claims.flatMap((claim) => (claim.validity.status === 'valid' ? [] : [claim.validity.status]));
+  const state = why === 'outcome_mismatch' || status === 'unsatisfied' && claims.some(against) || claims.some(determinedError) ? 'failed'
+    : lapsed.length > 0 ? `no longer valid${inBrackets(lapsed)}`
+    : status === 'satisfied' && open.length === 0 ? 'satisfied, with a finding that does not block'
+    : status === 'unsatisfied' ? `not satisfied${inBrackets([why!])}` : `no conclusion${inBrackets(open.flatMap((layer) => layer.reason ?? []))}`;
+  // A requirement can miss its expectation although no claim of it fails: then the claim that its layer names says what was found.
+  const code = requirement.layers.find((layer) => layer.code !== undefined)?.code;
+  const found = speaking.length > 0 ? speaking : claims.filter((claim) => code !== undefined && claim.statement.code === code).concat(claims).slice(0, 1);
+  const texts = new Set(found.map((claim) => claim.statement.text));
+  return [`Requirement ${requirement.requirement}: ${state}.`, ...new Set(found.map(stated)), sentences(missed.flatMap((layer) => (layer.missing === undefined || texts.has(layer.missing) ? [] : [layer.missing])))];
 }
 
-function resultConclusions(result: ValidationResult, originals: readonly ItemProjection[], voice: Voice, dispatchRunning = false): string[] {
-  const items = new Map(originals.map(item => [item.id, item]));
-  const conclusions = itemsOf(result.partitions).map(({ item }) => itemConclusion(item, items.get(item.item), voice, dispatchRunning));
-  return result.acceptance === 'accepted' && conclusions.length === 0 ? [`没有需要检查的${voice.word}。`] : conclusions;
+/** Where the result has put one item, and why: its requirements that are not satisfied, or what its checks found. */
+function itemLine({ item, partition }: Placed, original: ItemProjection | undefined, running = false): string {
+  const claims = item.requirements.flatMap((requirement) => requirement.claims);
+  const problems = item.requirements.flatMap((requirement) => requirementSentences(requirement, running));
+  const parts = [`${itemName(original, item.item, item.label)}: ${words(partition)}${'reason' in item ? inBrackets([item.reason]) : ''}.`];
+  parts.push(...new Set(problems.length > 0 ? problems : claims.map(stated)));
+  if (claims.some(readInPart)) parts.push(READ_IN_PART);
+  if (item.skip_reason !== undefined && !parts.some((part) => part.includes(item.skip_reason!))) parts.push(`Reason given: ${sentence(item.skip_reason)}`);
+  parts.push(...evidence(claims));
+  if (claims.some(madeByModel)) parts.push(MODEL_JUDGEMENT);
+  for (const change of item.replaced_criteria ?? []) parts.push(`Its requirement was changed from ${quoted(change.old)} to ${quoted(change.new)}.`);
+  return parts.filter((part) => part !== '').join(' ');
+}
+
+interface Placed { partition: DeliveryDisposition; item: ItemResult }
+/** Items in partition order. */
+const itemsOf = (partitions: DeliveryDispositions): Placed[] => DELIVERY_DISPOSITION.flatMap((partition) => partitions[partition].map((item) => ({ partition, item })));
+
+function resultLines(result: ValidationResult, originals: readonly ItemProjection[], running = false): string[] {
+  const items = new Map(originals.map((item) => [item.id, item]));
+  const lines = itemsOf(result.partitions).map((placed) => itemLine(placed, items.get(placed.item.item), running));
+  return result.acceptance === 'accepted' && lines.length === 0 ? ['There is nothing to check.'] : lines;
+}
+
+/** How many items a result has and how many of them are in each partition; an item without a conclusion is no failed one. */
+function countsSentence(counts: DeliveryCounts): string {
+  const total = DELIVERY_DISPOSITION.reduce((sum, disposition) => sum + counts[disposition], 0);
+  if (total === 0) return '';
+  const placed = DELIVERY_DISPOSITION.filter((disposition) => counts[disposition] > 0).map((disposition) => `${counts[disposition]} ${words(disposition)}`);
+  return `${countOf(total, 'item')}: ${placed.join(', ')}.${counts.unknown > 0 ? ` ${counts.unknown} of them without a conclusion.` : ''}`;
+}
+
+// ---------------------------------------------------------------- start_run
+
+/** A line a device printed, with its control characters made visible. */
+const visibly = (line: string): string => line.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, (control) => `\\x${control.charCodeAt(0).toString(16).padStart(2, '0')}`);
+
+function printed(claim: Claim, field: 'help' | 'output'): string[] {
+  const text = claim.statement.data?.[field];
+  return [claimLine(claim), ...(typeof text === 'string' ? ['The device printed:', ...text.split(/\r\n|\r|\n/).map(visibly)] : [])];
 }
 
 function startText(v: StartOut, context: TextContext): string {
-  if (v.call_result === 'error' || v.run === undefined) return errorText(v, context);
-  const voice = voiceOf(context);
-  if (context.done !== undefined && context.done.length > 0) return context.done.map(voice.say).join('\n');
+  if (v.call_result === 'error' || v.run === undefined) return errorText(v);
   const run = v.run;
-  const word = voice.word;
-  const lines = [run.build === undefined ? '资料已读取。' : `资料已读取，本次检查采用构建 ${run.build}。`, ...(context.notices ?? []).map(voice.say)];
-  if (context.production !== undefined && context.production !== null) lines.push(...resultConclusions(context.production, run.items, voice), ...context.production.cross_item.map(claim => claimFor(claim, voice)));
-  else lines.push(...run.items.map(item => `${caseName(item, item.label, voice)}，${voice.say(itemSummary(item))}；状态未知；原因缺资料；下一步由模型按说明检查${word}；决定者程序`));
-  for (const source of run.sources) if (source.coverage?.complete === false) lines.push(`${word}或资料尚未读全；状态未知；原因缺资料；下一步由用户补齐资料。`);
-  for (const gap of context.unavailable ?? []) lines.push(`状态未知；原因缺资料；下一步由用户提供可读取的${gap.role === 'subject' ? word : '资料'}。`);
+  if (v.done !== undefined && v.done.length > 0) return [`Run ${run.run} is done.`, ...v.done.map(sentence)].join('\n');
+  const lines = [`Run ${run.run} is open.${run.build === undefined ? '' : ` It reads build ${run.build}.`}`, ...(v.notices ?? []).map(sentence)];
+  if (context.production !== undefined && context.production !== null) {
+    if (v.result !== undefined) lines.push(`The Hub has checked it: ${v.result.reference}. ${countsSentence(v.result.counts)}`.trim());
+    lines.push(...resultLines(context.production, run.items), ...context.production.cross_item.map(claimLine));
+  } else {
+    lines.push(run.items.length === 0 ? 'It has no items.' : `${countOf(run.items.length, 'item')} to check:`, ...run.items.map((item) => `- ${itemName(item, item.id, item.label)}. ${itemSummary(item)}`.trimEnd()));
+  }
+  for (const source of run.sources) if (source.coverage?.complete === false) lines.push(`Read only in part: ${source.label === undefined ? '' : `${quoted(source.label)}, `}${source.external ?? source.reference}.${source.coverage.note === undefined ? '' : ` ${sentence(source.coverage.note)}`}`);
+  for (const gap of v.source_context?.unavailable ?? []) lines.push(`Not readable, so the run has it not: ${gap.external} (${words(gap.role)}).`);
   for (const change of run.criterion_changes ?? []) {
-    const item = run.items.find(item => item.id === change.item);
-    const state = change.superseded_by ? '已有新的修改意见' : change.accepted === true ? '修改意见已确认' : change.accepted === false ? `修改意见未确认，${change.reason}` : change.expired ? '修改意见已过期' : '修改意见尚未确认';
-    lines.push(`${caseName(item, item?.label ?? '', voice)}，${change.assertion}；${state}；状态${change.accepted === true ? '已确认' : '未确认'}；下一步${change.next_action}；决定者${USER_DECIDER.human}`);
+    const state = change.superseded_by ? 'a newer proposal has taken its place' : change.accepted === true ? 'accepted' : change.accepted === false ? `refused. ${sentence(change.reason ?? '')}` : change.expired ? 'expired without an answer' : 'not decided yet';
+    lines.push(`${itemName(run.items.find((item) => item.id === change.item), change.item, '')}: a changed requirement was proposed, ${quoted(change.assertion)}: ${sentence(state)} Next: ${sentence(change.next_action)}`);
   }
   for (const observation of run.device_observations ?? []) {
     const data = observation.statement.data;
-    if (data?.kind === 'no_command_devices' && typeof observation.statement.text === 'string') {
-      lines.push(observation.statement.text);
-      continue;
-    }
-    if (typeof data?.label === 'string') {
-      const text = `测试环境 ${data.label}，${typeof data.build === 'string' ? `构建 ${data.build}` : '构建未知'}${observation.qualifier.collected_at ? `，读取时间 ${toolLocalMinute(observation.qualifier.collected_at)}` : ''}`;
-      lines.push(claimFor({ ...observation, statement: { ...observation.statement, text } }, voice));
-    } else lines.push(claimFor(observation, voice));
+    if (typeof data?.label === 'string' && data.kind !== 'no_command_devices' && observation.validity.status === 'valid') lines.push(environmentLine(data.label, typeof data.build === 'string' ? data.build : null, observation.qualifier.collected_at));
+    else lines.push(claimLine(observation));
   }
-  if (run.device_help?.length || run.device_reads?.length) lines.push('设备输出仅供参考，不能作为测试用例的预期结果依据。');
-  for (const claim of run.device_help ?? []) {
-    lines.push(claimFor(claim, voice));
-    const words = claim.statement.data?.help;
-    if (typeof words === 'string') lines.push('设备输出', ...words.split(/\r\n|\r|\n/).map(visibly));
-  }
-  for (const claim of run.device_reads ?? []) {
-    lines.push(claimFor(claim, voice));
-    const words = claim.statement.data?.output;
-    if (typeof words === 'string') lines.push('设备输出', ...words.split(/\r\n|\r|\n/).map(visibly));
-  }
+  if (run.device_help?.length || run.device_reads?.length) lines.push('What a device printed is for reference. It is no ground for an expected result.');
+  for (const claim of run.device_help ?? []) lines.push(...printed(claim, 'help'));
+  for (const claim of run.device_reads ?? []) lines.push(...printed(claim, 'output'));
   return lines.join('\n');
 }
 
-function nodeEntry(node: KnowledgeNode, _root: string, role: CallerRole): Entry {
-  const lines = [node.name, ...node.entries.map(entry => entry.statement)];
-  for (const entry of node.entries) {
-    for (const ground of entry.grounds ?? []) lines.push(`证据${ground.quotation}`);
-  }
+// ---------------------------------------------------------------- get_nodes
+
+const nodeLines = (node: KnowledgeNode): string[] => {
+  const lines = [node.path === '/' || node.path.endsWith(`/${node.name}`) ? node.path : `${node.path}: ${node.name}`];
+  for (const entry of node.entries) lines.push(`  ${quoted(entry.statement)}`, ...(entry.grounds ?? []).map((ground) => `  Ground: ${quoted(ground.quotation)}`));
   for (const view of node.contributions ?? []) {
     const contribution = view.contribution;
-    if (contribution === undefined) {
-      lines.push('相关资料尚未读全；状态未知；原因缺资料；下一步由用户继续读取完整资料。');
-      continue;
+    if (contribution === undefined) lines.push('  A contribution is not shown here. Read on to get it.');
+    else if (!('statement' in contribution)) lines.push(`  The text of a contribution cannot be read.${view.note === null ? '' : ` ${sentence(view.note)}`}`);
+    else {
+      const feeding = contribution.feeding;
+      const contradicts = contribution.relation?.kind === 'contradicts' || feeding && 'relations' in feeding && feeding.relations?.some((relation) => relation.kind === 'contradicts');
+      lines.push(`  Contribution of a model, not confirmed: ${quoted(contribution.statement)} Source: ${quoted(contribution.source.quote)}`
+        + (view.status === 'valid' ? '' : ` No longer valid (${words(view.status)}).`)
+        + (feeding && 'device' in feeding && feeding.device ? ` Seen on ${feeding.device}${'bed' in feeding && feeding.bed ? `, ${feeding.bed}` : ''}.` : '')
+        + (contradicts ? ' It contradicts another source.' : ''));
     }
-    if (!('statement' in contribution)) {
-      lines.push(proseByRole(role, 'contribution_unreadable'));
-      if (view.note !== null) lines.push(view.note);
-      continue;
-    }
-    const changed = view.status !== 'valid';
-    lines.push(`${contribution.statement}；状态${changed ? '未知' : '未确认'}${changed ? '；原因缺资料；下一步由用户重新检查原句' : ''}；决定者模型`);
-    if (view.status === 'grounds_withdrawn') lines.push('资料或证据已撤回，历史原句保留。');
-    if (view.status === 'cited_fragment_changed') lines.push('被引用的原句已经改变。');
-    lines.push(`证据${contribution.source.quote}`);
-    const feeding = contribution.feeding;
-    if (feeding && 'device' in feeding && feeding.device) lines.push(`测试环境 ${feeding.device}${'bed' in feeding && feeding.bed ? `，${feeding.bed}` : ''}`);
-    const conflict = contribution.relation?.kind === 'contradicts' || feeding && 'relations' in feeding && feeding.relations?.some(relation => relation.kind === 'contradicts');
-    if (conflict) lines.push('两份资料的说法有冲突；状态未知；原因还没查清；下一步由用户比较两边原句。');
   }
-  lines.push(...node.children.map(child => child.name));
+  if (node.children.length > 0) lines.push(`  Below it: ${node.children.map((child) => child.name).join(', ')}`);
   if (node.backlinks) {
-    lines.push(`相关资料共 ${node.backlinks.total ?? node.backlinks.entries.length} 份。`);
-    lines.push(...node.backlinks.entries.map(link => link.summary));
-    if (node.backlinks.total !== null && node.backlinks.entries.length < node.backlinks.total) lines.push('还有相关资料未列出；状态未知；原因缺资料；下一步由用户继续读取相关资料。');
+    const { total, entries } = node.backlinks;
+    lines.push(`  ${countOf(total ?? entries.length, 'related entry', 'related entries')}${total !== null && entries.length < total ? `, ${entries.length} shown here` : ''}.`, ...entries.map((link) => `  - ${quoted(link.summary)}`));
   }
   return lines;
-}
+};
 
-const MEMORY_NOTE = '记忆只供参考，不作为检查测试用例的资料或证据。';
-const ENTRY_QUALIFICATION = {
-  verified: '', unverified: '',
-  withdrawn: '资料或证据已撤回，当前结论状态未知；原因缺资料；下一步由用户重新检查当前资料。以下是当时保存的原文。\n',
-  superseded: '资料已有新版本，以下是当时保存的原文。\n',
-} as const satisfies Record<KnowledgeEntryStatus, string>;
+const MEMORY_NOTE = 'Memory is for reference. It is no source and no ground of a check.';
+const ENTRY_STATE = {
+  verified: null, unverified: null,
+  withdrawn: 'This entry was withdrawn, or its grounds were. What follows is the stored text:',
+  superseded: 'A newer entry has taken the place of this one. What follows is the stored text:',
+} as const satisfies Record<KnowledgeEntryStatus, string | null>;
 
 function observationText(result: NonNullable<NodesOut['observability']>): string {
-  if ('calls' in result) {
-    return [
-      `调用记录 ${result.calls.length} 条。`,
-      ...result.calls.map(call => `${toolLocalMinute(call.at)}，${oneLine(call.tool)}，${labelOf('call_result', call.call_result)}，耗时 ${call.duration_ms} 毫秒` +
-        (call.acceptance ? `，回执${labelOf('acceptance', call.acceptance)}` : '')),
-      ...(result.next ? ['还有调用记录未列出，请继续读取。'] : []),
-    ].join('\n');
-  }
+  if ('calls' in result) return [
+    `${countOf(result.calls.length, 'call')}${result.next ? ', and there are more: read on with next' : ''}.`,
+    ...result.calls.map((call) => [toolLocalMinuteEnglish(call.at), oneLine(call.tool), call.call_result, ...(call.error_code ? [call.error_code] : []), `${call.duration_ms} ms`, ...(call.acceptance ? [words(call.acceptance)] : [])].join(', ')),
+  ].join('\n');
   const detail = result.trace;
-  if (!detail) return '没有读到这次调用的步骤；状态未知；原因缺资料；下一步由用户检查这次调用是否属于当前账户、是否还在保留期内，或稍后重读。';
+  if (!detail) return 'No step of this call was found: it is no call of this account, or it is older than the log.';
   type Step = (typeof detail.roots)[number];
   const lines: string[] = [];
   const append = (node: Step, depth: number): void => {
-    const usage = Object.entries(node.usage).map(([name, value]) => `${name} ${value}`).join('、');
-    lines.push(`${'  '.repeat(Math.min(5, depth))}${oneLine(node.name)}，耗时 ${node.duration_ms} 毫秒` +
-      (node.level === 'default' ? '' : `，${labelOf('step_level', node.level)}`) + (usage ? `，用量 ${usage}` : ''));
+    lines.push(`${'  '.repeat(Math.min(5, depth))}${[oneLine(node.name), `${node.duration_ms} ms`, ...(node.level === 'default' ? [] : [node.level]), ...Object.entries(node.usage).map(([name, value]) => `${name} ${value}`)].join(', ')}`);
     for (const child of node.children) append(child, depth + 1);
   };
   for (const root of detail.roots) append(root, 0);
-  return [`这次调用的步骤 ${lines.length} 个${detail.truncated ? '，超过读取上限，只列出一部分' : ''}。`, ...lines].join('\n');
+  return [`${countOf(lines.length, 'step')} of this call${detail.truncated ? '. There are more than can be read' : ''}.`, ...lines].join('\n');
 }
 
 /** The sources of the reader's own bases that belong to the version, said as what they are: his, and not the released manual. */
 function supplementLines(supplements: NonNullable<NodesOut['supplements']>): string[] {
-  const lines: string[] = [];
-  for (const supplement of supplements) {
-    if (supplement.sources.length === 0) lines.push(`补充来源“${supplement.title}”是你为这个版本设的，里面现在没有可读的内容；状态未知；原因缺资料；下一步由用户检查这个知识库的来源。`);
-    for (const source of supplement.sources) {
-      if (source.text === null) {
-        lines.push(`补充来源“${supplement.title}”里的 ${source.label} 现在读不出：${source.unread ?? '原因没有查清'}；状态未知；原因缺资料；下一步由用户检查这个来源。`);
-        continue;
-      }
-      lines.push(`补充来源“${supplement.title}”（${source.label}）：你自己设的，没有经过正式发布的检查，不是手册。`, source.text);
-      if (source.truncated) lines.push('这份补充来源很长，只列出了开头；完整内容按它的引用读。');
-    }
-  }
-  return lines;
+  return supplements.flatMap((supplement) => {
+    const base = `the knowledge base ${quoted(supplement.title)}, which the reader added to this version`;
+    if (supplement.sources.length === 0) return [`There is nothing to read now in ${base}.`];
+    return supplement.sources.flatMap((source) => source.text === null
+      ? [`${quoted(source.label)} of ${base}, cannot be read now.${source.unread === null ? '' : ` ${sentence(source.unread)}`}`]
+      : [`${quoted(source.label)} of ${base}. It is not the released manual${source.truncated ? ', and this is only its start' : ''}:`, source.text]);
+  });
 }
 
+const PLACES = { team: 'the public space', personal: 'the personal space', shared: 'what is shared with the account' } as const satisfies Partial<Record<KnowledgeSearchScope, string>>;
+/** The spaces in the order in which they are named. */
+const SPACES = Object.keys(PLACES) as Array<keyof typeof PLACES>;
+
+/** The spaces of a scope in a sentence. `withoutPersonal`: the personal space is not at the Hub, and nothing was looked for in it. */
+export function placesOf(scope: KnowledgeSearchScope, withoutPersonal = false): string {
+  const places = (scope === 'all' ? SPACES : [scope]).filter((place) => !(withoutPersonal && place === 'personal')).map((place) => PLACES[place]);
+  return places.length < 2 ? places.join('') : `${places.slice(0, -1).join(', ')} and ${places.at(-1)!}`;
+}
+
+/** The parts of the knowledge a search went through, each with how many of its entries hold the words. A part that is not named was not searched. `passages`: those of the knowledge bases, where they were searched. */
+export function searchedNote(searched: readonly SearchedPart[], account: string, passages?: number): string {
+  const lines = searched.flatMap(({ line, entries }) => (line === null ? [] : [`${said(line)} ${entries}`]));
+  const spaces = SPACES.flatMap((place) => {
+    const parts = searched.filter(({ line, space }) => line === null && place === (space === 'team' ? 'team' : space === account ? 'personal' : 'shared'));
+    return parts.length === 0 ? [] : [`${PLACES[place]}${place === 'team' ? ' outside the version lines' : ''} ${parts.reduce((sum, { entries }) => sum + entries, 0)}`];
+  });
+  return `Searched, with the number of entries found: ${[...lines, ...spaces, ...(passages === undefined ? [] : [`the knowledge bases of the account ${passages}`])].join(', ')}`;
+}
+
+function searchText(v: NodesOut, matches: NonNullable<NodesOut['matches']>, context: TextContext): string {
+  const query = context.searchQuery, entries = query?.entries ?? matches.length, passages = query?.passages ?? 0, all = entries + passages;
+  const words = query === undefined ? '' : ` for ${quoted(query.search)}${query.paths === undefined ? '' : ` at or below ${query.paths.map(said).join(', ')}`}`;
+  // Where a part of the scope was not searched, the numbers are those of the others.
+  const where = query === undefined ? '' : ` in ${v.coverage !== undefined && v.coverage.total === undefined ? 'what was searched' : placesOf(query.scope)}`;
+  const head = all === 0 ? `Nothing found${words}${where}.`
+    : `${countOf(entries, 'entry', 'entries')} found${words}${where}${passages > 0 ? `, and ${countOf(passages, 'passage')} in the knowledge bases of the account` : ''}.${matches.length < all ? ` ${matches.length} of them ${matches.length === 1 ? 'is' : 'are'} listed here.` : ''} They are leads, and no evidence of a task.`;
+  return [
+    ...(query?.nowhere === true ? [] : [head]),
+    ...(v.coverage?.note ? [sentence(v.coverage.note)] : []),
+    ...matches.map((hit) => `- ${hit.reference}: ${quoted(hit.statement)}`),
+    ...errorLines(v.warnings ?? []),
+    ...(v.next ? [MORE] : []),
+  ].join('\n');
+}
+
+const MORE = 'There is more. Read on with the cursor in next.';
+const MORE_MEMORY = 'There is more. Read on with next as memory.cursor.';
+
 function nodesText(v: NodesOut, context: TextContext): string {
-  if (v.call_result === 'error') return errorText(v, context);
-  const voice = voiceOf(context);
+  if (v.call_result === 'error') return errorText(v);
   if (v.skill_file) return v.skill_file.text;
   if (v.observability) return observationText(v.observability);
-  if (v.memory_document) return `${v.memory_document.title}\n${MEMORY_NOTE}\n${v.memory_document.markdown}`;
-  if (v.memory_page) return [MEMORY_NOTE, ...v.memory_page.items.map(document => document.title)].join('\n');
-  if (v.matches !== undefined) {
-    const scopeLabel = context.searchQuery?.scope === 'team' ? '公共空间'
-      : context.searchQuery?.scope === 'personal' ? '个人空间'
-        : context.searchQuery?.scope === 'shared' ? '共享空间'
-          : '公共空间、个人空间及共享空间';
-    const head = context.searchQuery
-      ? `用关键词“${context.searchQuery.search}”检索过${scopeLabel}，找到 ${v.matches.length} 份相关资料，仅作参考。`
-      : `找到 ${v.matches.length} 份相关资料，仅作参考。`;
-    return [head, ...v.matches.map(hit => hit.statement), ...(v.warnings ?? []).map(warning => voice.say(`${warning.message}；下一步${warning.fix ?? '用户检查资料'}`))].join('\n');
-  }
+  if (v.memory_document) return [`${quoted(v.memory_document.title)}. ${MEMORY_NOTE}`, v.memory_document.markdown, ...(v.memory_document.next ? [MORE_MEMORY] : [])].join('\n');
+  if (v.memory_page) return [`${countOf(v.memory_page.items.length, 'memory document')}. ${MEMORY_NOTE}`, ...v.memory_page.items.map((document) => `- ${document.document}: ${quoted(document.title)}`), ...errorLines(v.warnings ?? []), ...(v.memory_page.next ? [MORE_MEMORY] : [])].join('\n');
+  if (v.matches !== undefined) return searchText(v, v.matches, context);
   if (v.call_status) {
     const status = v.call_status;
-    return [`正在处理 ${status.active_total} 次，已结束 ${status.completed.length} 次。`, ...(status.active.map(call => `开始时间 ${toolLocalMinute(call.started_at)}`)), ...(status.missing ? [voice.say(`状态未知；原因缺资料；${status.missing}`)] : []), voice.say(`下一步${status.next_action}`)].join('\n');
+    return [
+      `${countOf(status.active_total, 'such call')} running, ${status.completed.length} finished.`,
+      ...status.active.map((call) => `Running since ${toolLocalMinuteEnglish(call.started_at)}: trace ${call.trace}`),
+      ...status.completed.map((call) => `Finished: trace ${call.trace}, ${toolLocalMinuteEnglish(call.at)}, ${call.call_result}${call.error_code === null ? '' : `, ${call.error_code}`}`),
+      ...(status.missing === undefined ? [] : [sentence(status.missing)]),
+      `Next: ${sentence(status.next_action)}`,
+    ].join('\n');
   }
   if (v.content !== undefined) {
-    const content = v.content, status = content.structure?.entry_status;
-    const entryQualification = isKnowledgeEntryStatus(status) ? ENTRY_QUALIFICATION[status] : '';
-    const withdrawn = content.structure?.grounds_withdrawn, hidden = content.structure?.grounds_withdrawn_hidden_count;
-    const groundsWithdrawn = Array.isArray(withdrawn) && withdrawn.length > 0 || typeof hidden === 'number' && hidden > 0;
-    const groundsQualification = groundsWithdrawn && status !== 'withdrawn' ? '证据已撤回，当前结论状态未知；原因缺资料；下一步由用户重新检查当前资料。以下是当时保存的结论。\n' : '';
-    return entryQualification + groundsQualification + contentText(content, v.trace, context);
+    const structure = v.content.structure, status = structure?.entry_status, state = isKnowledgeEntryStatus(status) ? ENTRY_STATE[status] : null;
+    const withdrawn = Array.isArray(structure?.grounds_withdrawn) && structure.grounds_withdrawn.length > 0 || typeof structure?.grounds_withdrawn_hidden_count === 'number' && structure.grounds_withdrawn_hidden_count > 0;
+    const grounds = withdrawn && status !== 'withdrawn' ? 'Its grounds were withdrawn, so what it concludes no longer holds. What follows is the stored text:' : null;
+    return [state, grounds, contentText(v.content, context)].filter((part) => part !== null).join('\n');
   }
-  const nodes = v.nodes ?? [];
-  const role = callerRole(context);
-  if (nodes.length === 0 && context.nodeContext?.version) {
-    const missingDetail = v.coverage?.note ? `：${v.coverage.note}` : '';
-    return `版本 ${context.nodeContext.version} 的手册里没有找到相关内容${missingDetail}`;
-  }
-  return ['手册和命令树', ...nodes.flatMap(node => entryLines(nodeEntry(node, v.root ?? '', role))), ...supplementLines(v.supplements ?? []), ...(v.next ? ['还有资料未列出，请继续读取。'] : [])].join('\n');
+  const nodes = v.nodes ?? [], missed = errorLines(v.warnings ?? []), note = v.coverage?.note ? [sentence(v.coverage.note)] : [];
+  if (nodes.length === 0) return [...note, ...missed].join('\n') || 'There is nothing there.';
+  // The last page of a read that is not complete says what is left out.
+  return [...nodes.flatMap(nodeLines), ...supplementLines(v.supplements ?? []), ...(v.coverage?.complete === false && !v.next ? note : []), ...missed, ...(v.next ? [MORE] : [])].join('\n');
 }
 
 function insidePair(text: string, at: number): boolean {
@@ -899,147 +470,93 @@ function insidePair(text: string, at: number): boolean {
   return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
 }
 
-function contentText(c: Content, _trace: string, context: TextContext): string {
-  const voice = voiceOf(context);
+function contentText(c: Content, context: TextContext): string {
   if (c.text === undefined) {
-    if (c.read_tier === 'retain_only') {
-      return `${c.note ? `${voice.say(c.note)}；` : ''}原文尚未读出；状态未知；原因缺资料；下一步：这份来源只保留，不会放开；需要其中的内容时，按原对象重新读取，得到一份可读的新记录。`;
-    }
-    return `${c.note ? `${voice.say(c.note)}；` : ''}${proseByRole(callerRole(context), 'content_unread')}`;
+    const why = c.read_tier === 'retain_only' ? 'The Hub only keeps this source and does not give its text. To get what it holds, read the original object again: that makes a new record.' : `Its text is not given: its read tier is ${c.read_tier}.`;
+    return [...(c.note ? [sentence(c.note)] : []), why].join(' ');
   }
   if (c.reference.startsWith('rec:')) {
-    const word = voice.word;
     let value: unknown;
-    try { value = JSON.parse(c.text); } catch { return c.text; }
+    try { value = forModel(JSON.parse(c.text)); } catch { return c.text; }
     if (typeof value === 'string') return value;
+    const items = context.items ?? [], original = (id: string) => items.find((item) => item.id === id);
     const result = StoredValidationResult.safeParse(value);
-    if (result.success) return [...resultConclusions(result.data, context.items ?? [], voice), ...result.data.cross_item.map(claim => claimFor(claim, voice))].join('\n');
-    const shape = z.union(DELIVERY_DISPOSITION.map(partition => StoredPartitionItem[partition]));
+    if (result.success) return [...resultLines(result.data, items), ...result.data.cross_item.map(claimLine)].join('\n');
+    // A fragment of a result does not say its partition: the reference that points at it does.
+    const partition = DELIVERY_DISPOSITION.find((disposition) => c.reference.includes(`#/partitions/${disposition}`));
+    const shape = z.union(DELIVERY_DISPOSITION.map((disposition) => StoredPartitionItem[disposition]));
+    const placed = (row: z.infer<typeof shape>): string => itemLine({ partition: partition ?? ('code' in row ? 'rejected' : 'reason' in row ? 'pending' : 'accepted'), item: row }, original(row.item));
     const item = shape.safeParse(value);
-    if (item.success) return itemConclusion(item.data, context.items?.find(original => original.id === item.data.item), voice);
-    const items = shape.array().safeParse(value);
-    if (items.success) return items.data.length ? items.data.map(item => itemConclusion(item, context.items?.find(original => original.id === item.item), voice)).join('\n') : `没有${word}。`;
+    if (item.success) return placed(item.data);
+    const rows = shape.array().safeParse(value);
+    if (rows.success) return rows.data.length > 0 ? rows.data.map(placed).join('\n') : 'It has no items.';
     const originals = ItemProjection.array().safeParse(value);
-    if (originals.success) return originals.data.length ? originals.data.map(item => caseName(item, item.label, voice)).join('\n') : `没有${word}。`;
-    return '资料已读取，完整内容在机器可读答复中。';
+    if (originals.success) return originals.data.map((row) => itemName(row, row.id, row.label)).join('\n');
+    return 'The record is in content.text of the machine-readable answer.';
   }
   const lines = c.text.split('\n');
   const position = context.cursor ? cursorPosition(c.reference, context.cursor) : null;
   const valid = position !== null && lines[position.line] !== undefined && (position.offset === 0 || position.offset < lines[position.line].length) && !insidePair(lines[position.line], position.offset);
   const start = valid ? position : { line: 0, offset: 0 };
-  const notice = context.cursor && !valid ? '读取位置无效，下面从头显示。\n' : '';
-  return `${notice}原文（${c.text.length} 个字符）：\n${[lines[start.line].slice(start.offset), ...lines.slice(start.line + 1)].join('\n')}`;
+  return `${context.cursor && !valid ? 'The cursor is no position in this text. It is shown from the start. ' : ''}The original text, ${countOf(c.text.length, 'character')}${valid ? `, from line ${start.line + 1} on` : ''}:\n${[lines[start.line].slice(start.offset), ...lines.slice(start.line + 1)].join('\n')}`;
 }
 
-function resolveText(v: ResolveOut, context: TextContext): string {
-  if (v.call_result === 'error' || v.resolution === undefined) return errorText(v, context);
-  if (v.resolution === 'unresolved' && v.command_check?.evidence_status === 'not_in_manual') {
-    const versionPrefix = v.command_check.version ? `版本 ${v.command_check.version} 的` : '';
-    return `在${versionPrefix}命令树中没有找到命令“${v.command_check.command}”。`;
-  }
-  const state = v.resolution === 'resolved' ? '已确认' : '未知';
-  const lines = [`原句检查状态${state}。`, ...v.references.map(reference => reference.text)];
-  if (state === '未知') lines.push('原因还没查清；下一步由用户给出更完整的原句。');
-  return lines.join('\n');
+// ---------------------------------------------------------------- resolve_reference
+
+function resolveText(v: ResolveOut): string {
+  if (v.call_result === 'error' || v.resolution === undefined) return errorText(v);
+  const check = v.command_check;
+  if (v.resolution === 'unresolved' && check?.evidence_status === 'not_in_manual') return `The command tree${check.version ? ` of version ${check.version}` : ''} has no command ${quoted(check.command)}.`;
+  const head = v.resolution === 'resolved' ? 'Resolved.' : v.resolution === 'ambiguous' ? `Ambiguous: it fits ${countOf(v.references.length, 'place')}. Give a longer passage.` : 'Not resolved.';
+  return [head, ...v.references.map((reference) => `- ${reference.reference}: ${quoted(reference.text)}`), ...new Set(v.diagnostics.map(sentence))].join('\n');
 }
 
-function noteNext(note: DispatchNote): string | undefined {
-  return note.missing_facts?.length ? [...new Set(note.missing_facts.map((row) => row.next_action))].join('；') : note.next_action ?? undefined;
+// ---------------------------------------------------------------- submit_result
+
+/** The next step of a note that its text does not name yet: that of its missing facts, else its own. */
+function noteNext(note: DispatchNote, shown: string): string {
+  const steps = [...new Set(note.missing_facts?.length ? note.missing_facts.map((row) => row.next_action) : note.next_action ? [note.next_action] : [])].filter((step) => !shown.includes(step.trim()));
+  return steps.length === 0 ? '' : ` Next: ${sentences(steps)}`;
 }
 
-function splitCallErrorProse(message: string): { category: string; fact: string; next: string } | null {
-  const matched = message.trim().match(CATEGORY_PROSE);
-  if (!matched) return null;
-  const body = matched[2].trim();
-  const sentences = body.match(/[^。！？]+[。！？]/gu);
-  if (sentences && sentences.length >= 2) {
-    const next = sentences[sentences.length - 1].replace(/[。！？]$/u, '').trim();
-    const fact = sentences.slice(0, -1).join('').replace(/[。！？]$/u, '').trim();
-    return { category: matched[1], fact, next };
-  }
-  return { category: matched[1], fact: body.replace(/[。！？]$/u, '').trim(), next: '' };
-}
-
+/** One note on the run on the devices. Which sentence it gets is decided by its fields, never by the words of its text. */
 export function dispatchNoteLine(note: DispatchNote): string {
-  const message = note.text;
-  if (note.ended === null) return message;
-  const callError = CATEGORY_HEAD.test(message.trim());
-
-  if (
-    !callError
-    && note.submission_verified === true
-    && note.outcome === 'not_dispatched'
-    && note.frozen !== true
-    && note.booking?.coverage_complete === false
-  ) {
+  if (note.ended === null) return sentence(note.text);
+  if (note.submission_verified === true && note.outcome === 'not_dispatched' && note.frozen !== true && note.booking?.coverage_complete === false) {
     const count = note.booking.declared_device_count;
-    const devices = typeof count === 'number' && Number.isInteger(count) && count >= 0 ? `共 ${count} 台设备` : '设备数量尚未检查';
-    const next = noteNext(note);
-    return `核验正确（已确认）；本次没有测试执行，因为这次运行没有带着测试环境的预订；测试环境：${note.booking.target}（${devices}）${next ? `；下一步：${next}` : ''}。`;
+    const devices = typeof count === 'number' && Number.isInteger(count) && count >= 0 ? ` (${countOf(count, 'device')})` : '';
+    return `The check passed. Nothing ran on the devices: the run has no booking of the environment ${quoted(note.booking.target)}${devices}.${noteNext(note, '')}`;
   }
   const notRun = note.outcome === 'not_dispatched' || note.outcome === 'target_rejected' || note.outcome === 'proven_not_executed';
-  if (note.result !== undefined && !notRun) {
-    return '设备输出已取回；状态未知；原因还没查清；下一步由模型检查设备输出。';
-  }
-
-  if (callError) {
-    const parts = splitCallErrorProse(message);
-    if (parts === null) return message;
-    return callErrorLine(parts.category, parts.fact, parts.next.length > 0 ? parts.next : noteNext(note));
-  }
-
-  // Which ending a note gets is decided by its fields (how the job ended, whether it is held for an answer, its outcome), not by the words
-  // the dispatch package wrote for a reader: those words change, and two wordings of one outcome once got two different endings.
-  if (note.ended === 'unknown' || note.frozen === true || note.outcome === 'unknown') {
-    return `${message}；状态未知；原因还没查清；决定者程序`;
-  }
+  if (note.result !== undefined && !notRun) return `The run on the devices is over. Its results: ${note.result}`;
+  if (note.ended === 'unknown' || note.frozen === true || note.outcome === 'unknown') return `It is not known whether the run on the devices took place. ${sentence(note.text)}${noteNext(note, note.text)}`;
   if (notRun) {
-    // A dispatch that never ran on the devices: the facts the dispatch package recorded and their next step are written out, and the cases
-    // stay unknown, because no device judged them (it is never shown as an error of the cases). Where no fact was recorded the package's
-    // own sentence is kept, which names its next step.
-    const unjudged = '未取得用例在设备上的判断，状态未知；决定者程序仅披露派发记录';
-    if (!note.missing_facts?.length) return `${message.replace(/[。；]?$/u, '')}；${unjudged}`;
-    const fact = [...new Set(note.missing_facts.map((row) => row.fact))].join('；');
-    return `测试执行${labelOf('effect_outcome', note.outcome!)}：${fact}。下一步：${noteNext(note)}；${unjudged}`;
+    const facts = note.missing_facts?.length ? sentences(note.missing_facts.map((row) => row.fact)) : sentence(note.text);
+    return `Nothing ran on the devices (${words(note.outcome!)}). ${facts}${noteNext(note, facts)}`;
   }
-  return `${message}；状态未知；原因还没查清；下一步由用户继续读取设备输出；决定者程序`;
+  return `${sentence(note.text)}${noteNext(note, note.text)}`;
 }
 
-function submitLead(v: Pick<SubmitOut, 'acceptance' | 'step_name' | 'errors'>): string {
-  const name = typeof v.step_name === 'string' ? v.step_name.trim() : '';
-  const labeled = name.length > 0 ? name : null;
-  if (v.acceptance === 'accepted') return labeled ? `${labeled}已检查。` : '检查已完成。';
-  // A check the Hub could not finish found nothing wrong: the reader is not sent to change a submission nobody has judged.
-  if ((v.errors?.length ?? 0) > 0 && v.errors!.every((error) => error.code === 'check_error')) return labeled ? `${labeled}没有检查完。` : '检查没有做完。';
-  return labeled ? `${labeled}有错误。` : '检查有错误。';
+function submitLead(v: SubmitOut): string {
+  const step = v.step_name?.trim() ? `Step ${quoted(v.step_name.trim())}: ` : '';
+  const lead = v.acceptance === 'accepted' ? `checked. ${v.counts === undefined ? '' : countsSentence(v.counts)}`.trimEnd()
+    // A check the Hub could not finish found nothing wrong: nobody has judged the submission.
+    : v.errors.length > 0 && v.errors.every((error) => error.code === 'check_error') ? 'the check did not finish. Nothing is judged.'
+    : 'not accepted.';
+  return step === '' ? `${lead[0]!.toUpperCase()}${lead.slice(1)}` : `${step}${lead}`;
 }
 
 function submitText(v: SubmitOut, context: TextContext): string {
-  const voice = voiceOf(context);
-  const notes: readonly DispatchNote[] = v.dispatch ?? [];
+  const notes: readonly DispatchNote[] = v.dispatch ?? [], items = context.items ?? [];
+  const accepted = v.acceptance === 'accepted' ? v.result : undefined;
   const lines = [submitLead(v)];
-  const represented = new Set(v.acceptance === 'accepted' && v.result !== undefined ? itemsOf(v.result.partitions).map(({ item }) => item.item) : []);
-  if (v.acceptance === 'accepted' && v.result !== undefined) {
-    lines.push(...resultConclusions(v.result, context.items ?? [], voice, notes.some((note) => note.ended === null)));
-    lines.push(...v.result.cross_item.map(claim => claimFor(claim, voice)));
-  }
+  if (accepted !== undefined) lines.push(...resultLines(accepted, items, notes.some((note) => note.ended === null)), ...accepted.cross_item.map(claimLine));
   if (v.result?.contributions) {
-    const saved = v.result.contributions;
-    lines.push(`资料已保存 ${saved.stored.length} 条，未保存 ${saved.not_stored.length} 条。`);
-    for (const rejected of saved.not_stored) {
-      const original = context.items?.find(item => item.id === rejected.item);
-      lines.push(`${original ? caseName(original, original.label, voice) : '资料未保存'}，${voice.say(rejected.reason)}；状态已确认；判断错误；原因缺资料；下一步由用户补齐资料。`);
-    }
+    const { stored, not_stored: refused } = v.result.contributions;
+    lines.push(`${countOf(stored.length, 'contribution')} stored, ${refused.length} not stored.`, ...refused.map((row) => `${itemName(items.find((item) => item.id === row.item), row.item, '')}: not stored. ${sentence(row.reason)}`));
   }
-  lines.push(...sayOnce(notes.map((note) => voice.say(dispatchNoteLine(note)))));
-  lines.push(...submitErrorBlocks(v.errors, context, represented));
+  lines.push(...sayOnce(notes.map(dispatchNoteLine)), ...submissionErrors(v.errors, items, new Set(accepted === undefined ? [] : itemsOf(accepted.partitions).map(({ item }) => item.item))));
   return lines.join('\n');
-}
-
-function sayOnce(lines: readonly string[]): string[] {
-  const counts = new Map<string, number>();
-  for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
-  return [...counts].map(([line, count]) => (count > 1 ? `${line}（×${count}）` : line));
 }
 
 // ---------------------------------------------------------------- entry point
@@ -1053,20 +570,45 @@ const RENDERERS: Record<string, (value: never, context: TextContext) => string> 
   submit_result: submitText,
 };
 
-export function modelReferencesText(value: Record<string, unknown>, context: TextContext = {}): string {
-  return '供模型引用\n' + JSON.stringify({
-    ...value,
+/** The line above the answer as JSON. The tools of the packs find the JSON of a kept answer by it (ANSWER_HEADINGS). */
+const ANSWER_HEADING = 'Machine-readable answer';
+/** A text of this many characters is long. */
+const LONG_TEXT = 80;
+/** A path, a reference or a link: the next call needs it as it is, however long it is. */
+const ADDRESS = /^(?:\/|[a-z][a-z0-9+.-]*:)\S*$/i;
+
+/** A value without the long texts that `shown` has word for word. `left` gets the place of each, a place in a list as *. */
+function withoutShown(value: unknown, shown: string, at: string, left: Set<string>): unknown {
+  if (Array.isArray(value)) return value.map((row) => withoutShown(row, shown, `${at}/*`, left));
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(Object.entries(value).flatMap(([key, field]) => {
+    const place = `${at}/${key}`;
+    if (typeof field !== 'string' || field.length < LONG_TEXT || ADDRESS.test(field) || !shown.includes(field)) return [[key, withoutShown(field, shown, place, left)]];
+    left.add(place);
+    return [];
+  }));
+}
+
+/**
+ * The answer as JSON, for what the text above it does not say: the ids and references that the next call takes, the fields, the counts. A
+ * client that gives its model the text blocks gives it both, so a long text that `shown`, the first block, has word for word is not
+ * written again here: `texts_above` names the fields it was left out of. The whole answer is in structuredContent.
+ */
+export function modelReferencesText(value: Record<string, unknown>, context: TextContext = {}, shown = ''): string {
+  const left = new Set<string>(), rest = recordsOf(shown === '' ? value : withoutShown(value, shown, '', left));
+  return ANSWER_HEADING + '\n' + JSON.stringify({
+    ...rest,
     original_cases: context.items?.map(item => ({ id: item.id, autoid: item.fields.autoid ?? item.fields.case_id ?? null, title: item.fields.title ?? null })),
-    source_context: context.unavailable === undefined && context.gaps === undefined ? undefined : { unavailable: context.unavailable, gaps: context.gaps },
+    texts_above: left.size === 0 ? undefined : [...left],
   });
 }
 
+/** The text of an answer. `value` and `context` are what forModel returned. */
 export function toolText(tool: string, value: unknown, context: TextContext = {}): string {
   const render = RENDERERS[tool] as ((value: unknown, context: TextContext) => string) | undefined;
   if (render === undefined) throw new Error(`no text renderer for ${tool}`);
   return render(value, context);
 }
 
-export function fallbackText(_tool: string, _value: unknown, context: TextContext = {}): string {
-  return proseByRole(callerRole(context), 'fallback');
-}
+/** Stands in for a text that could not be laid out: the answer itself is never lost to it. */
+export const FALLBACK_TEXT = 'The call has an answer, but this text of it could not be written. Read the machine-readable answer.';

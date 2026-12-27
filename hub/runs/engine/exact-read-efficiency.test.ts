@@ -17,7 +17,7 @@ function fixture() {
   };
   const parser: Parser = { id: 'synthetic', version: 1, mediaTypes: ['text/plain'], limits: { maxBytes: 1000, maxDepth: 2, maxNodes: 100 }, parse: () => document };
   const ctx = { deps: { records: { artifacts: { source: async () => { reads++; return readable ? { bytes, size: bytes.length, mediaType: 'text/plain', readTier: 'model_readable' } : null; } }, store: {} }, knowledge: { treeReader: () => ({}) } }, parsers: createParserRegistry([parser]), documents: createDocumentCache(), log: () => {} } as unknown as EngineContext;
-  const scope: RunScope = { reader: { user: 'synthetic', role: 'user' }, sources: new Map([[sha, 'subject']]), records: new Map(), subject: { shas: new Set([sha]), records: new Set() }, root: null, catalogs: [], candidates: async () => [] };
+  const scope: RunScope = { reader: { user: 'synthetic', role: 'user' }, sources: new Map([[sha, 'subject']]), records: new Map(), subject: { shas: new Set([sha]), records: new Set() }, root: null, catalogs: [], candidates: async () => [], unread: async () => [] };
   const references = Array.from({ length: 40 }, (_, n) => `src:${sha}/synthetic@1/l/${n + 1}`);
   return { resolver: createResolver(ctx, scope, 'model'), references, stats: () => ({ reads, batches, singles }), setReadable: (value: boolean) => { readable = value; } };
 }

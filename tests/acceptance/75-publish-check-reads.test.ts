@@ -7,15 +7,17 @@
 // The case rebuilds that shape on synthetic packs: a workflow that needs a skill, with runs that ended and runs that were left open,
 // all past their deadline; then a folder with a new version of the workflow, of a system pack, of a product pack and of the skill,
 // checked with `circle-hub pack publish --dry-run` and loaded with `circle-hub pack publish`, at two sizes of history. It counts
-// reads of the record store (counts of queries, never time): neither command reads a result, an action or a successor of a run past
-// its deadline, and the runs are listed once per check of the skill and of the product pack and for no other pack. Beside the counts
-// it pins that no answer changed: a run still inside its deadline refuses the load of the workflow and of the skill, is named, and is
-// read; the load goes through once that run has its accepted result.
+// reads of the record store (counts of queries and of runs, never time): neither command reads a run past its deadline, nor a result, an
+// action or a successor of one. Each run carries all its cases, and on 2026-12-25 seven packs took twenty minutes to publish because
+// every check read every run. A run stored before runs were indexed by their deadline is read once, for that entry. Beside the counts it
+// pins that no answer changed: a run still inside its deadline refuses the load of the workflow and of the skill, is named, and is read;
+// the load goes through once that run has its accepted result.
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import pg from 'pg';
 import { PgRecordStore } from '../../hub/records/store.ts';
 import { casesBytes, ITEM, stagePack, stageSubmission } from '../../hub/runs/engine/testing/late-packs.ts';
 import { productPack, systemPack, writePack, type PackDescription } from '../../hub/runs/packs/testing/builder.ts';
@@ -31,8 +33,6 @@ const SYSTEM = 'synthetic-tracker';
 const PRODUCT = 'synthetic-line';
 const FLOW = 'synthetic-stage';
 const HOUR = 3600_000;
-/** The packs of a folder: the workflow, the system pack, the product pack and the skill. */
-const PACKS = 4;
 
 const skillPack = (version: string): PackDescription => ({
   id: SKILL,
@@ -62,6 +62,9 @@ const ACTIONS = 'find action runs.action.run';
 const SUCCESSORS = 'find run runs.predecessor';
 const BY_PACK = 'find run runs.pack';
 const ALL_RUNS = 'list run';
+/** Runs handed out with their bodies: those whose deadline is in this hour or later, and those that have no entry for their deadline. */
+const OPEN = 'runs that are open';
+const UNINDEXED = 'runs without the entry';
 
 const count = (reads: Reads, name: string): number => reads.get(name) ?? 0;
 
@@ -70,8 +73,9 @@ async function counted<T>(body: () => Promise<T>): Promise<{ result: T; reads: R
   const reads = new Map<string, number>();
   const tally = (name: string): void => void reads.set(name, count(reads, name) + 1);
   type Read = (this: unknown, query: { kind?: string; key?: string }, ...rest: unknown[]) => unknown;
-  const prototype = PgRecordStore.prototype as unknown as { find: Read; list: Read };
-  const original = { find: prototype.find, list: prototype.list };
+  type Rows = (this: unknown, query: { key: string }, ...rest: unknown[]) => Promise<unknown[]>;
+  const prototype = PgRecordStore.prototype as unknown as { find: Read; list: Read; findMany: Rows; findLacking: Rows };
+  const original = { find: prototype.find, list: prototype.list, findMany: prototype.findMany, findLacking: prototype.findLacking };
   prototype.find = function (query, ...rest) {
     tally(`find ${query.kind ?? '*'} ${query.key}`);
     return original.find.call(this, query, ...rest);
@@ -80,11 +84,20 @@ async function counted<T>(body: () => Promise<T>): Promise<{ result: T; reads: R
     tally(`list ${query.kind}`);
     return original.list.call(this, query, ...rest);
   };
+  prototype.findMany = async function (query, ...rest) {
+    const rows = await original.findMany.call(this, query, ...rest);
+    if (query.key === 'runs.due') reads.set(OPEN, count(reads, OPEN) + rows.length);
+    return rows;
+  };
+  prototype.findLacking = async function (query, ...rest) {
+    const rows = await original.findLacking.call(this, query, ...rest);
+    if (query.key === 'runs.pack') reads.set(UNINDEXED, count(reads, UNINDEXED) + rows.length);
+    return rows;
+  };
   try {
     return { result: await body(), reads };
   } finally {
-    prototype.find = original.find;
-    prototype.list = original.list;
+    Object.assign(prototype, original);
   }
 }
 
@@ -172,14 +185,12 @@ test('checking a publication reads nothing of a run past its deadline, and still
     assert.deepEqual(await inUse(), [`${FLOW}@${version}`], 'the new version of the workflow is the one in use');
     current = version;
 
-    // The dry run is one check of each pack; the load checks them once more as it publishes them.
-    for (const [what, reads, checks] of [['dry run', preflight.reads, 1], ['load', load.reads, 2]] as const) {
+    for (const [what, reads] of [['dry run', preflight.reads], ['load', load.reads]] as const) {
       const label = `${runs} runs, ${what}`;
       assert.equal(count(reads, RESULTS), 0, `${label}: no result of a run past its deadline is read`);
       assert.equal(count(reads, ACTIONS), 0, `${label}: no action of a run past its deadline is read`);
       assert.equal(count(reads, SUCCESSORS), 0, `${label}: no successor of a run past its deadline is read`);
-      assert.equal(count(reads, BY_PACK), PACKS * checks, `${label}: the runs of a pack are read through the index once per check`);
-      assert.equal(count(reads, ALL_RUNS), 2 * checks, `${label}: all runs are listed once per check of the skill and of the product pack, for no other pack`);
+      assert.deepEqual([BY_PACK, ALL_RUNS, OPEN, UNINDEXED].map((name) => count(reads, name)), [0, 0, 0, 0], `${label}: no run past its deadline is read`);
     }
   }
 
@@ -187,6 +198,14 @@ test('checking a publication reads nothing of a run past its deadline, and still
   // and is named; the load goes through once that run has its accepted result, and the check reads it.
   const live = await start();
   const next = await folder('1.0.3');
+  // As after the upgrade to this version: the runs of before have no entry for their deadline.
+  const direct = new pg.Client({ ...postgres.config, database: database.database, ssl: false });
+  await direct.connect();
+  try {
+    await direct.query("SET session_replication_role = 'replica'");
+    assert.equal((await direct.query("DELETE FROM record_index WHERE key = 'runs.due'")).rowCount, runs + 1);
+  } finally { await direct.end(); }
+  let unindexed = runs + 1;
   for (const [what, argv] of [
     ['the skill, dry run', ['--dry-run', join(next, SKILL)]],
     ['the skill', [join(next, SKILL)]],
@@ -197,7 +216,10 @@ test('checking a publication reads nothing of a run past its deadline, and still
     assert.equal(refusal.code, 1, `${what} is refused while a run is inside its deadline:\n${text}`);
     assert.ok(text.includes('publish.compiling'), `${what}: the refusal is the one for a pack someone compiles with:\n${text}`);
     assert.ok(text.includes(live) && text.includes(member.user.name), `${what}: the refusal names the run and who compiles:\n${text}`);
+    assert.equal(count(reads, UNINDEXED), unindexed, `${what}: the runs without the entry are read at the first check and not again`);
+    unindexed = 0;
     // The control of the zero counts above: a read under these keys is counted where it does happen.
+    assert.ok(count(reads, OPEN) > 0, `${what}: the run inside its deadline is read`);
     assert.ok(count(reads, ACTIONS) > 0, `${what}: the actions of a run inside its deadline are read`);
     assert.ok(count(reads, SUCCESSORS) > 0, `${what}: the successors of a run inside its deadline are read`);
   }

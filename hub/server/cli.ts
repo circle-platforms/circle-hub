@@ -34,7 +34,7 @@ import { deploymentEnvironment, loadServerConfig, prepareDatabase, serve, type S
 import { commandStep, setTraceStatus, startTelemetry, startTrace, step, traceSinkInstalled, tracing, type Telemetry } from '../telemetry/api.ts';
 import { readReleaseId } from './release.ts';
 import { listRunInventory, RUN_LIST_DEFAULT_LIMIT, RUN_LIST_MAX_LIMIT, RUN_LIST_STATES, runListLines, type RunListState } from './run-list.ts';
-import { countsLine } from './text.ts';
+import { countsLine } from './claims.ts';
 import { DEFAULT_ADMIN_NAME, initialPassword } from '../records/api.ts';
 import { issueSetupCode, issueRebuildCode } from './setup-code.ts';
 import { BATCH_DEFAULT_CONCURRENCY, BATCH_MAX_CONCURRENCY, BATCH_MAX_INTERVAL_MS, BATCH_MAX_OBJECTS, BATCH_MAX_PER_RUN, RUN_BATCH_USAGE, batchLines, boundedOption, labelOfRow, objectsOf, startBatch } from './cli-run-batch.ts';

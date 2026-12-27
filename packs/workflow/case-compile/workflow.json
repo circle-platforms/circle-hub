@@ -123,6 +123,17 @@
         "pack": "recompose",
         "after_start": true
       }
+    },
+    {
+      "slot": "evidence",
+      "role": "expected",
+      "description": "可选。规格书：重组运行绑定的那几份原件，写它们的 src: 引用，按摘要绑定同样的字节，不重新读取文件。自动化用例可以像引用手册一样逐字引用它们；没有绑定的原件引用不了",
+      "accepts": [
+        "text/markdown",
+        "text/plain"
+      ],
+      "required": false,
+      "many": true
     }
   ],
   "parameters": [

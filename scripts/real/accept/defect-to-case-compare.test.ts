@@ -1,5 +1,6 @@
 // Synthetic tests of accept/defect-to-case-compare.ts: the head-overlap ratios, the verbatim report read from the
 // Hub's claims (never recomputed), and the duplicate-set comparison in both directions and the equal case.
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, statSync, mkdirSync } from 'node:fs';
@@ -19,6 +20,7 @@ const docGold = {
 };
 
 const draft = (title: string, command: string, expected = '设置成功') => ({
+  id: `id of ${title}`,
   title,
   steps: [{ text: `执行 ${command}`, command }],
   expected: [{ text: expected }],
@@ -42,7 +44,7 @@ const resultWith = (groundedClaims: unknown[], duplicateClaims: unknown[] = []) 
 
 const supportClaim = { statement: { text: '所有期望结果均具有对应引文依据，未引入无原文依据的数字、命令或开关状态', verdict: 'pass' } };
 const refuteQuoteClaim = { statement: { text: '第 1 个起草用例第 1 个期望结果文字中包含数字“60”，但所附引文中未包含此数字', code: 'defect-to-case.unsupported_entity', verdict: 'fail' } };
-const dupClaim = (title: string) => ({ statement: { text: `起草用例“${title}”与已索引用例重复：文档 24110 节点 case-1“widget health interval pool1 5”（tree:ref）`, code: 'defect-to-case.duplicate_case', verdict: 'fail' } });
+const dupClaim = (title: string) => ({ statement: { text: 'synthetic', code: 'defect-to-case.duplicate_case', verdict: 'fail', data: { draft_id: `id of ${title}`, duplicate_of: { document: '24110', node: 'case-1' } } } });
 
 describe('draftsOf and the head overlap (report only, no verdict)', () => {
   test('drafts come from items[].slots.cases[].data', () => {
@@ -113,6 +115,12 @@ describe('the duplicate sets: exact identity against the Hub’s flagged set', (
     assert.deepEqual(comparison.duplicates.goldIdentical, []);
     assert.deepEqual(comparison.duplicates.hubFlagged, ['参数不一样的草稿']);
     assert.deepEqual(comparison.duplicates.onlyHub, ['参数不一样的草稿']);
+    assert.equal(comparison.duplicates.equal, false);
+  });
+
+  test('a duplicate that names no draft of the submission is a difference', () => {
+    const comparison = computeComparison(docGold, submissionOf(draft('已提交的草稿', 'widget health interval pool1 60')), resultWith([supportClaim], [dupClaim('没有提交的草稿')]));
+    assert.equal(comparison.duplicates.onlyHub.length, 1);
     assert.equal(comparison.duplicates.equal, false);
   });
 
