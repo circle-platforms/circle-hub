@@ -199,16 +199,14 @@ jobs:
         include:
           - { suite: unit, shard: 1/2 }
           - { suite: unit, shard: 2/2 }
-          - { suite: acceptance, shard: 1/10 }
-          - { suite: acceptance, shard: 2/10 }
-          - { suite: acceptance, shard: 3/10 }
-          - { suite: acceptance, shard: 4/10 }
-          - { suite: acceptance, shard: 5/10 }
-          - { suite: acceptance, shard: 6/10 }
-          - { suite: acceptance, shard: 7/10 }
-          - { suite: acceptance, shard: 8/10 }
-          - { suite: acceptance, shard: 9/10 }
-          - { suite: acceptance, shard: 10/10 }
+          - { suite: acceptance, shard: 1/8 }
+          - { suite: acceptance, shard: 2/8 }
+          - { suite: acceptance, shard: 3/8 }
+          - { suite: acceptance, shard: 4/8 }
+          - { suite: acceptance, shard: 5/8 }
+          - { suite: acceptance, shard: 6/8 }
+          - { suite: acceptance, shard: 7/8 }
+          - { suite: acceptance, shard: 8/8 }
     env:
       GUARDED_SHARD: ${{ matrix.shard }}
       # Every sandbox attempt that ends SANDBOX_UNAVAILABLE names its reason in the log (hub/rules/README.md, #96).

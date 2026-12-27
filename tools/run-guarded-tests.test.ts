@@ -111,7 +111,7 @@ test('the Linux slices stay balanced and each isolation acceptance file has a ti
     if (kind === 'acceptance') {
       for (const file of linux.acceptance) assert.ok(GUARDED_MEASURED_SECONDS[file]! > 0, file);
     }
-    for (const total of kind === 'unit' ? [2] : [2, 6, 10]) {
+    for (const total of kind === 'unit' ? [2] : [2, 6, 8]) {
       const loads = Array.from({ length: total }, (_, i) => guardedShardFiles('linux', kind, { index: i + 1, total }).reduce((sum, file) => sum + guardedSeconds(kind, file), 0));
       assert.ok(Math.max(...loads) <= Math.min(...loads) * 1.2, `balanced ${kind} slices: ${loads.join(', ')}`);
     }
