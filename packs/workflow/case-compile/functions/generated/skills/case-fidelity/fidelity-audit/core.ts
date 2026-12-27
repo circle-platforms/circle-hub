@@ -5,8 +5,10 @@ export const FIDELITY_VERDICTS = ['preserved', 'changed', 'unrealized'] as const
 export type FidelityVerdict = typeof FIDELITY_VERDICTS[number];
 export const BRIEF_SCHEMA = 'scenario-fidelity-brief@4' as const;
 const BRIEF_SCHEMA_V3 = 'scenario-fidelity-brief@3' as const, BRIEF_SCHEMA_V2 = 'scenario-fidelity-brief@2' as const;
-/** The earlier briefs whose digests are still recomputed: scenario-fidelity-brief@2, @3 as releases 1.3.0 and 1.4.0 of this pack wrote it, and @4 as 1.5.0, 1.6.0, 1.7.0 and 1.8.0 did. That of 1.6.1 is the same as that of 1.6.0. */
-export type EarlierBrief = '@2' | '1.3.0' | '1.4.0' | '1.5.0' | '1.6.0' | '1.7.0' | '1.8.0';
+/** The earlier briefs whose digests are still recomputed: scenario-fidelity-brief@2, @3 as releases 1.3.0 and 1.4.0 of this pack wrote it, and @4 as 1.5.0, 1.6.0, 1.7.0, 1.8.0 and 1.9.0 did. That of 1.6.1 is the same as that of 1.6.0. */
+export type EarlierBrief = '@2' | '1.3.0' | '1.4.0' | '1.5.0' | '1.6.0' | '1.7.0' | '1.8.0' | '1.9.0';
+/** Whether a form is that of 1.8.0 or an earlier one: 1.9.0 has the blocks and the services as today. */
+const upTo180 = (form: EarlierBrief | null): boolean => form !== null && form !== '1.9.0';
 
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -465,14 +467,16 @@ const rangeOf = (e: Record<string, unknown>): { min?: number; max?: number } => 
 /** How an assertion looks for its text, as it stands in front of the text: "found_times 2", "number_before from 45 to 60". */
 const howShown = (e: Record<string, unknown>): string => [...[e.op, e.count].filter((value) => typeof value === 'string' || typeof value === 'number'), ...(rangeOf(e).min === undefined ? [] : [`from ${String(e.min)} to ${String(e.max)}`])].join(' ');
 /** One assertion of a plan: `at` is the block or step that carries it, `reads` the one whose output it reads, null where the plan has no such output. */
-interface PlanCheck { at: number; reads: number | null; op: string; text: string; count?: number; min?: number; max?: number; expectation: string; cited: string; quoted: string; own: ReadonlyArray<{ word: string; block: number }> }
+interface PlanCheck { at: number; reads: number | null; op: string; text: string; count?: number; min?: number; max?: number; expectation: string; cited: string; quoted: string; own: ReadonlyArray<{ word: string; block: number }>; serves?: readonly string[] }
 /**
  * The expectation that an assertion is for. A cell of the source may have several sentences, each an expectation, and then the one whose words the assertion quotes: an auditor that was told the last one of the
- * cell for every assertion found the others checked by nothing. Undefined where the plan does not say which. recorded: as the releases up to 1.8.0 wrote it.
+ * cell for every assertion found the others checked by nothing. Undefined where the plan does not say which. A check of the runner is bound to a cell as a whole, so it is for every sentence of it.
+ * recorded: the earlier form that is made, where one is.
  */
-function servedBy({ cited, quoted }: PlanCheck, expectations: readonly CitedExpectation[], recorded: boolean): string | undefined {
+function servedBy({ cited, quoted, serves }: PlanCheck, expectations: readonly CitedExpectation[], recorded: EarlierBrief | null): string | readonly string[] | undefined {
+  if (serves?.length && recorded === null) return serves.length === 1 ? serves[0] : serves;
   const cell = expectations.filter((one) => one.reference === cited), whole = cell.filter((one) => one.text === quoted);
-  const said = recorded || cell.length < 2 ? cell.slice(-1) : whole.length ? whole : cell.filter((one) => quoted && one.text.includes(quoted));
+  const said = upTo180(recorded) || cell.length < 2 ? cell.slice(-1) : whole.length ? whole : cell.filter((one) => quoted && one.text.includes(quoted));
   return said.length === 1 ? said[0]!.id : undefined;
 }
 function planChecks(blocks: ReadonlyArray<Record<string, unknown>>, expects: ReadonlyArray<Record<string, unknown>>, checks: AuditScope['checks']): PlanCheck[] {
@@ -486,7 +490,7 @@ function planChecks(blocks: ReadonlyArray<Record<string, unknown>>, expects: Rea
   return [
     ...expects.map((e) => row(e, e.text, typeof e.after === 'number' ? e.after : 0, typeof e.after === 'number' ? e.after : null)),
     ...blocks.flatMap((block, k) => (Array.isArray(block.assertions) ? block.assertions.filter(isRecord).map((a) => row(a, a.literal, k + 1, (typeof a.output === 'string' ? outputs.get(a.output) : k + 1) ?? null)) : [])),
-    ...[...(checks ?? [])].flatMap(([index, list]) => list.map((check): PlanCheck => ({ at: index, reads: index, op: 'registered', text: check.text, expectation: check.expectation ?? '', cited: check.expectation ?? '', quoted: '', own: [] }))),
+    ...[...(checks ?? [])].flatMap(([index, list]) => list.map((check): PlanCheck => ({ at: index, reads: index, op: 'registered', text: check.text, expectation: check.expectation ?? '', cited: check.expectation ?? '', quoted: '', own: [], ...(check.serves ? { serves: check.serves } : {}) }))),
   ];
 }
 /** Which output an assertion reads, as scenario-fidelity-brief@3 listed it. */
@@ -531,9 +535,10 @@ export interface AuditScope {
   sessions?: ReadonlyMap<number, ExecutionContext>;
   /**
    * The checks the runner itself makes of the result of a block, by block index: what each looks at, and the expectation the plan binds to it. The plan writes no
-   * assertion for them. On 2026-12-23 three of 25 right plans were sent back because their briefs named none: "no assertion of the plan shows it".
+   * assertion for them. On 2026-12-23 three of 25 right plans were sent back because their briefs named none: "no assertion of the plan shows it". serves: the ids of all expectations that the plan binds to it,
+   * where expectation is the first of them.
    */
-  checks?: ReadonlyMap<number, ReadonlyArray<{ text: string; expectation?: string }>>;
+  checks?: ReadonlyMap<number, ReadonlyArray<{ text: string; expectation?: string; serves?: readonly string[] }>>;
   /** The services of the test environment that the plan goes to, a line for each with what a command has from there. */
   services?: readonly string[];
   /** The same lines as they were up to release 1.8.0, where they are others today. */
@@ -572,7 +577,7 @@ function readPlan(item: string, original: unknown, plan: unknown, scope: AuditSc
         const kw = isRecord(s.keywords) && Object.keys(s.keywords).length ? { keywords: s.keywords } : {};
         const refs = Array.isArray(s.author_step_refs) ? { author_step_refs: s.author_step_refs } : {};
         return { index: k + 1, kind: text(s.method), host: text(s.object), cmds: Array.isArray(s.args) ? s.args : [], ...kw, ...(s.cleanup === true ? { cleanup: true } : {}), ...refs, ...(asserts.length ? { asserts } : {}) };
-      }), recorded !== null));
+      }), upTo180(recorded)));
   const intent = [normalized.intent];
   if (scope.path?.length) intent.push(`Original path (root to this case): ${JSON.stringify(scope.path)}`);
   if (scope.declared !== undefined) intent.push(`Execution scope declared by the author: ${JSON.stringify(scope.declared)}`);
@@ -639,7 +644,7 @@ const recorded = (schema: string, { item, intent, author_steps, expectations, bl
 
 /** The digest of the brief that an earlier release made of the same plan. */
 export function earlierBriefDigest(form: EarlierBrief, item: string, original: unknown, plan: unknown, scope: AuditScope = {}): string | null {
-  if (form === '1.5.0' || form === '1.6.0' || form === '1.7.0' || form === '1.8.0') { const made = briefBodies(item, original, plan, scope, form); return made && sha(made.asked[form]()); }
+  if (form === '1.5.0' || form === '1.6.0' || form === '1.7.0' || form === '1.8.0' || form === '1.9.0') { const made = briefBodies(item, original, plan, scope, form); return made && sha(made.asked[form]()); }
   // Release 1.3.0 said nothing of the checks registered with the runner, nor how a check of a step looks for its text.
   const read = readPlan(item, original, plan, form === '@2' ? {} : form === '1.3.0' ? { ...scope, checks: undefined } : scope, form);
   return read && (form === '@2' ? digestV2(read.state) : digestV3(read.state, form));
@@ -648,13 +653,13 @@ export function earlierBriefDigest(form: EarlierBrief, item: string, original: u
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 const linesOf = (content: string): string[] => content.replace(/\n$/, '').split('\n');
 /** The blocks or steps of a plan in the one form that the auditor reads. What the program adds, and the parts of a file before its last, are left out. */
-function briefBlocks(data: Record<string, unknown>, scope: AuditScope, { checks, cited, state }: Read, recorded: boolean): BriefBlock[] {
+function briefBlocks(data: Record<string, unknown>, scope: AuditScope, { checks, cited, state }: Read, recorded: EarlierBrief | null): BriefBlock[] {
   const planBlocks = Array.isArray(data.blocks) ? data.blocks.filter(isRecord) : [], planSteps = Array.isArray(data.steps) ? data.steps.filter(isRecord) : [];
   const calls = withScripts(data.scripts, planBlocks.length ? planBlocks : planSteps.map((step): Record<string, unknown> => ({ ...step, call: { object: step.object, method: step.method, args: step.args, keywords: step.keywords } })));
   const read = hostFiles(), shown = new Map<string, number>(), several = state.author_steps.length > 1, many = state.expectations.length > 1;
   const program = (content: string, index: number): string | string[] => { const before = shown.get(content); if (before === undefined) shown.set(content, index); return before === undefined ? linesOf(content) : `the same as in block ${before}`; };
   const written = (file: Exclude<HostFile, { part: true }>, index: number): string | string[] => {
-    if (recorded && ('packed' in file || createHash('sha256').update(file.content).digest('hex') === HOST_TOOL_SHA256)) return program(HOST_TOOL_LINES, index);
+    if (upTo180(recorded) && ('packed' in file || createHash('sha256').update(file.content).digest('hex') === HOST_TOOL_SHA256)) return program(HOST_TOOL_LINES, index);
     return 'content' in file ? program(file.content, index) : PACKED;
   };
   return calls.flatMap((block, k): BriefBlock[] => {
@@ -706,13 +711,16 @@ const NAME_RUN = /[A-Za-z0-9_][A-Za-z0-9._-]{31,}/g;
 
 /**
  * Two sentences of the author that exclude each other, as the record of the recomposition says (open_issues, contradicting_sentences), beside the expected result they belong to:
- * a plan can check one of them, and an auditor that is not told so finds a device that does not do the other.
+ * a plan can check one of them, and an auditor that is not told so finds a device that does not do the other. The record names one sentence of the case. Where that is an expected result they belong to it, and where it is a step
+ * to each expected result that has the words of one of them, by the rule that the check of a record holds a quote to; the first takes those that stand in the steps alone. recorded: as the releases up to 1.9.0 wrote it, with the
+ * first in the place of the one that has the words.
  */
-function withContradictions(expectations: FidelityBrief['expectations'], record: unknown): FidelityBrief['expectations'] {
-  const rows = expectations.map((row) => ({ ...row }));
+function withContradictions(expectations: FidelityBrief['expectations'], record: unknown, recorded: boolean): FidelityBrief['expectations'] {
+  const rows = expectations.map((row) => ({ ...row })), words = (value: unknown): string => text(value).replace(/[\s\p{Cf}*`\\"“”]+/gu, '');
   for (const { atom, contradicting_sentences: pair } of isRecord(record) && Array.isArray(record.open_issues) ? record.open_issues.filter(isRecord) : []) {
-    const row = rows.find((one) => one.expectation_id === atom) ?? rows[0];
-    if (row && Array.isArray(pair) && pair.length === 2) (row.contradiction ??= []).push(`The recomposition judges that “${text(pair[0])}” and “${text(pair[1])}” exclude each other, so that a plan can check only one of them`);
+    if (!Array.isArray(pair) || pair.length !== 2) continue;
+    const named = rows.filter((one) => one.expectation_id === atom), theirs = named.length || recorded ? named : rows.filter((one) => pair.some((said) => words(said) && words(one.text).includes(words(said))));
+    for (const row of theirs.length ? theirs : rows.slice(0, 1)) (row.contradiction ??= []).push(`The recomposition judges that “${text(pair[0])}” and “${text(pair[1])}” exclude each other, so that a plan can check only one of them`);
   }
   return rows;
 }
@@ -734,7 +742,7 @@ function notesTold(notes: NonNullable<AuditScope['notes']>, { author_steps, expe
 function briefBodies(item: string, original: unknown, plan: unknown, scope: AuditScope, recorded: EarlierBrief | null) {
   const read = readPlan(item, original, plan, scope, recorded);
   if (!read) return null;
-  const { state, title } = read, blocks = briefBlocks(isRecord(plan) ? plan : {}, scope, read, recorded !== null);
+  const { state, title } = read, blocks = briefBlocks(isRecord(plan) ? plan : {}, scope, read, recorded);
   const author_steps = state.author_steps.map((step) => ({ n: step.n, text: step.author_text ?? step.text, ...(step.author_text === undefined ? {} : { read_as: step.text, ...(step.basis ? { why: step.basis } : {}) }) }));
   const total = Math.max(0, ...(isRecord(plan) ? [plan.blocks, plan.steps] : []).map((list) => (Array.isArray(list) ? list.filter(isRecord).length : 0)));
   const kinds = [...new Set(blocks.flatMap((block) => (block.asserts ?? []).map((one) => one.op)))], left = leftOut(blocks, total);
@@ -750,14 +758,14 @@ function briefBodies(item: string, original: unknown, plan: unknown, scope: Audi
     author_steps, expectations, ...(addresses.length ? { addresses } : {}), ...(services.length ? { services } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer,
     };
   };
-  const addresses = addressLines(state, words, scope.placed ?? []), services = (recorded === null ? undefined : scope.services_180) ?? scope.services ?? [], expectations = state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) })), told = withContradictions(expectations, original);
-  const noted = scope.notes ?? [], bare = noted.map(({ below, text }) => ({ below, text }));
-  const today = bodyWith(ASKED, addresses, services, told, notesTold(noted, state));
+  const addresses = addressLines(state, words, scope.placed ?? []), services = (upTo180(recorded) ? scope.services_180 : undefined) ?? scope.services ?? [], expectations = state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) })), told = withContradictions(expectations, original, true);
+  const noted = scope.notes ?? [], bare = noted.map(({ below, text }) => ({ below, text })), notes = notesTold(noted, state);
+  const of180 = () => bodyWith(ASKED, addresses, services, told, notes);
   return {
-    today,
+    today: bodyWith(ASKED, addresses, services, withContradictions(expectations, original, false), notes),
     // As those releases wrote them: what an auditor is told from now on goes into today's brief alone, for the judgments that were recorded with these are found by their digests.
-    // 1.8.0 asked what is asked today: what differs is what it said of a compressed file and of a service (recorded).
-    asked: { '1.8.0': () => today, '1.7.0': () => bodyWith(ASKED_170, addresses, services, told, bare), '1.6.0': () => bodyWith(ASKED_160, addresses, services, expectations, bare), '1.5.0': () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations, bare) },
+    // 1.8.0 and 1.9.0 asked what is asked today. What differs is where they had a contradiction and what they said of a check of the runner, and with 1.8.0 what it said of a compressed file and of a service (recorded).
+    asked: { '1.9.0': of180, '1.8.0': of180, '1.7.0': () => bodyWith(ASKED_170, addresses, services, told, bare), '1.6.0': () => bodyWith(ASKED_160, addresses, services, expectations, bare), '1.5.0': () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations, bare) },
     indices: new Set<unknown>(state.blocks.map((block) => block.index)),
   };
 }
@@ -767,7 +775,7 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
   const made = briefBodies(item, original, plan, scope, null);
   if (!made) return null;
   const brief: FidelityBrief = { ...made.today, brief_sha256: sha(made.today) };
-  EARLIER.set(brief, () => ({ digests: (['1.8.0', '1.7.0', '1.6.0', '1.5.0', '1.4.0', '1.3.0', '@2'] as const).flatMap((form) => earlierBriefDigest(form, item, original, plan, scope) ?? []), indices: made.indices }));
+  EARLIER.set(brief, () => ({ digests: (['1.9.0', '1.8.0', '1.7.0', '1.6.0', '1.5.0', '1.4.0', '1.3.0', '@2'] as const).flatMap((form) => earlierBriefDigest(form, item, original, plan, scope) ?? []), indices: made.indices }));
   return brief;
 }
 
@@ -823,8 +831,10 @@ export function authorStepCoverage(brief: Pick<FidelityState, 'author_steps' | '
   return { noun: inBlocks ? '块' : '步骤', unit: inBlocks ? '块' : '步', list: inBlocks ? '/blocks' : '/steps', total: source.length, carriers, uncovered: brief.author_steps.filter((s) => !named.has(s.n)) };
 }
 
-export const listed = (values: readonly string[], limit = 12): string =>
-  !values.length ? '无' : values.slice(0, limit).join('、') + (values.length > limit ? `…（共 ${values.length} 个）` : '');
+export const listed = (values: readonly string[], limit = 12): string => {
+  const shown = values.slice(0, limit).join('、');
+  return !values.length ? '无' : values.length > limit ? `${shown}…（共 ${values.length} 个）` : shown;
+};
 
 export const shownValue = (value: unknown): string => {
   if (value === undefined) return '没有';
@@ -844,7 +854,7 @@ export function uncoveredAuthorStep(
 ): { message: string; english: string } {
   const { noun, unit, list, total, carriers } = coverage;
   const rowsText = (rows: ReadonlyArray<{ index: number; id?: string }>): string =>
-    unit === '块' ? listed(rows.map((r) => `第 ${r.index} 块${r.id !== undefined ? `（${r.id}）` : ''}`)) : `第 ${listed(rows.map((r) => String(r.index)))} ${unit}`;
+    unit === '块' ? listed(rows.map((r) => `第 ${r.index} 块${r.id !== undefined ? `（${r.id}）` : ''}`)) : `第 ${listed(rows.map((r) => String(r.index)))} 步`;
   const byRef = new Map<string, AuthorStepCarrier[]>();
   for (const row of carriers) for (const ref of row.refs) byRef.set(ref, [...(byRef.get(ref) ?? []), row]);
   const carrying = new Set(carriers.map((r) => r.index));

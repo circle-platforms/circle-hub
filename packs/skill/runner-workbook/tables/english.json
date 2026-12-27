@@ -1,0 +1,6 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "读写自动化运行器的用例工作簿：填运行器模板、确定性打包、G 列语法、回读模型。工作流内嵌使用，不判断内容": "Reads and writes the test case workbook of the automation executor: fills in the template of the executor, packs the file deterministically, handles the syntax of column G and reads the workbook back as a model. Workflows embed this pack. It does not judge content"
+  }
+}

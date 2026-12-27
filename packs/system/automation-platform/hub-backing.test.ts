@@ -7,7 +7,7 @@ import { Database, createPool } from '../../../hub/records/api.ts';
 import { startPostgres } from '../../../hub/testing/postgres.ts';
 import { openTestRecords } from '../../../hub/testing/records.ts';
 import { connectAutomationPlatformMcpClient, startAutomationPlatformHttp } from './mcp-server.ts';
-import { createClaimGuard, notGivenSentence } from '../../../hub/server/assemble/claim-guard.ts';
+import { createClaimGuard, notGiven } from '../../../hub/server/assemble/claim-guard.ts';
 import { SYNTHETIC_CONSOLE_PASSWORD } from '../../../hub/server/testing.ts';
 import { createHubAutomationBacking, createHubTokenCallerResolver } from './hub-backing.ts';
 import { scriptedBooking } from './scripted-booking.ts';
@@ -179,7 +179,7 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
     // He was never given it: the name stays the administrator's, with the invented devices he wrote.
     const takeover = await ownerMcp.call('bed/register', { inventory: sampleBed('bed-pg-1') });
     assert.equal(takeover.isError, true, JSON.stringify(takeover));
-    assert.match(JSON.stringify(takeover), new RegExp(notGivenSentence('bed-pg-1').slice(0, 30)));
+    assert.match(JSON.stringify(takeover), new RegExp(notGiven('bed-pg-1').english.message.slice(0, 60)));
     assert.deepEqual(await leases.registrations('bed/'), [], 'nobody owns the prefix');
     assert.equal((((await ownerMcp.call('bed/list')).structuredContent ?? {}) as { count?: number }).count, 0, 'and it is not in his list');
     // The member who was given it may register it (the design the page keeps: an environment of his own is his).

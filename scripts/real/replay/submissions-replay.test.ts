@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import pg from 'pg';
 import { osIsolationAvailable } from '../../../hub/rules/api.ts';
-import { writePack } from '../../../hub/runs/api.ts';
+import { writePack } from '../../../hub/runs/packs/testing/builder.ts';
 import { SITE_PACK, reviewPack, syncSiteFiles, writeTestPacks } from '../../../hub/server/assemble/test-packs.ts';
 import { createTestHub, type TestHub } from '../../../hub/server/testing-real.ts';
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';

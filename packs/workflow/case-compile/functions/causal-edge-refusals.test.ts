@@ -38,7 +38,7 @@ test('an edge that ends at a configuration block says that the end is no observa
   '看到：{"from":"b_set","to":"b_more"}',
   '允许：to 取 b_set（第 2 步）之后（含它自己）的观察块 id：b_probe',
   `本条的块 id（按自动化用例里的顺序）：${ALL_IDS}`,
-  '下一步：to 改成上面允许的观察块 id（真正检验这条配置的那一个）','locator 仍指向手册里说明它们关系的原文','边的终点必须是观察，不能指向另一条配置，也不能指向排在起点前面的块');
+  '下一步：to 改成上面允许的观察块 id（真正检验这条配置的那一个）','locator 仍指向手册或规格书里说明它们关系的原文','边的终点必须是观察，不能指向另一条配置，也不能指向排在起点前面的块');
  lacks(gap.message,'起点 from 写的是');
 });
 
@@ -72,7 +72,7 @@ test('a configuration without an edge to a later observation is named by its blo
  const {f,data}=scenario([{from:'b_more',to:'b_probe'}]);
  const gap=missing(gapsOf(data,f),'/blocks/1/call') as any;assert.ok(gap,JSON.stringify(gapsOf(data,f)));
  has(gap.message,'配置块 b_set（ORBIT_0.command，第 2 步）没有因果边指向它之后的观察块','看到：block_context.causal_links 里没有以它为起点的边','允许：to 取 b_set 之后（含它自己）的观察块 id：b_probe',
-  '下一步：在 block_context.causal_links 加一条 {"from":"b_set","to":"<上面允许的一个>","locator":{"reference":"<引用>","line_range":[<首行>,<末行>]}}','to 选真正检验这条配置的观察','locator 指向手册里说明这条配置影响该观察的原文','不能从合法 after 推定因果');
+  '下一步：在 block_context.causal_links 加一条 {"from":"b_set","to":"<上面允许的一个>","locator":{"reference":"<引用>","line_range":[<首行>,<末行>]}}','to 选真正检验这条配置的观察','locator 指向手册或规格书里说明这条配置影响该观察的原文','不能从合法 after 推定因果');
  assert.equal(missing(gapsOf(data,f),'/blocks/2/call'),undefined,'b_more has its edge');
  lacks(gap.message,'b_show','quote');
 });

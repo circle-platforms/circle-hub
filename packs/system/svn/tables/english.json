@@ -1,0 +1,17 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "SVN 目录深度或成员数量超过只读上限；请管理员缩小目录范围或复核预算后重跑，不截断目录清单": "The SVN directory is deeper, or has more members, than the limit for reads allows. The directory listing is not cut short. Ask an administrator to make the directory range smaller or to review the budget, then run again",
+    "缺少或无效的资源设置 settings.repository_path；必须配置服务器 href 中的仓库根绝对路径": "The resource setting settings.repository_path is missing or not valid. It must be the absolute path of the repository root in the href of the server",
+    "SVN 应答缺少有效修订号、成员属性或目录身份，或成员修订号超过批次修订号": "The SVN answer has no valid revision number, member properties or directory identity, or the revision number of a member is higher than that of the batch",
+    "按修订号读取仓库原件": "Reads originals from a repository by revision number",
+    "按目录修订号读取同批原件，凭据只在密钥库": "Reads the originals of one batch at the revision number of the directory. The credential is only in the vault",
+    "仓库根地址": "Root address of the repository",
+    "读取目录修订号": "Reads the revision number of a directory",
+    "按修订号列出目录": "Lists a directory at a given revision number",
+    "按修订号读取文件": "Reads a file at a given revision number",
+    "固定目录修订号并列出成员": "Pins the revision number of a directory and lists its members at this number",
+    "按修订号和路径读取文件": "Reads a file by its revision number and path",
+    "按指定修订号列出一个子目录，不读取当前修订号": "Lists one subdirectory at the given revision number. The current revision number is not read"
+  }
+}

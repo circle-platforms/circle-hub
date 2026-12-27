@@ -41,11 +41,11 @@ export function recountDuplicates(views: unknown[], submission: unknown, xml: st
     const sameTitle=sameNegative.filter(([,v])=>normTitle(v.title)===normTitle(d.data.title??''));
     const own=buckets.filter(b=>b.item===d.item), requirements=own.flatMap(b=>b.requirements??[]).filter(r=>r.requirement==='not_duplicate');
     const claims=requirements.flatMap(r=>r.claims??[]).filter(c=>c.statement?.code==='defect-to-case.duplicate_case'&&c.statement?.verdict===REFUTE);
-    const matching=claims.filter(c=>typeof c.statement?.text==='string'&&c.statement.text.startsWith(`起草用例“${d.data.title??''}”与已索引用例重复`));
-    const hub=new Set<string>();let known=requirements.length===1&&drafts.filter(x=>x.item===d.item&&x.data.title===d.data.title).length===1;
-    for(const c of matching){const target=c.statement?.data?.duplicate_of??c.data?.duplicate_of; if(!object(target)||typeof target.document!=='string'||typeof target.node!=='string') known=false; else hub.add(pair(target.document,target.node));}
-    if(claims.some(c=>!drafts.some(x=>x.item===d.item&&typeof c.statement?.text==='string'&&c.statement.text.startsWith(`起草用例“${x.data.title??''}”与已索引用例重复`)))) known=false;
-    const hubOutputMissing=!known||requirements.some(r=>!['satisfied','unsatisfied'].includes(r.status)||(r.claims??[]).some((c:any)=>(c.statement?.verdict===UNKNOWN||c.statement?.reason==='missing_input'||c.reason==='missing_input')&&(!c.statement?.text||c.statement.text.startsWith(`起草用例“${d.data.title??''}”`))));
+    const matching=claims.filter(c=>d.data.id!==undefined&&c.statement?.data?.draft_id===d.data.id);
+    const hub=new Set<string>();let known=requirements.length===1&&drafts.filter(x=>x.item===d.item&&x.data.id!==undefined&&x.data.id===d.data.id).length<=1;
+    for(const c of matching){const target=c.statement?.data?.duplicate_of; if(!object(target)||typeof target.document!=='string'||typeof target.node!=='string') known=false; else hub.add(pair(target.document,target.node));}
+    if(claims.some(c=>!drafts.some(x=>x.item===d.item&&x.data.id!==undefined&&x.data.id===c.statement?.data?.draft_id))) known=false;
+    const hubOutputMissing=!known||requirements.some(r=>!['satisfied','unsatisfied'].includes(r.status)||(r.claims??[]).some((c:any)=>(c.statement?.verdict===UNKNOWN||c.statement?.reason==='missing_input')&&(c.statement?.data?.draft_id??d.data.id)===d.data.id));
     const expected=new Set(sameTitle.map(([key])=>key));
     const expectedPending = covered && sameNegative.length > sameTitle.length;
     const titleEqual=covered?!hubOutputMissing&&expected.size===hub.size&&[...expected].every(k=>hub.has(k)):null;

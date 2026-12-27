@@ -7,6 +7,8 @@ export const MAX_BYTES = 16 * 1024 * 1024, KNOWLEDGE_MAX_BYTES = 256 * 1024 * 10
 export const READ_TIMEOUT_MS = 120_000, KNOWLEDGE_TIMEOUT_MS = 300_000, SUBMIT_TIMEOUT_MS = 300_000;
 export const READ_RETRY_BUDGET_MS = 60_000, SUBMIT_RETRY_BUDGET_MS = 60_000;
 export const BACKOFF_STEPS_MS: readonly number[] = [2_000, 4_000, 8_000];
+/** A Hub that restarts answers 503 and says in the header `circle-hub-call` that it did not execute the call. A Hub of before 2026-12-25 says it only in these words of its answer. */
+export const NOT_EXECUTED = { header: 'circle-hub-call', value: 'not-executed' } as const;
 export const RETRY_BODY_MARKER = '这次调用没有执行', RUN_ID = /^run_[a-z0-9]+$/;
 const MAX_ZERO_DELAY_RETRIES = 3, SOURCE_REFERENCE = /^src:([0-9a-f]{64})(?:\/|$)/, SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
 const isRecord = (v: unknown): v is { [k: string]: unknown } => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -326,7 +328,7 @@ export async function submitResultRetrying(origin: string, bearer: string, submi
       if (isConnectionRefused(error)) throw errorWithCode('Hub 不可达（ECONNREFUSED），连接被拒且提交未确认，没有自动重发', '请先查回原调用或确认 Hub 恢复后再决定是否重新提交', 'ECONNREFUSED', error);
       throw errorWithCode(`未完整取得提交答复（${netReason(error)}），这次提交结果不明，没有自动重发`, '请先查回原调用确认是否已受理再决定是否重新提交', extractErrorCode(error), error);
     }
-    if (reply.status === 503 && body.includes(RETRY_BODY_MARKER)) {
+    if (reply.status === 503 && (reply.headers.get(NOT_EXECUTED.header) === NOT_EXECUTED.value || body.includes(RETRY_BODY_MARKER))) {
       const decision = decideRetryWait(parseRetryAfterMs(reply.headers.get('retry-after'), timing.now()), Math.max(0, timing.now() - startedAt), maxWaitMs, state);
       const snip = snippetOf(body), summary = snip ? `Hub 答复 503：${snip}` : 'Hub 答复 503';
       if (!decision.retry) throw exhaustedError('submit', summary, attempts, maxWaitMs, decision, { status: 503 });

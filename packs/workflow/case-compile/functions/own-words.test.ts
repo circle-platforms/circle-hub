@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ownWordsIn, ownWordsOf } from './own-words.ts';
+import { ownWordsIn, ownWordsOf, planIdsIn } from './own-words.ts';
 
 test('a word of the compile is found in a sentence, and a word in another sense is no such word', () => {
   // Each of these is of the form of a sentence that a real model handed in.
@@ -26,4 +26,20 @@ test('how a failure is seen again is held only to the words that point at the co
   assert.deepEqual(ownWordsOf('上一轮的断言没有通过，本批其他用例和本轮的判定行也一样。', [], 'repro'), ['上一轮', '本轮', '本批', '断言', '判定行']);
   assert.deepEqual(ownWordsOf('重跑第 3 轮的脚本。', [], 'repro'), ['第 3 轮']);
   assert.deepEqual(ownWordsOf('客户端请求 a.txt。', [], 'root_cause'), ['a.txt'], 'the sentence on the cause is held to all of them');
+});
+
+test('the ids that a writer gave the blocks, the checks and the kept outputs of a plan are words of that plan alone, unless it sends them or the author has them', () => {
+  const call = (line: string) => ({ object: 'dut0', method: 'cmd', args: [line], keywords: {} });
+  const plan = { slots: { plan: [{ data: { blocks: [{ id: 'b_dig_udp', kind: 'STEP', call: call('dig www.example.com'), assertions: [{ id: 'as_two', op: 'found', literal: 'x' }] }, { id: 'show', kind: 'CAPTURE', register: 'raw_out', call: call('show pool pool_one') }, { id: 'pool_one', kind: 'STEP', call: call('show version') }] } }] } };
+  assert.deepEqual(planIdsIn('b_dig_udp 没有应答，as_two 读的是 raw_out。', plan, []), ['b_dig_udp', 'as_two', 'raw_out']);
+  // A word of the device that is also an id, an ordinary word, a longer name that begins with an id, and a word of the author.
+  assert.deepEqual(planIdsIn('pool_one 没有地址，show 也看不到 b_dig_udp4。', plan, []), []);
+  assert.deepEqual(planIdsIn('b_dig_udp 没有应答。', plan, ['执行 b_dig_udp']), []);
+  // A name that a check looks for in what the device prints is the device's own. The output that a check reads has a name of the writer too.
+  const counted = { slots: { plan: [{ data: { blocks: [{ id: 'cache-hit', kind: 'STEP', output: 'o_cache', call: call('show statistics'), assertions: [{ id: 'as1', output: 'o_cache', op: 'found', literal: 'cache-hit: 5' }] }] } }] } };
+  assert.deepEqual(planIdsIn('cache-hit 一直是 0，o_cache 是空的。', counted, []), ['o_cache']);
+  assert.deepEqual([planIdsIn('b_dig_udp 没有应答。', null, []), planIdsIn('没有应答。', plan, [])], [[], []]);
+  // A plan in steps has ids of its writer too.
+  const steps = { slots: { plan: [{ data: { steps: [{ id: 'act_curl', ...call('show version') }, { id: 'pool-one', ...call('show pool pool-one') }], expects: [{ after: 1, text: 'cache-hit: 5' }] } }] } };
+  assert.deepEqual(planIdsIn('act_curl 没有应答，pool-one 和 cache-hit 都在。', steps, []), ['act_curl']);
 });

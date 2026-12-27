@@ -1,7 +1,7 @@
 // The parts of a failure analysis that quote something, each held against its source when the conclusion is handed back. A part that does not
 // hold is left out with the reason, and the conclusion is kept: the analysis is not asked again (decision 388), so refusing the whole of it for
 // one part lost what did hold, and a part first checked at the delivery was found wrong when nothing could be done about it.
-import { evidenceOf } from './failure-packet.ts';
+import { evidenceOf, notAtWork, outputsOf, type FailurePacket } from './failure-packet.ts';
 import { AttributionCallError, authorConflictProblems, readNotesForModel, type AuthorConflict } from './delivery.ts';
 import { commandLeftUnnamed, deviceQuoteMatches, quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
 import { quotedIn } from './specification-quote.ts';
@@ -13,14 +13,18 @@ const LINE_MIN = 4;
 /** What the reasons name the part of a finding by that shows that the function took effect. */
 export const IN_FORCE = 'defect_candidate.in_force';
 
-/** The words of a source a quote stands for: the quote as it is where a line holds it, otherwise the longest line the quote holds whole. A line joined to the next one, or given a remark, is still that line. */
-export function sourceLine(quote: string, lines: readonly string[]): string | null {
-  const said = quote.replace(/\r/g, '').trim();
-  if (!said) return null;
-  if (lines.some((line) => line.replace(/\r/g, '').includes(said))) return said;
-  const held = lines.map((line) => line.replace(/\r/g, '').trim()).filter((line) => line.length >= LINE_MIN && said.includes(line));
-  return held.reduce<string | null>((longest, line) => (longest === null || line.length > longest.length ? line : longest), null);
+/** The lines of a source a quote stands for, in the order of the source: the quote as it is where a line holds it, otherwise every line the quote holds whole. A line joined to the next one, or given a remark, is still that line. One that is only a part of another that the quote holds is none. */
+function sourceLines(quote: string, lines: readonly string[]): string[] {
+  const plain = (line: string): string => line.replace(/\r/g, '').trim(), said = plain(quote);
+  if (!said) return [];
+  if (lines.some((line) => line.replace(/\r/g, '').includes(said))) return [said];
+  const all = [...new Set(lines.map(plain))].filter((line) => line.length >= LINE_MIN), held = new Set<string>();
+  let rest = said;
+  for (const line of all.toSorted((a, b) => b.length - a.length)) if (rest.includes(line)) { held.add(line); rest = rest.replaceAll(line, '\n'); }
+  return all.filter((line) => held.has(line));
 }
+/** The longest of these lines alone: a conflict with the manual is about one sentence of the author. */
+export const sourceLine = (quote: string, lines: readonly string[]): string | null => sourceLines(quote, lines).reduce<string | null>((longest, line) => (longest === null || line.length > longest.length ? line : longest), null);
 
 export interface NoteSources {
   autoid: string;
@@ -53,10 +57,12 @@ function foreignCommands(packet: unknown, about: readonly string[] | null, autho
   return about.some(related) ? null : about.map(commandWords);
 }
 
-/** The words that the lines name which a conclusion gives as what shows the function at work (`in_force`), or why they are none: only what a device or a test host printed counts. */
-export function shownInForce(ref: unknown, from: Pick<NoteSources, 'packet' | 'noteMax' | 'deviceTexts'>): { text: string } | { problem: string } {
+/** The words that the lines name which a conclusion gives as what shows the function at work (`in_force`), or why they are none: only what a device or a test host printed counts, and nothing of the output that failed (`actual`, or what a failed check read). */
+export function shownInForce(ref: unknown, actual: string, from: Pick<NoteSources, 'packet' | 'noteMax' | 'deviceTexts'>): { text: string } | { problem: string } {
   const got = isRecord(ref) ? evidenceOf(from.packet, ref, from.noteMax, true) : { problem: 'names no lines of a device output' };
-  return 'problem' in got ? { problem: got.problem } : from.deviceTexts?.length && !from.deviceTexts.some((output) => deviceQuoteMatches(output, got.text)) ? { problem: 'is not in the device output of this round' } : got;
+  if ('problem' in got) return { problem: got.problem };
+  const problem = from.deviceTexts?.length && !from.deviceTexts.some((output) => deviceQuoteMatches(output, got.text)) ? 'is not in the device output of this round' : notAtWork(got.text, actual, outputsOf(from.packet as FailurePacket));
+  return problem === null ? got : { problem };
 }
 
 export async function settleNoteParts(given: Record<string, unknown>, from: NoteSources): Promise<{ given: Record<string, unknown>; left: string[] }> {
@@ -74,7 +80,7 @@ export async function settleNoteParts(given: Record<string, unknown>, from: Note
   }
   // Without the lines that show that the function took effect the finding stands, and it closes no case (functions/device-defect.ts).
   if (isRecord(kept.defect_candidate) && kept.defect_candidate.in_force !== undefined && kept.defect_candidate.in_force !== null) {
-    const got = shownInForce(kept.defect_candidate.in_force, from);
+    const got = shownInForce(kept.defect_candidate.in_force, String(kept.defect_candidate.actual), from);
     kept.defect_candidate = { ...kept.defect_candidate, in_force: 'text' in got ? got.text : null };
     if ('problem' in got) left.push(`${IN_FORCE}: ${got.problem}`);
   }
@@ -90,8 +96,9 @@ export async function settleNoteParts(given: Record<string, unknown>, from: Note
     for (const part of ['defect_candidate', 'author_conflict']) drop(part, 'the conclusion names both the device and the test case as the cause');
   }
   if (isRecord(kept.defect_candidate)) {
-    const expected = from.authored ? sourceLine(String(kept.defect_candidate.expected), from.authored.expected) : String(kept.defect_candidate.expected);
-    if (expected === null) drop('defect_candidate', 'expected quotes no expected result of the test case');
+    // Several expected results that are quoted together stay together: which of them failed is not known here.
+    const expected = from.authored ? sourceLines(String(kept.defect_candidate.expected), from.authored.expected).join('\n') : String(kept.defect_candidate.expected);
+    if (from.authored && expected === '') drop('defect_candidate', 'expected quotes no expected result of the test case');
     else if (from.deviceTexts?.length && !quoted(kept.defect_candidate.actual)) drop('defect_candidate', 'actual is not in the device output of this round');
     else kept.defect_candidate = { ...kept.defect_candidate, expected };
   }

@@ -1168,7 +1168,7 @@
                 "precondition_source": {
                   "type": "object",
                   "additionalProperties": false,
-                  "description": "For a step that sets up what the author's commands need and that neither the author nor the preconditions of the recomposition ask for: the place in the locked manual that asks for it, by its reference and its words. The Hub checks the words verbatim.",
+                  "description": "For a step that sets up what the author's commands need and that neither the author nor the preconditions of the recomposition ask for: the place in the locked manual or in a specification of this run that asks for it, by its reference and its words. The Hub checks the words verbatim.",
                   "properties": {
                     "reference": {
                       "type": "string",

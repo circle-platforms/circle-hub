@@ -40,9 +40,9 @@ describe('the declaration', () => {
 });
 
 describe('the line before it is sent', () => {
-  it('sends the whole line, its words joined by single spaces, a quoted word kept whole', () => {
+  it('sends the whole line, its original spaces preserved, a quoted word kept whole', () => {
     assert.deepEqual(checkReadLine('inspect peers', PATTERN), { ok: true, line: 'inspect peers', words: 2 });
-    assert.deepEqual(checkReadLine('  inspect   peers  "a b"  ', PATTERN), { ok: true, line: 'inspect peers "a b"', words: 3 });
+    assert.deepEqual(checkReadLine('  inspect   peers  "a b"  ', PATTERN), { ok: true, line: 'inspect   peers  "a b"', words: 3 });
   });
 
   it('refuses a line with any control character, however it is spelled: nothing reaches a device that is not one line of text', () => {
@@ -53,6 +53,13 @@ describe('the line before it is sent', () => {
     }
     assert.equal(checkReadLine('inspect "peers\nunits"', '^[^]*$').ok, false, 'also inside quotes, whatever the declared shape allows');
     assert.equal(checkReadLine('inspect peers\ninspect units', '^[^]*$').ok, false, 'two lines are not one');
+  });
+
+  it('preserves quoted backslashes as sent, including a literal backslash before a closing single quote', () => {
+    for (const line of [String.raw`inspect "a\|b"`, String.raw`inspect 'a\b\'`, String.raw`inspect "a\" b"`]) {
+      assert.deepEqual(checkReadLine(line, '^inspect .+$'), { ok: true, line, words: 2 });
+      assert.equal(checkReadLine(line, PATTERN).ok, false);
+    }
   });
 
   it('refuses what is not a line of whole words', () => {

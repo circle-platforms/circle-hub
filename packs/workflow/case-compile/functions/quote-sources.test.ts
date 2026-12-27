@@ -181,6 +181,12 @@ describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>
     const own=quoteVerdicts('synthetic-item',placesOf([{reference:publish,text:PUBLISH},{reference:publish.replace(ROOT,'e'.repeat(64)),text:PUBLISH}]),{root:ROOT,texts:new Map()});
     assert.deepEqual(own.outcomes,[]);assert.equal(own.unread.length,2);for(const row of own.unread){assertEnglish(row.why);assert.ok(row.why.includes('knowledge/nodes.jsonl'));}
   });
+  // A run whose folder with the manual cannot be made has the one file: the task of the writer says which of the two there is.
+  test('a refusal sends the writer to the manual and the command tree, and names no place of the manual that the run may not have',()=>{
+    const [refused]=quoteVerdicts('synthetic-item',placesOf([{reference:'tree:none',text:'这句话哪里都没有'}]),viewOf()).outcomes;
+    assert.ok(refused!.statement.includes('in the heading of the entry in the manual or in knowledge/commands.txt')&&refused!.statement.includes('from the frozen knowledge (the manual and knowledge/commands.txt)'),refused!.statement);
+    assert.doesNotMatch(refused!.statement,/knowledge\/manual/);
+  });
   test('the entries that hold a sentence are named in the tree\'s order, the cited node first, and a common phrase is counted, not listed',()=>{
     const many:FlatCatalog={...CATALOG,manual:[{words:['a'],entries:Array.from({length:30},(_,index)=>({statement:`第${index}条：同一句话。`}))},{words:['b'],entries:[{statement:'另一章：同一句话。'}]},{words:['c'],entries:[{statement:'别的'}]}]};
     const tree=lockedTreeOf(many),cited=ref(['c'],'别的');

@@ -87,7 +87,7 @@ test('an unregistration that stops after the binding was dissolved leaves the en
   const backing: AutomationPlatformBacking = {
     onRegister: async () => ({ ok: true }),
     onShare: async () => ({ ok: true }),
-    onUnregister: async () => ({ ok: false, code: 'occupied', message: '已被占用：合成', dissolved: true }),
+    onUnregister: async () => ({ ok: false, code: 'occupied', message: 'Occupied: synthetic.', dissolved: true }),
     syncBed: async (bed) => { saved.push({ shared_users: [...bed.shared_users], visibility: bed.visibility }); },
   };
   const store = new AutomationPlatformStore({ backing });

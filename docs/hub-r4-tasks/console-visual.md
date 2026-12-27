@@ -1358,7 +1358,7 @@ node --test --test-concurrency=3 \
 
 统一检查 **4285 通过，0 失败、0 跳过、0 取消**，耗时 **1016.5 s**；运行前后所有相对 #139 的 TypeScript 改动指纹完全一致。覆盖完整 records、knowledge、engine/workflow、运行包、控制台，额外执行删除相关 CLI/管理 CLI，以及验收 12、13、19、27、30、36、45、46–54、T7-4。#139 的 member-deletion-read-scope 原测试保持全绿；记录、载荷、私人工作流、冻结持有者、删除恢复/重启、知识、控制台和验收 54 的删除场景均在完整范围内，没有跳过。
 
-命令沿用上文“A 的最终检查”所列的统一命令，继续使用 `node --test --test-concurrency=3` 和全部包/控制台文件模式；额外增加 `hub/server/cli.test.ts`、`hub/server/assemble/cli-admin.test.ts`、`tests/acceptance/50-upload-attribution.test.ts`、`tests/acceptance/51-source-archive.test.ts`、`tests/acceptance/52-member-freeze.test.ts`、`tests/acceptance/53-capacity.test.ts`、`tests/acceptance/54-member-deletion.test.ts`，没有移除原验收文件。
+命令沿用上文“A 的最终检查”所列的统一命令，继续使用 `node --test --test-concurrency=3` 和全部包/控制台文件模式；额外增加 `hub/server/cli.test.ts`、`hub/server/assemble/cli-admin.test.ts`、`tests/acceptance/51-source-archive.test.ts`（含当时的场景 50）、`tests/acceptance/52-member-freeze.test.ts`、`tests/acceptance/53-capacity.test.ts`、`tests/acceptance/54-member-deletion.test.ts`，没有移除原验收文件。
 
 类型检查、179 文件生成契约检查和生成样式检查通过；新增回归纳入索引后，文档检查 **315 通过，0 失败、0 跳过**，最终全套与文档合计 **4600** 项，不重复计入定向与红色变体。没有新增产品调用者复制。未改变模型、迁移、参数限制或普通写入失效规则，未 fetch/push 或安装依赖。
 

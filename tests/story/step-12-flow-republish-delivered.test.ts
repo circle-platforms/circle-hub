@@ -5,8 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
-import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
+import { COMPILE_SKIP, SMALL_BATCH, autoids, standardCases } from './support/compile.ts';
 import { bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
 import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts';
@@ -14,7 +13,7 @@ import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts'
 const skip = COMPILE_SKIP;
 
 test('S12 整条流程：两批的编译交付以后（一条每一轮都没有通过、被放下），工作流包发布了新版本之后再启动，不收起：就绪的计划原样带进新开的运行，放下的那条带着上次的结果重写一次、单独执行，以前通过的不先逐份执行，全部合成一份执行后交付', { skip, timeout: 2_400_000 }, async () => {
-  const size = DISPATCH.batch_items, count = size + 2, never = 9;
+  const size = SMALL_BATCH, count = size + 2, never = 9;
   const ids = autoids(count), cases = standardCases(ids);
   const first = await runCompileFlow(bed, { cases, width: count, fail: [{ batch: 1, at: 0, rounds: never }, { batch: 2, at: 0, rounds: 1 }] });
   assert.deepEqual([first.result.status, first.result.totals], ['done', { cases: count, accepted: count - 1, failed: 1, unsettled: 0, unrun: 0 }], '第一次启动交付，一条放下：' + JSON.stringify(first.result.reason ?? first.result.totals).slice(0, 1500));

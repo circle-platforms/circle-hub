@@ -1,10 +1,12 @@
 // Core stateful service & policy logic for the generic automation-platform MCP server.
 import { createHash } from 'node:crypto';
 import { executeBedVersionUpgrade, type UpgradeExecutorHooks, type UpgradeStageName, type VersionServerClient, type VersionUpgradeResult } from '../version-server/api.ts';
-import { formatCallError } from '../../../contracts/generated/protocol.ts';
+import { formatCallErrorEnglish } from '../../../contracts/generated/protocol.ts';
+import { countOf, quoted, said } from '../../../contracts/src/english.ts';
 import {
   executeResidualCleanupWithRecheck,
   formatAutomationPrecheckReport,
+  nameOf,
   verifiedBedChecks,
   verifiedServices,
   residualReadUnknown,
@@ -40,14 +42,18 @@ export type PlatformToolResult<T = Record<string, unknown>> =
   | { ok: true; text: string; data: T }
   | { ok: false; text: string; code: CallErrorCategory; data?: Record<string, unknown> };
 
-const RECHECK_FIELD_ZH: Readonly<Record<string, string>> = {
-  rules_identity_sha256: '网关规则身份',
-  management_ip: '管理地址',
-  installed_build: '已安装版本',
-  model: '设备型号',
-  role: '设备角色',
-  interfaces: '接口地址',
-  device: '设备登记',
+/** The two refusals nearly every tool has. */
+const noEnvironment = (bed: string): string => formatCallErrorEnglish('not_found', `There is no environment ${quoted(bed.slice(0, 40))}`, 'Look up its name with bed/list');
+const noRight = (act: string, bed: string, owner: string): string => formatCallErrorEnglish('permission_denied', `You may not ${act} the environment ${bed}. It belongs to ${quoted(owner)}`, 'Ask its owner to share it, or an administrator to assign it');
+
+const RECHECK_FIELD: Readonly<Record<string, string>> = {
+  rules_identity_sha256: 'rules identity',
+  management_ip: 'management address',
+  installed_build: 'installed build',
+  model: 'model',
+  role: 'role',
+  interfaces: 'interface addresses',
+  device: 'registration',
 };
 
 export interface RecheckProbeSnapshot {
@@ -107,7 +113,7 @@ export interface PrecheckProbeInput {
 }
 
 /** The names, once each, of the items whose result is not known. */
-const unknownTitles = (findings: readonly PrecheckFinding[]): string[] => [...new Set(findings.filter((f) => f.unknown_from_checker_error === true).map((f) => f.title_zh))];
+const unknownChecks = (findings: readonly PrecheckFinding[]): string[] => [...new Set(findings.filter((f) => f.unknown_from_checker_error === true).map(nameOf))];
 
 /** One member's own entry for one environment name: two members' entries never share a key, whatever name they use. */
 const memberKey = (userId: string, bedId: string): string => JSON.stringify([userId, bedId]);
@@ -385,10 +391,10 @@ export class AutomationPlatformStore {
       if (matching.length < count) {
         if (requiredModel !== undefined) {
           const sameRole = bed.inventory.devices.filter((d) => d.role === role);
-          const actualModels = sameRole.map((d) => d.model ?? '未标型号').join('、') || '无';
-          missingDevices.push(`${role} 型号 ${requiredModel}（需要 ${count} 台，现有匹配 ${matching.length} 台，当前型号：${actualModels}）`);
+          const actualModels = sameRole.map((d) => d.model ?? 'no model given').join(', ') || 'none';
+          missingDevices.push(`${role}, model ${requiredModel}: ${count} needed, ${matching.length} there. Models there: ${actualModels}`);
         } else {
-          missingDevices.push(`${role}（需要 ${count} 台，现有 ${matching.length} 台）`);
+          missingDevices.push(`${role}: ${count} needed, ${matching.length} there`);
         }
       }
     }
@@ -396,13 +402,13 @@ export class AutomationPlatformStore {
       const count = req.count ?? 1;
       const matching = bed.inventory.devices.filter((d) => d.role === req.role && d.model === req.model);
       if (matching.length < count) {
-        missingDevices.push(`${req.role} 型号 ${req.model}（需要 ${count} 台，现有 ${matching.length} 台）`);
+        missingDevices.push(`${req.role}, model ${req.model}: ${count} needed, ${matching.length} there`);
       }
     }
     if (need.devices === undefined) {
       for (const [role, requiredModel] of Object.entries(need.models ?? {})) {
         const matching = bed.inventory.devices.filter((d) => d.role === role && d.model === requiredModel);
-        if (matching.length === 0) missingDevices.push(`${role} 型号 ${requiredModel}（需要至少 1 台）`);
+        if (matching.length === 0) missingDevices.push(`${role}, model ${requiredModel}: at least 1 needed`);
       }
     }
     const missingLicenses: string[] = [];
@@ -479,7 +485,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'permission_denied',
-        text: `无权限：当前账户（${caller.display_name}）尚未获授权任何可用的测试环境。请自建登记环境，或联系环境主人分享 / Hub 管理员分配。`,
+        text: formatCallErrorEnglish('permission_denied', `No test environment is assigned to or shared with ${quoted(caller.display_name)}`, 'Register an environment of your own, ask an owner to share one, or ask an administrator to assign one'),
       };
     }
 
@@ -526,15 +532,15 @@ export class AutomationPlatformStore {
       }));
 
     const outBeds = beds.map(({ _own: _o, _missingDevices: _md, _missingServices: _ms, _missingLicenses: _ml, _blockedAutoids: _ba, _compileableAutoids: _ca, ...rest }) => rest);
-    let summaryText = `匹配到授权环境 ${outBeds.length} 套，其中当前空闲且能力符合 ${availableFree.length} 套`;
-    if (ownBookings.length > 0) summaryText += `；${ownBookingsText(ownBookings, leaseOnly)}`;
+    let summaryText = `${countOf(outBeds.length, 'environment')} that you may use ${outBeds.length === 1 ? 'matches' : 'match'}. Free and fit for the need: ${availableFree.length}.`;
+    if (ownBookings.length > 0) summaryText += ` ${ownBookingsText(ownBookings, leaseOnly)}`;
     if (need.target_build !== undefined) {
-      summaryText += `\n目标构建 ${JSON.stringify(need.target_build)}。以下按登记构建核对，未现场读取。`;
+      summaryText += `\nTarget build ${JSON.stringify(need.target_build)}. It is compared with the registered builds. No device was read.`;
       for (const bed of outBeds) {
         const readings = bed.build_checks?.map(row => row.matched === null
-          ? `${row.device} 未登记构建`
-          : `${row.device} 登记为 ${JSON.stringify(row.installed_build)}，${row.matched ? '匹配' : '不匹配'}`);
-        summaryText += `\n${bed.bed_id} ${bed.eligible ? '符合本次需求' : '不符合本次需求'}。${readings?.join('。') || '没有被测设备'}。`;
+          ? `${row.device}: no build is registered`
+          : `${row.device}: registered build ${JSON.stringify(row.installed_build)}, ${row.matched ? 'the same' : 'another one'}`);
+        summaryText += `\n${bed.bed_id} ${bed.eligible ? 'fits' : 'does not fit'} the need. ${readings?.join('. ') || 'It has no device under test'}.`;
       }
     }
     const requestedServices = need.services?.length || need.cases?.some(c => c.services?.length) || need.case_requirements?.some(c => c.services?.length);
@@ -545,8 +551,8 @@ export class AutomationPlatformStore {
     }
     const heldByOthers = occupiedBeds.filter((o) => o.held_by_caller !== true);
     if (availableFree.length === 0 && heldByOthers.length > 0) {
-      const details = heldByOthers.map((o) => `${o.bed_id} 由 ${o.holder} 自 ${localMinute(o.since)} 起占用（已持续 ${o.duration_seconds} 秒）`).join('；');
-      summaryText += `；占用明细（无排队）：${details}`;
+      const details = heldByOthers.map((o) => `${o.bed_id} by ${quoted(o.holder)} since ${localMinute(o.since)} (${o.duration_seconds} seconds)`).join('; ');
+      summaryText += `\nIn use, and there is no queue: ${details}.`;
     }
 
     return {
@@ -586,11 +592,11 @@ export class AutomationPlatformStore {
     // What the Hub knows through executors is nobody's registration here: whose it is, is for the lease registration and the claim to say.
     if (existing !== undefined && existing.known === undefined && existing.owner.user_id !== caller.user_id) {
       // S11-13 rule: stop regardless of approval mode when owned or occupied by someone else.
-      const occ = existing.occupancy === null ? '' : mayUse ? `（正由 ${existing.occupancy.holder_display} 自 ${localMinute(existing.occupancy.since)} 起占用）` : `（现在由 ${existing.occupancy.holder_display} 占着）`;
+      const occ = existing.occupancy === null ? '' : mayUse ? ` It is in use by ${quoted(existing.occupancy.holder_display)} since ${localMinute(existing.occupancy.since)}.` : ` It is held by ${quoted(existing.occupancy.holder_display)}.`;
       return {
         ok: false,
         code: 'permission_denied',
-        text: `无权限：测试环境 ${input.inventory.bed_id} 已归属 ${existing.owner.display_name}${occ}，无论当前审批设置如何都必须停下。请联系原主人分享或由管理员检查归属，不要覆盖冒领。`,
+        text: formatCallErrorEnglish('permission_denied', `The environment ${input.inventory.bed_id} belongs to ${quoted(existing.owner.display_name)} already.${occ}`, 'Stop here, whatever was approved. Ask its owner to share it, or an administrator to check whose it is'),
       };
     }
     if (existing?.occupancy !== null && existing?.occupancy !== undefined && existing.occupancy.holder_id !== caller.user_id) {
@@ -599,17 +605,17 @@ export class AutomationPlatformStore {
         return {
           ok: false,
           code: 'permission_denied',
-          text: formatCallError(
+          text: formatCallErrorEnglish(
             'permission_denied',
-            `测试环境 ${input.inventory.bed_id} 不是当前账户的（${this.#whoseAndWhoHolds(existing)}），也没有分配给当前账户，不能登记到当前账户名下`,
-            '请联系环境主人分享或请 Hub 管理员分配；要登记自己的环境，请换一个环境名',
+            `The environment ${input.inventory.bed_id} is not yours (${this.#whoseAndWhoHolds(existing)}) and is not assigned to you, so it cannot be registered in your name`,
+            'Ask its owner to share it, or an administrator to assign it. To register an environment of your own, choose another name',
           ),
         };
       }
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：测试环境 ${input.inventory.bed_id} 当前由 ${existing.occupancy.holder_display} 自 ${localMinute(existing.occupancy.since)} 起占用。请确认释放后再重新登记。`,
+        text: formatCallErrorEnglish('occupied', `The environment ${input.inventory.bed_id} is in use by ${quoted(existing.occupancy.holder_display)} since ${localMinute(existing.occupancy.since)}`, 'Register it again when it is released'),
       };
     }
 
@@ -618,7 +624,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：环境 ${input.inventory.bed_id} 检测到非本系统活动（${foreign.join('；')}），已停下且未修改他人环境。请向用户原样披露上述活动，经明确确认后再重试登记。`,
+        text: formatCallErrorEnglish('occupied', `On the environment ${input.inventory.bed_id} there is activity that this system did not start: ${foreign.map(said).join('; ')}. Nothing was changed`, 'Tell the user of this activity word for word. Register again when the user confirms'),
         data: { foreign_activity: foreign, confirmation_required: true },
       };
     }
@@ -626,13 +632,13 @@ export class AutomationPlatformStore {
     const diffs: string[] = [];
     for (const [role, expectedCount] of Object.entries(input.expected_devices ?? {})) {
       const actual = input.inventory.devices.filter((d) => d.role === role).length;
-      if (actual !== expectedCount) diffs.push(`${role}：需求 ${expectedCount} 台，实际探测 ${actual} 台`);
+      if (actual !== expectedCount) diffs.push(`${role}: ${expectedCount} expected, ${actual} found`);
     }
     if (diffs.length > 0 && input.topology_diff_confirmed !== true) {
       return {
         ok: false,
         code: 'invalid_parameters',
-        text: `参数无效：环境 ${input.inventory.bed_id} 探测拓扑与需求存在差异（${diffs.join('；')}）。请向用户列出差异决定按现状登记（带 topology_diff_confirmed=true）还是补齐设备。`,
+        text: formatCallErrorEnglish('invalid_parameters', `The devices found on the environment ${input.inventory.bed_id} are not those that were expected: ${diffs.join('; ')}`, 'Show the user the differences. Then register it as it is with topology_diff_confirmed=true, or add the missing devices'),
         data: { diffs, confirmation_required: true },
       };
     }
@@ -653,7 +659,7 @@ export class AutomationPlatformStore {
     this.#recordAudit('register', input.inventory.bed_id, caller.user_id, { visibility: record.visibility, diffs });
     return {
       ok: true,
-      text: `已将测试环境 ${input.inventory.bed_id} 登记到 ${caller.display_name} 名下（当前可见范围：${record.visibility === 'owner_only' ? '仅本人可用' : '已分享'}）`,
+      text: `The environment ${input.inventory.bed_id} is registered in the name of ${quoted(caller.display_name)}. ${record.visibility === 'owner_only' ? 'Only its owner may use it' : 'It is shared'}.`,
       data: { bed_id: input.inventory.bed_id, owner: record.owner, visibility: record.visibility, diffs },
     };
   }
@@ -661,13 +667,13 @@ export class AutomationPlatformStore {
   share(caller: CallerIdentity, input: { bed_id: string; target_kind: 'user' | 'team'; target_id: string; op: KnowledgeGrantAction }): PlatformToolResult {
     const bed = this.#beds.get(input.bed_id);
     if (!bed) {
-      return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请检查环境编号后重试。` };
+      return { ok: false, code: 'not_found', text: noEnvironment(input.bed_id) };
     }
     if (bed.owner.user_id !== caller.user_id && !caller.is_admin) {
       return {
         ok: false,
         code: 'permission_denied',
-        text: `无权限：只有环境主人 ${bed.owner.display_name} 或 Hub 管理员可以修改环境 ${input.bed_id} 的分享授权。请由主人或管理员操作。`,
+        text: formatCallErrorEnglish('permission_denied', `Only its owner ${quoted(bed.owner.display_name)} or an administrator may change with whom the environment ${input.bed_id} is shared`, 'Ask one of them'),
       };
     }
     const list = input.target_kind === 'user' ? bed.shared_users : bed.shared_teams;
@@ -681,7 +687,7 @@ export class AutomationPlatformStore {
     this.#recordAudit('share', bed.inventory.bed_id, caller.user_id, input);
     return {
       ok: true,
-      text: `${input.op === 'grant' ? '已授权' : '已撤回'} ${input.target_kind}:${input.target_id} 使用环境 ${input.bed_id}`,
+      text: `The environment ${input.bed_id} is ${input.op === 'grant' ? 'shared' : 'no longer shared'} with ${input.target_kind} ${input.target_id}.`,
       data: { bed_id: input.bed_id, visibility: bed.visibility, shared_users: [...bed.shared_users], shared_teams: [...bed.shared_teams] },
     };
   }
@@ -698,13 +704,13 @@ export class AutomationPlatformStore {
   ): PlatformToolResult {
     const bed = this.#beds.get(input.bed_id);
     if (!bed) {
-      return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请先用 bed/list 检查可用环境后再预订。` };
+      return { ok: false, code: 'not_found', text: noEnvironment(input.bed_id) };
     }
     if (!this.isAuthorized(bed, caller)) {
       return {
         ok: false,
         code: 'permission_denied',
-        text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（${this.#whoseAndWhoHolds(bed)}）。请联系环境主人分享或请 Hub 管理员分配使用权限。`,
+        text: formatCallErrorEnglish('permission_denied', `You may not use the environment ${input.bed_id} (${this.#whoseAndWhoHolds(bed)})`, 'Ask its owner to share it, or an administrator to assign it'),
       };
     }
     // A member who already holds the environment does not find it taken: the booking is his, and it is handed back below.
@@ -714,7 +720,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用（已持续 ${occ.duration_seconds} 秒），未设排队。请等待其释放，或经用户确认后执行 bed/force_release。`,
+        text: formatCallErrorEnglish('occupied', `The environment ${input.bed_id} is in use by ${quoted(occ.holder)} since ${localMinute(occ.since)} (${occ.duration_seconds} seconds). There is no queue`, 'Wait until it is released. When the user confirms it, bed/force_release ends the booking'),
         data: { bed_id: input.bed_id, occupancy: occ },
       };
     }
@@ -722,7 +728,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'invalid_parameters',
-        text: formatCallError('invalid_parameters', `写的预订号 ${input.booking_id} 不是当前账户现在预订着环境 ${input.bed_id} 的那一份（${own.booking_id}）`, '要沿用现在的预订，不用写预订号'),
+        text: formatCallErrorEnglish('invalid_parameters', `The booking ${input.booking_id} is not your present booking of the environment ${input.bed_id}, which is ${own.booking_id}`, 'To go on with the present booking, leave booking_id out'),
       };
     }
     const mergedNeed: MatchNeedInput | undefined =
@@ -742,23 +748,23 @@ export class AutomationPlatformStore {
         const parts: string[] = [];
         if (!evaluated.buildMatched && mergedNeed.target_build) {
           const missing = evaluated.buildChecks?.filter(row => row.matched !== true)
-            .map(row => `${row.device}（登记构建 ${row.installed_build ?? '未知'}）`).join('、');
-          parts.push(`未能确认所有被测设备符合目标构建 ${mergedNeed.target_build}，${missing || '没有被测设备'}`);
+            .map(row => `${row.device} (registered build ${row.installed_build ?? 'unknown'})`).join(', ');
+          parts.push(`it is not known that every device under test has the build ${mergedNeed.target_build}: ${missing || 'there is no device under test'}`);
         }
-        if (evaluated.missingServices.length) parts.push('缺少服务或文件声明 ' + evaluated.missingServices.join('、'));
-        if (evaluated.missingDevices.length > 0) parts.push(`缺少设备/能力：${evaluated.missingDevices.join('、')}`);
-        if (evaluated.missingLicenses.length > 0) parts.push(`缺少许可：${evaluated.missingLicenses.join('、')}`);
-        if (evaluated.blockedAutoids.length > 0) parts.push(`受阻用例（${evaluated.blockedAutoids.length} 条）：${evaluated.blockedAutoids.join('、')}`);
+        if (evaluated.missingServices.length) parts.push('services or files that are not declared: ' + evaluated.missingServices.join(', '));
+        if (evaluated.missingDevices.length > 0) parts.push(`missing devices: ${evaluated.missingDevices.join('; ')}`);
+        if (evaluated.missingLicenses.length > 0) parts.push(`missing licenses: ${evaluated.missingLicenses.join(', ')}`);
+        if (evaluated.blockedAutoids.length > 0) parts.push(`cases that cannot run (${evaluated.blockedAutoids.length}): ${evaluated.blockedAutoids.join(', ')}`);
         return {
           ok: false,
           code: 'invalid_parameters',
           text:
             own === null
-              ? `参数无效：环境 ${input.bed_id} 能力不足，未占用环境（${parts.join('；')}）。可先改用满足条件的环境、补齐能力，或明确选择仅编译可编用例（${evaluated.compileableAutoids.length} 条）带 allow_partial_cases=true 预订。`
-              : formatCallError(
+              ? formatCallErrorEnglish('invalid_parameters', `The environment ${input.bed_id} does not fit the need and was not booked: ${parts.join('; ')}`, `Use an environment that fits, add what is missing, or book it with allow_partial_cases=true for the ${countOf(evaluated.compileableAutoids.length, 'case')} that can run`)
+              : formatCallErrorEnglish(
                   'invalid_parameters',
-                  `环境 ${input.bed_id} 能力不足（${parts.join('；')}）。当前账户仍预订着它（预订号 ${own.booking_id}），这次没有动这份预订`,
-                  `可先改用满足条件的环境、补齐能力，或明确选择仅编译可编用例（${evaluated.compileableAutoids.length} 条）带 allow_partial_cases=true 沿用这份预订`,
+                  `The environment ${input.bed_id} does not fit the need: ${parts.join('; ')}. You still hold it (booking ${own.booking_id}), and that booking was not changed`,
+                  `Use an environment that fits, add what is missing, or go on with this booking and allow_partial_cases=true for the ${countOf(evaluated.compileableAutoids.length, 'case')} that can run`,
                 ),
           data: {
             bed_id: input.bed_id,
@@ -789,45 +795,45 @@ export class AutomationPlatformStore {
     this.#recordAudit('acquire', input.bed_id, caller.user_id, { booking_id: bookingId, ...(partialSummary ?? {}) });
     return {
       ok: true,
-      text: `已不限时预订环境 ${input.bed_id}（预订号 ${bookingId}，持有人 ${caller.display_name}）`,
+      text: `The environment ${input.bed_id} is booked without an end. Booking ${bookingId}, held by ${quoted(caller.display_name)}.`,
       data: { bed_id: input.bed_id, booking_id: bookingId, holder: caller.display_name, since, ...(partialSummary ?? {}) },
     };
   }
 
   release(caller: CallerIdentity, input: { bed_id: string; booking_id?: string }): PlatformToolResult {
     const bed = this.#beds.get(input.bed_id);
-    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请检查环境名后重试。` };
+    if (!bed) return { ok: false, code: 'not_found', text: noEnvironment(input.bed_id) };
     if (!this.isAuthorized(bed, caller)) {
-      return { ok: false, code: 'permission_denied', text: `无权限：当前账户未获授权操作环境 ${input.bed_id}（主人：${bed.owner.display_name}）。请联系环境主人或管理员。` };
+      return { ok: false, code: 'permission_denied', text: noRight('release', input.bed_id, bed.owner.display_name) };
     }
     if (bed.occupancy === null) {
-      return { ok: true, text: `环境 ${input.bed_id} 当前本来就是空闲的`, data: { bed_id: input.bed_id, released: false } };
+      return { ok: true, text: `The environment ${input.bed_id} was free already.`, data: { bed_id: input.bed_id, released: false } };
     }
     if (bed.occupancy.holder_id !== caller.user_id && !caller.is_admin) {
       return {
         ok: false,
         code: 'permission_denied',
-        text: `无权限：环境 ${input.bed_id} 当前由 ${bed.occupancy.holder_display} 持有，普通用户不可直接 release 他人预订；如需接管请用 bed/force_release 并取得用户确认。`,
+        text: formatCallErrorEnglish('permission_denied', `The environment ${input.bed_id} is held by ${quoted(bed.occupancy.holder_display)}, and nobody but an administrator releases the booking of another user`, 'To take it over, use bed/force_release after the user confirms it'),
       };
     }
     if (input.booking_id !== undefined && bed.occupancy.booking_id !== input.booking_id) {
       return {
         ok: false,
         code: 'invalid_parameters',
-        text: `参数无效：传入预订号 ${input.booking_id} 与当前占用的 ${bed.occupancy.booking_id} 不一致。请检查原预订运行号后重新提交。`,
+        text: formatCallErrorEnglish('invalid_parameters', `The booking ${input.booking_id} is not the present one, which is ${bed.occupancy.booking_id}`, 'Check the number of the booking and call again'),
       };
     }
     if (bed.active_remote_jobs.length > 0) {
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：环境 ${input.bed_id} 仍有未终态远端作业（${bed.active_remote_jobs.join('、')}），本地释放停不了远端执行。请先等待或查清远端作业状态后再释放。`,
+        text: formatCallErrorEnglish('occupied', `Jobs still run on the environment ${input.bed_id}: ${bed.active_remote_jobs.join(', ')}. A release here does not stop them on the devices`, 'Release it when they have ended, or find out their state first'),
       };
     }
     const released = bed.occupancy;
     bed.occupancy = null;
     this.#recordAudit('release', input.bed_id, caller.user_id, { booking_id: released.booking_id });
-    return { ok: true, text: `已释放环境 ${input.bed_id} 的预订 ${released.booking_id}`, data: { bed_id: input.bed_id, released: true, booking_id: released.booking_id } };
+    return { ok: true, text: `The booking ${released.booking_id} of the environment ${input.bed_id} is released.`, data: { bed_id: input.bed_id, released: true, booking_id: released.booking_id } };
   }
 
   /**
@@ -837,19 +843,19 @@ export class AutomationPlatformStore {
    */
   unregister(caller: CallerIdentity, input: { bed_id: string; reason: string }): PlatformToolResult {
     const bed = this.#beds.get(input.bed_id);
-    if (!bed) return { ok: false, code: 'not_found', text: `未找到：自动化平台里没有环境 ${input.bed_id.slice(0, 40)}。请用 bed/list 检查环境名。` };
+    if (!bed) return { ok: false, code: 'not_found', text: noEnvironment(input.bed_id) };
     if (bed.owner.user_id !== caller.user_id && !caller.is_admin) {
       return {
         ok: false,
         code: 'permission_denied',
-        text: `无权限：环境 ${input.bed_id} 登记在 ${bed.owner.display_name} 名下，只有登记它的主人或 Hub 管理员能注销。请联系主人或管理员。`,
+        text: formatCallErrorEnglish('permission_denied', `The environment ${input.bed_id} is registered in the name of ${quoted(bed.owner.display_name)}, and only its owner or an administrator may unregister it`, 'Ask one of them'),
       };
     }
     if (bed.known !== undefined) {
       return {
         ok: false,
         code: 'invalid_parameters',
-        text: `参数无效：环境 ${input.bed_id} 不是经 bed/register 登记的，Hub 是从覆盖它的执行器知道它的，这里没有它的登记可以注销。停用这套环境要由管理员停用覆盖它的执行器。`,
+        text: formatCallErrorEnglish('invalid_parameters', `The environment ${input.bed_id} was not registered with bed/register. The Hub knows it from the executor that covers it, so there is no registration to withdraw`, 'To take it out of use, an administrator disables that executor'),
       };
     }
     if (bed.occupancy !== null) {
@@ -858,8 +864,8 @@ export class AutomationPlatformStore {
         ok: false,
         code: 'occupied',
         text: occ.held_by_caller === true
-          ? `已被占用：环境 ${input.bed_id} 还被当前账户预订着（预订号 ${bed.occupancy.booking_id}，自 ${localMinute(occ.since)} 起），没有注销。请先用 bed/release 释放这份预订，再注销。`
-          : `已被占用：环境 ${input.bed_id} 现在由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用，没有注销。请等这份预订释放后再注销。`,
+          ? formatCallErrorEnglish('occupied', `You still hold the environment ${input.bed_id} (booking ${bed.occupancy.booking_id}, since ${localMinute(occ.since)}), and it was not unregistered`, 'Release the booking with bed/release, then unregister it')
+          : formatCallErrorEnglish('occupied', `The environment ${input.bed_id} is in use by ${quoted(occ.holder)} since ${localMinute(occ.since)}, and it was not unregistered`, 'Unregister it when the booking is released'),
         data: { bed_id: input.bed_id, occupancy: occ },
       };
     }
@@ -867,7 +873,7 @@ export class AutomationPlatformStore {
     this.#recordAudit('unregister', input.bed_id, caller.user_id, { owner: bed.owner.display_name, reason: input.reason });
     return {
       ok: true,
-      text: `已注销测试环境 ${input.bed_id}（原登记在 ${bed.owner.display_name} 名下；理由：${input.reason}）。设备和跳板机上的东西没有动。`,
+      text: `The environment ${input.bed_id} is unregistered. It was registered in the name of ${quoted(bed.owner.display_name)}. Reason: ${quoted(input.reason)}. Nothing on its devices or its jump host was changed.`,
       data: { bed_id: input.bed_id, unregistered: true, owner: bed.owner.display_name, reason: input.reason },
     };
   }
@@ -897,26 +903,26 @@ export class AutomationPlatformStore {
    * long: that is for those who may use it.
    */
   #whoseAndWhoHolds(bed: StoredBedRecord): string {
-    return `主人：${bed.owner.display_name}；${bed.occupancy === null ? '现在没有人占着' : `现在由 ${bed.occupancy.holder_display} 占着`}`;
+    return `owner ${quoted(bed.owner.display_name)}, ${bed.occupancy === null ? 'held by nobody' : `held by ${quoted(bed.occupancy.holder_display)}`}`;
   }
 
   forceRelease(caller: CallerIdentity, input: { bed_id: string; reason: string; confirmed?: boolean; devices?: string[] }): PlatformToolResult {
     const bed = this.#beds.get(input.bed_id);
     if (!bed) {
-      return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请检查环境名称后重试。` };
+      return { ok: false, code: 'not_found', text: noEnvironment(input.bed_id) };
     }
     if (!this.isAuthorized(bed, caller)) {
       return {
         ok: false,
         code: 'permission_denied',
-        text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（${this.#whoseAndWhoHolds(bed)}），不可强制释放。请先请主人分享或联系 Hub 管理员授权。`,
+        text: formatCallErrorEnglish('permission_denied', `You may not use the environment ${input.bed_id} (${this.#whoseAndWhoHolds(bed)}), so you cannot release it by force`, 'Ask its owner to share it, or an administrator to assign it'),
       };
     }
     if (bed.occupancy === null) {
       return {
         ok: false,
         code: 'invalid_parameters',
-        text: `参数无效：环境 ${input.bed_id} 当前处于空闲状态，无需强制释放。可直接调用 bed/acquire 预订。`,
+        text: formatCallErrorEnglish('invalid_parameters', `The environment ${input.bed_id} is free, so there is nothing to release`, 'Book it with bed/acquire'),
       };
     }
     const occ = this.#occupancyView(bed)!;
@@ -925,7 +931,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：环境 ${input.bed_id} 尚有未终态远端作业 ${bed.active_remote_jobs.join('、')}（由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用），强制释放无法终止设备侧运行；请等待或先查清作业状态后再释放。`,
+        text: formatCallErrorEnglish('occupied', `Jobs still run on the environment ${input.bed_id}, which is in use by ${quoted(occ.holder)} since ${localMinute(occ.since)}: ${bed.active_remote_jobs.join(', ')}. A forced release does not stop them on the devices`, 'Release it when they have ended, or find out their state first'),
         data: { bed_id: input.bed_id, active_remote_jobs: [...bed.active_remote_jobs] },
       };
     }
@@ -937,13 +943,13 @@ export class AutomationPlatformStore {
     const shownBefore = this.#told.get(toldKey);
     if (input.confirmed !== true || shownBefore !== holding) {
       this.#told.set(toldKey, holding);
-      const facts = `环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用（已持续 ${occ.duration_seconds} 秒）`;
+      const facts = `The environment ${input.bed_id} is in use by ${quoted(occ.holder)} since ${localMinute(occ.since)} (${occ.duration_seconds} seconds)`;
       const text =
         input.confirmed !== true
-          ? formatCallError('invalid_parameters', `${facts}，尚未获得强制释放确认，没有释放`, '请向用户展示这些，问他是否继续，他确认以后带 confirmed=true 重新调用')
+          ? formatCallErrorEnglish('invalid_parameters', `${facts}. The forced release is not confirmed yet, and nothing was released`, 'Show this to the user and ask whether to go on. When the user confirms, call again with confirmed=true')
           : shownBefore === undefined
-            ? formatCallError('invalid_parameters', `调用里写了确认，但还没有向用户说明过谁占着、占了多久：${facts}，没有释放`, '请把这些告诉用户，问他是否继续，他确认以后带 confirmed=true 重新调用')
-            : formatCallError('invalid_parameters', `用户确认的是之前说明过的那一次占用，现在占着的已经不是它：${facts}，没有释放`, '请把现在的情况告诉用户，问他是否继续，他确认以后带 confirmed=true 重新调用');
+            ? formatCallErrorEnglish('invalid_parameters', `The call says that the user confirmed, and the user was not told yet who holds it and for how long. ${facts}. Nothing was released`, 'Tell the user this and ask whether to go on. When the user confirms, call again with confirmed=true')
+            : formatCallErrorEnglish('invalid_parameters', `The user confirmed for an earlier booking, and another one holds the environment now. ${facts}. Nothing was released`, 'Tell the user how it stands now and ask whether to go on. When the user confirms, call again with confirmed=true');
       return { ok: false, code: 'invalid_parameters', text, data: { bed_id: input.bed_id, confirmation_required: true, occupancy: occ } };
     }
     this.#told.delete(toldKey);
@@ -957,19 +963,19 @@ export class AutomationPlatformStore {
     });
     return {
       ok: true,
-      text: `已强制释放环境 ${input.bed_id}（原占有人 ${prev.holder_display}，自 ${localMinute(prev.since)} 起；理由：${input.reason}）`,
+      text: `The environment ${input.bed_id} is released by force. ${quoted(prev.holder_display)} held it since ${localMinute(prev.since)}. Reason: ${quoted(input.reason)}.`,
       data: { bed_id: input.bed_id, forced: true, previous_holder: prev.holder_display, reason: input.reason },
     };
   }
 
   recheck(caller: CallerIdentity, input: { bed_id: string; probe?: RecheckProbeSnapshot }): PlatformToolResult {
     const bed = this.#beds.get(input.bed_id);
-    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请检查环境名称后重试。` };
+    if (!bed) return { ok: false, code: 'not_found', text: noEnvironment(input.bed_id) };
     if (!this.isAuthorized(bed, caller)) {
       return {
         ok: false,
         code: 'permission_denied',
-        text: `无权限：当前账户未获授权检查环境 ${input.bed_id}（主人：${bed.owner.display_name}）。请联系主人分享或请管理员分配。`,
+        text: noRight('check', input.bed_id, bed.owner.display_name),
       };
     }
 
@@ -982,7 +988,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'temporarily_unavailable',
-        text: `暂时不可用：跳板机 ${bed.inventory.jump_host} 认证失败，请更新对应的跳板机密钥条目后从断处重试。`,
+        text: formatCallErrorEnglish('temporarily_unavailable', `The sign-in at the jump host ${bed.inventory.jump_host} failed`, 'Renew its key, then go on from here'),
         data: { bed_id: input.bed_id, failure_kind: 'credential_failed', target: bed.inventory.jump_host, owner: bed.owner.display_name },
       };
     }
@@ -993,7 +999,7 @@ export class AutomationPlatformStore {
         device: 'gateway',
         kind: 'rules_identity_changed',
         field: 'rules_identity_sha256',
-        before: bed.rules_identity_sha256 ?? '未登记',
+        before: bed.rules_identity_sha256 ?? 'not registered',
         after: probe.rules_identity_sha256!,
       });
     }
@@ -1005,18 +1011,18 @@ export class AutomationPlatformStore {
         return {
           ok: false,
           code: 'temporarily_unavailable',
-          text: `暂时不可用：设备 ${obs.name}（${obs.management_ip}）认证失败，密码或密钥可能已修改；请更新该设备的凭据条目后继续。`,
+          text: formatCallErrorEnglish('temporarily_unavailable', `The sign-in at the device ${obs.name} (${obs.management_ip}) failed. Its password or its key may have changed`, 'Renew the credential of this device, then go on'),
           data: { bed_id: input.bed_id, failure_kind: 'credential_failed', device: obs.name, ip: obs.management_ip, owner: bed.owner.display_name },
         };
       }
       if (!obs.reachable) {
         if (existing) existing.health = 'unreachable';
         const stage = obs.stage ?? 'connect';
-        const cause = obs.error_reason ?? '设备不可达或硬件失联';
+        const cause = obs.error_reason ?? 'it does not answer, or its hardware is lost';
         return {
           ok: false,
           code: 'temporarily_unavailable',
-          text: `暂时不可用：设备 ${obs.name}（${obs.management_ip}）在 ${stage} 检测不可达：${cause}；请联系环境主人 ${bed.owner.display_name} 检查维修，修复后可从该设备续做。`,
+          text: formatCallErrorEnglish('temporarily_unavailable', `The device ${obs.name} (${obs.management_ip}) could not be reached at the step ${stage}: ${said(cause)}`, `Ask its owner ${quoted(bed.owner.display_name)} to repair it, then go on from this device`),
           data: { bed_id: input.bed_id, failure_kind: 'hardware_unreachable', device: obs.name, ip: obs.management_ip, owner: bed.owner.display_name },
         };
       }
@@ -1025,10 +1031,10 @@ export class AutomationPlatformStore {
           diffs.push({ device: obs.name, kind: 'ip_changed', field: 'management_ip', before: existing.management_ip, after: obs.management_ip });
         }
         if (obs.installed_build !== undefined && existing.installed_build !== obs.installed_build) {
-          diffs.push({ device: obs.name, kind: 'build_changed', field: 'installed_build', before: existing.installed_build ?? '未知', after: obs.installed_build });
+          diffs.push({ device: obs.name, kind: 'build_changed', field: 'installed_build', before: existing.installed_build ?? 'unknown', after: obs.installed_build });
         }
         if (obs.model !== undefined && existing.model !== obs.model) {
-          diffs.push({ device: obs.name, kind: 'device_replaced', field: 'model', before: existing.model ?? '未标', after: obs.model });
+          diffs.push({ device: obs.name, kind: 'device_replaced', field: 'model', before: existing.model ?? 'not given', after: obs.model });
         }
         if (obs.role !== undefined && existing.role !== obs.role) {
           diffs.push({ device: obs.name, kind: 'device_replaced', field: 'role', before: existing.role, after: obs.role });
@@ -1037,13 +1043,13 @@ export class AutomationPlatformStore {
           diffs.push({ device: obs.name, kind: 'interfaces_changed', field: 'interfaces', before: existing.interfaces.join(','), after: obs.interfaces.join(',') });
         }
       } else {
-        diffs.push({ device: obs.name, kind: 'device_added', field: 'device', before: '无', after: `${obs.name}(${obs.management_ip})` });
+        diffs.push({ device: obs.name, kind: 'device_added', field: 'device', before: 'none', after: `${obs.name}(${obs.management_ip})` });
       }
     }
     if (probe.replace_devices && probe.devices) {
       for (const prev of bed.inventory.devices) {
         if (!observedNames.has(prev.name)) {
-          diffs.push({ device: prev.name, kind: 'device_removed', field: 'device', before: `${prev.name}(${prev.management_ip})`, after: '无' });
+          diffs.push({ device: prev.name, kind: 'device_removed', field: 'device', before: `${prev.name}(${prev.management_ip})`, after: 'none' });
         }
       }
     }
@@ -1055,7 +1061,7 @@ export class AutomationPlatformStore {
         return {
           ok: false,
           code: 'occupied',
-          text: `已被占用：环境 ${input.bed_id} 当前由 ${bed.occupancy.holder_display} 占用，暂不自动改写环境登记。请释放后重试。`,
+          text: formatCallErrorEnglish('occupied', `The environment ${input.bed_id} is in use by ${quoted(bed.occupancy.holder_display)}, so its registration is not rewritten now`, 'Check it again when it is released'),
           data: { bed_id: input.bed_id, diffs },
         };
       }
@@ -1063,7 +1069,7 @@ export class AutomationPlatformStore {
         return {
           ok: false,
           code: 'occupied',
-          text: `已被占用：环境 ${input.bed_id} 存在非本系统活动记录，暂不自动改写环境登记。`,
+          text: formatCallErrorEnglish('occupied', `On the environment ${input.bed_id} there is activity that this system did not start, so its registration is not rewritten now`),
           data: { bed_id: input.bed_id, foreign_activity: bed.foreign_activity, diffs },
         };
       }
@@ -1116,28 +1122,28 @@ export class AutomationPlatformStore {
     const compared = devicesCompared > 0 || probe.rules_identity_sha256 !== undefined;
     const unread = probe.unread ?? [];
     const unwritten = probe.unwritten ?? [];
-    const noted = (probe.notes ?? []).map((note) => `；${note}`).join('');
+    const noted = (probe.notes ?? []).map((note) => ` ${note}.`).join('');
     const diffSummary = diffs
       .map((d) => {
         if (d.field === 'rules_identity_sha256') {
-          return `网关上当前读到的规则身份为 ${d.after}，环境登记需要的规则身份为 ${d.before}`;
+          return `the gateway has the rules identity ${d.after}, and the registration needs ${d.before}`;
         }
-        const label = RECHECK_FIELD_ZH[d.field] ?? '参数';
-        const targetLabel = d.device === 'gateway' ? '网关' : d.device;
-        return `${targetLabel}的${label}从 ${d.before} 变成 ${d.after}`;
+        const label = RECHECK_FIELD[d.field] ?? 'parameter';
+        const targetLabel = d.device === 'gateway' ? 'the gateway' : d.device;
+        return `the ${label} of ${targetLabel} changed from ${d.before} to ${d.after}`;
       })
-      .join('；');
+      .join('; ');
     let text: string;
     if (diffs.length > 0) {
-      text = `环境 ${input.bed_id} 重核完成，检测到 ${diffs.length} 处变化（${diffSummary}）${updatesApplied ? '，已免管理员直接更新平台登记' : ''}${noted}`;
+      text = `The environment ${input.bed_id} was checked again. Changes (${diffs.length}): ${diffSummary}.${updatesApplied ? ' The registration was updated.' : ''}${noted}`;
     } else if (!compared) {
-      text = `环境 ${input.bed_id} 这次没有读到设备，没有检查`;
+      text = `No device of the environment ${input.bed_id} could be read this time, so nothing was checked.`;
     } else if (unwritten.length > 0) {
-      text = `环境 ${input.bed_id} 重核完成，登记没有改${noted}`;
+      text = `The environment ${input.bed_id} was checked again. The registration did not change.${noted}`;
     } else if (noted === '') {
-      text = `环境 ${input.bed_id} 重核通过，设备与规则均一致`;
+      text = `The environment ${input.bed_id} was checked again. Its devices and its rules are as registered.`;
     } else {
-      text = `环境 ${input.bed_id} 读到的 ${devicesCompared} 台设备与登记一致${noted}`;
+      text = `${countOf(devicesCompared, 'device')} of the environment ${input.bed_id} could be read, and what was read is as registered.${noted}`;
     }
     return {
       ok: true,
@@ -1159,9 +1165,9 @@ export class AutomationPlatformStore {
 
   async precheck(caller: CallerIdentity, input: { bed_id: string; probe?: PrecheckProbeInput }): Promise<PlatformToolResult> {
     const bed = this.#beds.get(input.bed_id);
-    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请检查环境名称后重试。` };
+    if (!bed) return { ok: false, code: 'not_found', text: noEnvironment(input.bed_id) };
     if (!this.isAuthorized(bed, caller)) {
-      return { ok: false, code: 'permission_denied', text: `无权限：当前账户未获授权预检环境 ${input.bed_id}（主人：${bed.owner.display_name}）。` };
+      return { ok: false, code: 'permission_denied', text: noRight('check', input.bed_id, bed.owner.display_name) };
     }
 
     const probe = input.probe ?? {};
@@ -1169,7 +1175,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'invalid_parameters',
-        text: '参数无效：bed/precheck 为严格只读预检查工具，禁止执行设备清理或自动修复。清理残留请调用 bed/clean，自动修复请调用 bed/repair。',
+        text: formatCallErrorEnglish('invalid_parameters', 'bed/precheck only reads. It clears nothing and repairs nothing', 'Clear leftovers with bed/clean, and repair with bed/repair'),
       };
     }
 
@@ -1208,13 +1214,13 @@ export class AutomationPlatformStore {
     const verified = services ? verifiedServices(bed.inventory.services ?? [], services) : [];
     const checked = verifiedBedChecks(read, report);
     const formatted = formatAutomationPrecheckReport(report, verified, checked);
-    const unknownItems = unknownTitles(report.findings);
+    const unknownItems = unknownChecks(report.findings);
     const summaryPrefix =
       unknownItems.length > 0
-        ? `环境 ${input.bed_id} 预检查结果未知：${unknownItems.join('、')}没有得到结果，未放行`
+        ? `The environment ${input.bed_id} is not ready: there is no result for ${unknownItems.join('; ')}.`
         : report.ready
-          ? `环境 ${input.bed_id} 预检查通过`
-          : `环境 ${input.bed_id} 预检查发现 ${report.findings.filter((f) => f.severity !== '正常').length} 项待处理问题，暂未放行`;
+          ? `The environment ${input.bed_id} passed the precheck.`
+          : `The environment ${input.bed_id} is not ready. To be dealt with: ${report.findings.filter((f) => f.severity !== '正常').length}.`;
 
     return {
       ok: true,
@@ -1232,9 +1238,9 @@ export class AutomationPlatformStore {
 
   async repair(caller: CallerIdentity, input: { bed_id: string; probe?: PrecheckProbeInput }): Promise<PlatformToolResult> {
     const bed = this.#beds.get(input.bed_id);
-    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请检查环境名称后重试。` };
+    if (!bed) return { ok: false, code: 'not_found', text: noEnvironment(input.bed_id) };
     if (!this.isAuthorized(bed, caller)) {
-      return { ok: false, code: 'permission_denied', text: `无权限：当前账户未获授权修复环境 ${input.bed_id}（主人：${bed.owner.display_name}）。` };
+      return { ok: false, code: 'permission_denied', text: noRight('repair', input.bed_id, bed.owner.display_name) };
     }
     const probe = input.probe ?? {};
     const engineInput: AutomationPrecheckInput = {
@@ -1266,12 +1272,12 @@ export class AutomationPlatformStore {
       const entry = this.#recordAudit('repair', input.bed_id, caller.user_id, { actions: fixed.actions, ready: report.ready });
       await this.#backing?.syncBed?.(bed);
       await this.#keepAudit([entry]);
-      const unknownItems = unknownTitles(report.findings);
+      const unknownItems = unknownChecks(report.findings);
       const summaryPrefix = unknownItems.length > 0
-        ? `环境 ${input.bed_id} 自动修复结果未知：${unknownItems.join('、')}没有得到结果，未放行`
+        ? `The environment ${input.bed_id} was repaired, and it is not ready: there is no result for ${unknownItems.join('; ')}.`
         : report.ready
-          ? `环境 ${input.bed_id} 自动修复完成，检查通过`
-          : `环境 ${input.bed_id} 自动修复后仍有 ${report.findings.filter((f) => f.severity === '严重问题').length} 项未通过，暂未放行`;
+          ? `The environment ${input.bed_id} is repaired and passed the precheck.`
+          : `The environment ${input.bed_id} was repaired, and it is not ready. Problems left: ${report.findings.filter((f) => f.severity === '严重问题').length}.`;
       return {
         ok: true,
         text: `${summaryPrefix}\n${formatted}`,
@@ -1282,7 +1288,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'temporarily_unavailable',
-        text: sanitizePrecheckText(`暂时不可用：环境未知，环境 ${input.bed_id} 自动修复执行异常（${errorType}），未放行。`, probe.secrets),
+        text: sanitizePrecheckText(formatCallErrorEnglish('temporarily_unavailable', `The repair of the environment ${input.bed_id} stopped with ${errorType}. Its state is not known, and it is not ready`), probe.secrets),
       };
     }
   }
@@ -1292,9 +1298,9 @@ export class AutomationPlatformStore {
     input: { bed_id: string; confirmed?: boolean; residual_cleanup_confirmed?: boolean; approved_items?: readonly string[]; probe?: PrecheckProbeInput },
   ): Promise<PlatformToolResult> {
     const bed = this.#beds.get(input.bed_id);
-    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请检查环境名称后重试。` };
+    if (!bed) return { ok: false, code: 'not_found', text: noEnvironment(input.bed_id) };
     if (!this.isAuthorized(bed, caller)) {
-      return { ok: false, code: 'permission_denied', text: `无权限：当前账户未获授权清理环境 ${input.bed_id}（主人：${bed.owner.display_name}）。` };
+      return { ok: false, code: 'permission_denied', text: noRight('clear', input.bed_id, bed.owner.display_name) };
     }
     const probe = input.probe ?? {};
     const userConfirmed = Boolean(input.confirmed ?? input.residual_cleanup_confirmed ?? probe.residual_user_confirmed ?? probe.residual_cleanup_confirmed);
@@ -1317,14 +1323,14 @@ export class AutomationPlatformStore {
     if (residualReadUnknown(initialReport)) {
       const cannotRead = typeof (probe.check_residuals ?? probe.bed_probe?.residual_observations) !== 'function';
       const cannotClear = typeof probe.clear_residuals !== 'function' || typeof probe.recheck_residuals !== 'function';
-      const cause = `${cannotRead ? '组件没有办法读取设备上留下的配置' : '读取设备上留下的配置时出了错'}${cannotClear ? '，也没有办法清理并读回设备确认' : ''}`;
+      const cause = `${cannotRead ? 'the component has no way to read what is left on the devices' : 'what is left on the devices could not be read'}${cannotClear ? ', and it has no way to clear it and read the devices again' : ''}`;
       return {
         ok: false,
         code: 'temporarily_unavailable',
-        text: formatCallError(
+        text: formatCallErrorEnglish(
           'temporarily_unavailable',
-          `环境未知，${cause}，环境 ${input.bed_id} 设备上留下的配置没有读到，不能说设备干净，也没有清理任何东西`,
-          '请管理员为自动化平台组件接通读取、清理这套环境设备的通道，接通后重新预检查',
+          `The state of the environment ${input.bed_id} is not known: ${cause}. This does not say that the devices are clean, and nothing was cleared`,
+          'An administrator gives the component a way to read and to clear the devices of this environment. Then run the precheck again',
         ),
         data: { ...unconfirmed(initialReport), cleared: [] },
       };
@@ -1335,7 +1341,7 @@ export class AutomationPlatformStore {
     if (found.length === 0) {
       return {
         ok: true,
-        text: `环境 ${input.bed_id} 当前干净，没有待清理残留`,
+        text: `The environment ${input.bed_id} is clean. There is nothing to clear.`,
         data: { ...initialReport, cleared: [], remaining: [] },
       };
     }
@@ -1344,7 +1350,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'invalid_parameters',
-        text: `参数无效：尚有 ${found.length} 项设备残留配置未经用户确认（${found.join('；')}），禁止执行清理。请先展示清单并获 confirmed=true 后再试。`,
+        text: formatCallErrorEnglish('invalid_parameters', `The user has not confirmed what is left on the devices (${found.length}): ${found.map(said).join('; ')}. Nothing was cleared`, 'Show the user this list. When the user agrees, call again with confirmed=true'),
         data: { ...initialReport, ready: false, confirmation_required: true, remaining: found },
       };
     }
@@ -1352,7 +1358,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'temporarily_unavailable',
-        text: '暂时不可用：环境未知，未配置设备残留清理或复读通道，无法清理并确认干净。',
+        text: formatCallErrorEnglish('temporarily_unavailable', 'The component has no way to clear the devices, or none to read them again. Nothing was cleared'),
         data: { ...unconfirmed(initialReport), remaining: found },
       };
     }
@@ -1364,10 +1370,10 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'invalid_parameters',
-        text: formatCallError(
+        text: formatCallErrorEnglish(
           'invalid_parameters',
-          `调用说用户已同意，但设备上现有的 ${found.length} 项配置（${found.join('；')}）都没有向用户说明过，没有清理任何一项`,
-          '请把这份清单展示给用户，用户同意后带上这份清单（approved_items）再清理',
+          `The call says that the user agreed, and the user was told of nothing of what is on the devices now (${found.length}): ${found.map(said).join('; ')}. Nothing was cleared`,
+          'Show the user this list. When the user agrees, call again with it in approved_items',
         ),
         data: { ...unconfirmed(initialReport), confirmation_required: true, remaining: found },
       };
@@ -1410,7 +1416,7 @@ export class AutomationPlatformStore {
     const postReport = await runAutomationPrecheck({ ...engineInput, check_residuals: async () => [], residual_user_confirmed: true });
     return {
       ok: true,
-      text: `环境 ${input.bed_id} 已按确认清单完成清理（共 ${cleaned.cleared.length} 项）并复读确认设备干净`,
+      text: `What the user confirmed is cleared from the environment ${input.bed_id} (${cleaned.cleared.length}). The devices were read again and are clean.`,
       data: { ...postReport, cleared: cleaned.cleared, remaining: [] },
     };
   }
@@ -1425,7 +1431,7 @@ export class AutomationPlatformStore {
   ): Promise<PlatformToolResult> {
     const existingBed = this.#beds.get(input.bed_id);
     if (existingBed && !this.isAuthorized(existingBed, caller)) {
-      return { ok: false, code: 'permission_denied', text: `无权限：当前账户无权读写环境 ${input.bed_id} 的接入进度。` };
+      return { ok: false, code: 'permission_denied', text: formatCallErrorEnglish('permission_denied', `You may not read or write the onboarding progress of the environment ${input.bed_id}`) };
     }
     const key = memberKey(caller.user_id, input.bed_id);
     // A record that a backing hands back under his key but names somebody else is not his progress, and is not read as such.
@@ -1444,7 +1450,7 @@ export class AutomationPlatformStore {
       this.#onboarding.set(key, current);
       await this.#backing?.saveOnboarding?.(current);
       await this.#keepAudit([this.#recordAudit('onboarding_progress', input.bed_id, caller.user_id, { action: 'reset' })]);
-      return { ok: true, text: `已重置环境 ${input.bed_id} 的接入进度，从 ${current.current_step} 开始`, data: { progress: current } };
+      return { ok: true, text: `The onboarding progress of the environment ${input.bed_id} is reset. It starts at ${said(current.current_step)}.`, data: { progress: current } };
     }
     if (input.action === 'set') {
       const completed = new Set(current?.completed_steps ?? []);
@@ -1463,14 +1469,14 @@ export class AutomationPlatformStore {
       this.#onboarding.set(key, current);
       await this.#backing?.saveOnboarding?.(current);
       await this.#keepAudit([this.#recordAudit('onboarding_progress', input.bed_id, caller.user_id, { action: 'set', current_step: current.current_step, completed_steps: current.completed_steps })]);
-      return { ok: true, text: `已记录环境 ${input.bed_id} 接入断点：已完成 [${current.completed_steps.join('、') || '无'}]，下一步从 ${current.current_step} 继续`, data: { progress: current } };
+      return { ok: true, text: `The onboarding progress of the environment ${input.bed_id} is saved. Done: ${current.completed_steps.map(said).join(', ') || 'nothing'}. Next step: ${said(current.current_step)}.`, data: { progress: current } };
     }
     if (!current) {
-      return { ok: true, text: `环境 ${input.bed_id} 尚无中断接入记录，可从头开始接入`, data: { progress: null } };
+      return { ok: true, text: `There is no onboarding progress for the environment ${input.bed_id}. Start from the beginning.`, data: { progress: null } };
     }
     return {
       ok: true,
-      text: `环境 ${input.bed_id} 上次已完成 [${current.completed_steps.join('、') || '无'}]，接着从 ${current.current_step} 继续（不重复已完成步骤）`,
+      text: `The environment ${input.bed_id}: done before: ${current.completed_steps.map(said).join(', ') || 'nothing'}. Go on with ${said(current.current_step)}. What is done is not repeated.`,
       data: { progress: current },
     };
   }
@@ -1510,7 +1516,7 @@ export class AutomationPlatformStore {
         if (!reg.ok) {
           undo();
           return reg.code === undefined
-            ? { ok: false, code: 'permission_denied', text: `无权限：${reg.message}` }
+            ? { ok: false, code: 'permission_denied', text: formatCallErrorEnglish('permission_denied', reg.message) }
             : { ok: false, code: reg.code, text: reg.message };
         }
         // The registration stands either way; the member is told whether on-device verification is bound for it, and what is missing if not.
@@ -1541,10 +1547,10 @@ export class AutomationPlatformStore {
 
   async #programInTurn(caller: CallerIdentity, input: { bed_id: string; endpoint: string; certificate_sha256: string }): Promise<PlatformToolResult> {
     const bed = this.#beds.get(input.bed_id);
-    if (!bed) return { ok: false, code: 'not_found', text: `未找到：自动化平台里没有环境 ${input.bed_id.slice(0, 40)}。请先用 bed/register 登记这套环境。` };
-    if (bed.owner.user_id !== caller.user_id && !caller.is_admin) return { ok: false, code: 'permission_denied', text: `无权限：环境 ${input.bed_id} 的验证程序只有登记这套环境的主人或管理员能登记。请联系主人。` };
-    if (bed.known !== undefined) return { ok: false, code: 'invalid_parameters', text: `参数无效：环境 ${input.bed_id} 是管理员登记的，它的验证程序由管理员登记。请联系管理员。` };
-    if (this.#backing?.onProgram === undefined) return { ok: false, code: 'temporarily_unavailable', text: '暂时不可用：这里没有接到 Hub，登记不了验证程序。请管理员检查组件是否由 Hub 托管。' };
+    if (!bed) return { ok: false, code: 'not_found', text: formatCallErrorEnglish('not_found', `There is no environment ${quoted(input.bed_id.slice(0, 40))}`, 'Register it with bed/register first') };
+    if (bed.owner.user_id !== caller.user_id && !caller.is_admin) return { ok: false, code: 'permission_denied', text: formatCallErrorEnglish('permission_denied', `Only the owner of its registration or an administrator may register the verification program of the environment ${input.bed_id}`, 'Ask its owner') };
+    if (bed.known !== undefined) return { ok: false, code: 'invalid_parameters', text: formatCallErrorEnglish('invalid_parameters', `The environment ${input.bed_id} was registered by an administrator, who registers its verification program too`, 'Ask an administrator') };
+    if (this.#backing?.onProgram === undefined) return { ok: false, code: 'temporarily_unavailable', text: formatCallErrorEnglish('temporarily_unavailable', 'The component is not connected to a Hub here, so no verification program can be registered', 'An administrator checks that the Hub hosts the component') };
     const out = await this.#backing.onProgram({ bed, owner: caller, endpoint: input.endpoint, certificateSha256: input.certificate_sha256 });
     if (!out.ok) return { ok: false, code: out.code ?? 'permission_denied', text: out.message };
     // The address of the program is kept with the environment once the program is registered: it is what the environment's list
@@ -1565,7 +1571,7 @@ export class AutomationPlatformStore {
 
   async #shareInTurn(caller: CallerIdentity, input: { bed_id: string; target_kind?: 'user' | 'team'; target_id: string; op: KnowledgeGrantAction }): Promise<PlatformToolResult> {
     const bed = this.#beds.get(input.bed_id);
-    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请检查环境编号后重试。` };
+    if (!bed) return { ok: false, code: 'not_found', text: noEnvironment(input.bed_id) };
     // Who may change the shares is settled before anybody's account is looked up.
     if (bed.owner.user_id !== caller.user_id && !caller.is_admin) return this.share(caller, { bed_id: input.bed_id, target_kind: input.target_kind ?? 'user', target_id: input.target_id, op: input.op });
     let target: { kind: 'user' | 'team'; id: string; name: string } = { kind: input.target_kind ?? 'user', id: input.target_id, name: input.target_id };
@@ -1593,7 +1599,7 @@ export class AutomationPlatformStore {
     await this.#keepAudit(made);
     return {
       ...out,
-      text: `${input.op === 'grant' ? '已授权' : '已撤回'} ${target.kind === 'team' ? '团队' : '用户'} ${target.name} 使用环境 ${input.bed_id}${note === undefined ? '' : `\n${note}`}`,
+      text: `The environment ${input.bed_id} is ${input.op === 'grant' ? 'shared' : 'no longer shared'} with the ${target.kind} ${quoted(target.name)}.${note === undefined ? '' : `\n${note}`}`,
       data: { ...out.data, target: { kind: target.kind, id: target.id, name: target.name } },
     };
   }
@@ -1620,15 +1626,15 @@ export class AutomationPlatformStore {
       const noBuild = reading.build === null && device.dispatch_target;
       if (noBuild || reading.addresses === null) {
         unread.push(device.name);
-        notes.push(`${device.name}${noBuild && reading.addresses === null ? ' ' : noBuild ? ' 的版本' : ' 的接口地址'}这次没有读到，没有检查`);
+        notes.push(`${device.name}: ${noBuild && reading.addresses === null ? 'it' : noBuild ? 'its build' : 'its interface addresses'} could not be read this time, so this was not checked`);
       }
       if (reading.build === null && reading.addresses === null) continue;
       const after = reading.addresses === null ? null : interfacesAfter(device, reading.addresses, bed.inventory);
       if (after !== null && 'unplaced' in after) {
-        const said = `${device.name} 上读到的地址 ${after.unplaced.join('、')} 不在登记的任何网段里，没有写进登记`;
+        const said = `${device.name}: the addresses ${after.unplaced.join(', ')} are in no registered network segment, so they were not written into the registration`;
         unwritten.push(device.name);
         notes.push(said);
-        this.#log?.(`环境 ${bed.inventory.bed_id} 的设备 ${said}`);
+        this.#log?.(`环境 ${bed.inventory.bed_id} 的设备上读到的地址没有写进登记：“${said}”`);
       }
       devices.push({
         name: device.name,
@@ -1645,14 +1651,14 @@ export class AutomationPlatformStore {
     if (devices.some((one) => one.interfaces !== undefined)) {
       const built = inventoryDocumentOf({ ...bed.inventory, devices: bed.inventory.devices.map((device) => ({ ...device, interfaces: devices.find((one) => one.name === device.name)?.interfaces ?? device.interfaces })) });
       if (!built.ok) {
-        const said = `设备上读到的接口地址写进登记以后做不成清单，没有写进登记：${built.message}`;
+        const said = `The interface addresses that were read make no valid inventory, so they were not written into the registration. ${built.message}`;
         for (const one of devices) {
           if (one.interfaces === undefined) continue;
           unwritten.push(one.name);
           delete one.interfaces;
         }
         notes.push(said);
-        this.#log?.(`环境 ${bed.inventory.bed_id} 的${said}`);
+        this.#log?.(`环境 ${bed.inventory.bed_id} 的设备上读到的地址没有写进登记：“${said}”`);
       }
     }
     return { devices, sources, unread, unwritten, notes };
@@ -1676,7 +1682,7 @@ export class AutomationPlatformStore {
       this.#dropAudit(made);
       // The devices differ from the registration and it was not rewritten (somebody else's activity on the environment, for one): the
       // booking goes on with the registration as it is, and the operator's log says why.
-      if (!out.ok) this.#log?.(`环境 ${bed.inventory.bed_id} 预订前读到的设备与登记不一样，登记没有改：${out.text}`);
+      if (!out.ok) this.#log?.(`环境 ${bed.inventory.bed_id} 预订前读到的设备与登记不一样，登记没有改：“${out.text}”`);
       return;
     }
     try {
@@ -1794,19 +1800,19 @@ export class AutomationPlatformStore {
     const ended = done.addresses ?? [];
     // What ended is in what was done even when the call stopped before the rest: it cannot be taken back.
     if (ended.length > 0) await this.#keepAudit([this.#recordAudit('release_addresses', input.bed_id, caller.user_id, { addresses: ended })]);
-    const named = ended.join('、');
+    const named = ended.join(', ');
     if (!done.ok) {
       return {
         ok: false,
         code: done.code ?? 'occupied',
-        text: ended.length > 0 ? `${done.message}（已释放的地址：${named}）` : done.message,
+        text: ended.length > 0 ? `${done.message} Addresses that are released: ${named}.` : done.message,
         ...(ended.length > 0 ? { data: { released_addresses: ended } } : {}),
       };
     }
     if (ended.length === 0) return null;
     return {
       ok: true,
-      text: `环境 ${input.bed_id} 没有预订；已释放当前账户名下这套环境的 ${ended.length} 个地址：${named}`,
+      text: `The environment ${input.bed_id} has no booking. Your addresses in it are released (${ended.length}): ${named}.`,
       data: { bed_id: input.bed_id, released: false, released_addresses: ended },
     };
   }
@@ -1950,16 +1956,16 @@ export class AutomationPlatformStore {
     },
   ): Promise<PlatformToolResult<{ upgrade: VersionUpgradeResult; estimated_install_seconds?: number; confirmation_required?: boolean; plan?: string }>> {
     const bed = this.#beds.get(input.bed_id);
-    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请检查环境名称后重试。` };
+    if (!bed) return { ok: false, code: 'not_found', text: noEnvironment(input.bed_id) };
     if (!this.isAuthorized(bed, caller)) {
-      return { ok: false, code: 'permission_denied', text: `无权限：当前账户未获授权升级环境 ${input.bed_id}（主人：${bed.owner.display_name}）。` };
+      return { ok: false, code: 'permission_denied', text: noRight('upgrade', input.bed_id, bed.owner.display_name) };
     }
     if (bed.occupancy !== null && bed.occupancy.holder_id !== caller.user_id) {
       const occ = this.#occupancyView(bed)!;
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：环境 ${input.bed_id} 当前正由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用（已持续 ${occ.duration_seconds} 秒），不允许在他人占用期间升级版本。请等对方释放或协调确认后再试。`,
+        text: formatCallErrorEnglish('occupied', `The environment ${input.bed_id} is in use by ${quoted(occ.holder)} since ${localMinute(occ.since)} (${occ.duration_seconds} seconds), and its build is not changed while another user holds it`, 'Wait until it is released, or agree with the holder'),
       };
     }
     const upgradeTargets = bed.inventory.devices
@@ -2001,22 +2007,22 @@ export class AutomationPlatformStore {
       const lead =
         input.confirmed === true
           ? shownBefore === undefined
-            ? '调用里写了确认，但还没有向用户说明过要装多久、会改动哪些设备，所以没有装。'
-            : '用户确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。'
+            ? 'The call says that the user confirmed, and the user was not told yet how long the install takes and which devices it changes, so nothing was installed. '
+            : 'The user confirmed for an earlier install, and this one is another, so nothing was installed. '
           : input.plan === undefined
             ? ''
             : hisDecision
-              ? '换版本要用户自己确认，只带安装计划不够，所以没有装。'
+              ? 'A change between versions needs the confirmation of the user. The plan alone is not enough, so nothing was installed. '
               : shownBefore === undefined
-                ? '调用里带了安装计划，但还没有向用户说明过要装多久、会改动哪些设备，所以没有装。'
-                : '调用里带的安装计划不是现在要装的这一次，所以没有装。';
+                ? 'The call brings a plan, and the user was not told yet how long the install takes and which devices it changes, so nothing was installed. '
+                : 'The plan of the call is not the one of this install, so nothing was installed. ';
       const changes =
         changing.length === 0
           ? ''
-          : `会改动的设备：${changing.map((d) => `${d.device}（现在是 ${d.current_build ?? '未知'}）`).join('、')}，装完这些设备上装的都是 ${input.target_build}，别的设备不动。`;
+          : ` It changes these devices: ${changing.map((d) => `${d.device} (now ${d.current_build ?? 'unknown'})`).join(', ')}. After it they have ${input.target_build}. No other device is touched.`;
       const next = hisDecision
-        ? '换版本由用户自己决定：请把这些告诉他，问他是否装，他确认以后再带 confirmed=true 调用。'
-        : `这次安装不用用户确认：请把要多久告诉他，然后带 plan="${planId}" 再调用，才开始装。`;
+        ? ' The user decides on a change between versions: tell the user this and ask whether to install. When the user confirms, call again with confirmed=true.'
+        : ` This install needs no confirmation: tell the user how long it takes, then call again with plan="${planId}". Only then it starts.`;
       return {
         ok: true,
         text: `${lead}${result.estimated_display}${changes}${next}`,
@@ -2036,7 +2042,7 @@ export class AutomationPlatformStore {
       const done = this.#recordAudit('upgrade', input.bed_id, caller.user_id, { target_build: input.target_build, status: 'succeeded' });
       await this.#backing?.syncBed?.(bed);
       await this.#keepAudit([done]);
-      return { ok: true, text: `环境 ${input.bed_id} 已升级到 ${input.target_build}`, data: { upgrade: result } };
+      return { ok: true, text: `The environment ${input.bed_id} has the build ${input.target_build} now.`, data: { upgrade: result } };
     }
     await this.#keepAudit([this.#recordAudit('upgrade', input.bed_id, caller.user_id, {
       target_build: input.target_build,
@@ -2044,9 +2050,9 @@ export class AutomationPlatformStore {
       failed_step: result.failed_step,
       failed_device: result.failed_device,
     })]);
-    const baseText = result.error_text ?? `暂时不可用：环境 ${input.bed_id} 升级到 ${input.target_build} 未完成。`;
+    const baseText = result.error_text ?? formatCallErrorEnglish('temporarily_unavailable', `The install of ${input.target_build} on the environment ${input.bed_id} did not finish`);
     const recoveryNote = result.recoverable_state?.summary;
-    const stateOfDevices = recoveryNote && !baseText.includes(recoveryNote) ? `（${recoveryNote}）` : '';
+    const stateOfDevices = recoveryNote && !baseText.includes(recoveryNote) ? ` ${recoveryNote}` : '';
     // Where it failed, what state the devices are in, and whom to turn to: a failed install waits for somebody else (the devices are
     // physical), and the member is told who that is. A build the version server does not have is the administrator's to put right.
     const deviceStages = result.stages.filter((s) => !VERSION_SERVER_STAGES.includes(s.step));
@@ -2054,16 +2060,16 @@ export class AutomationPlatformStore {
     const installedBefore = changing.filter((d) => deviceStages.some((s) => s.device === d.device && s.step === 'reboot_and_probe_version' && s.outcome === 'done')).length;
     const notTouched = changing.filter((d) => !deviceStages.some((s) => s.device === d.device)).length;
     const others = [
-      installedBefore > 0 ? `排在它前面的 ${installedBefore} 台设备已经装上 ${input.target_build}（登记里还没有更新）` : '',
-      failedOnDevice && notTouched > 0 ? `排在它后面的 ${notTouched} 台设备没有动` : '',
+      installedBefore > 0 ? `${countOf(installedBefore, 'device')} before it ${installedBefore === 1 ? 'has' : 'have'} ${input.target_build} already, and the registration does not say so yet` : '',
+      failedOnDevice && notTouched > 0 ? `${countOf(notTouched, 'device')} after it ${notTouched === 1 ? 'was' : 'were'} not touched` : '',
     ].filter((part) => part !== '');
     const whom = failedOnDevice
-      ? `设备要由人来恢复：请找这套环境的主人 ${bed.owner.display_name}，或请 Hub 管理员处理。`
-      : '没有设备被改动。请找 Hub 管理员检查版本服务器上的这个版本。';
+      ? ` A person has to restore the device. Next: Ask the owner of the environment ${quoted(bed.owner.display_name)} or an administrator.`
+      : ' No device was changed. Next: An administrator checks this build on the version server.';
     return {
       ok: false,
       code: 'temporarily_unavailable',
-      text: `${baseText}${stateOfDevices}${others.length > 0 ? others.join('；') + '。' : ''}${whom}`,
+      text: `${baseText}${stateOfDevices}${others.map((other) => ` ${other}.`).join('')}${whom}`,
       data: { upgrade: result },
     };
   }

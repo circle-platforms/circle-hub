@@ -50,7 +50,7 @@ export function scriptedBooking(leases: Leases): ScriptedBooking {
       // As the real port answers: where no program is registered the answer says so (unregistered), the one case in which the component
       // offers an installation.
       return found === undefined
-        ? { ok: false, unregistered: true, said: `现在还不能测试执行：Hub 里没有登记地址是 ${endpoint} 的验证程序。缺的是这个验证程序的登记，要管理员来做。` }
+        ? { ok: false, unregistered: true, said: `No test execution on this environment yet. No verification program is registered at ${endpoint}. An administrator registers it.` }
         : { ok: true, program: { id: found.id, documents: found.documents } };
     },
     async known() {
@@ -71,7 +71,7 @@ export function scriptedBooking(leases: Leases): ScriptedBooking {
       if (parameters.action === 'acquire') {
         const run = newId('run');
         const out = await leases.acquire({ keys: devices.map((device) => `bed/${bed}/${device.name}`), prefix: 'bed/', holder: { user: user.id, run } });
-        if (!out.ok) return refused('LEASE_UNAVAILABLE', out.message);
+        if (!out.ok) return refused('LEASE_UNAVAILABLE', out.english.message);
         known.set(run, user.id);
         return { call_result: 'ok', errors: [], run: { run } } as never;
       }
@@ -79,11 +79,11 @@ export function scriptedBooking(leases: Leases): ScriptedBooking {
         const booking = String(parameters.booking);
         const keys = (await leases.view('bed/', true)).entries.filter((row) => row.run === booking).map((row) => row.key);
         const out = await leases.release({ keys, holder: { user: user.id, run: booking } });
-        return out.ok ? ({ call_result: 'ok', errors: [], run: { run: newId('run') } } as never) : refused('SOURCE_NOT_PERMITTED', out.message);
+        return out.ok ? ({ call_result: 'ok', errors: [], run: { run: newId('run') } } as never) : refused('SOURCE_NOT_PERMITTED', out.english.message);
       }
       const keys = (await leases.view('bed/', true)).entries.filter((row) => row.key.startsWith(`bed/${bed}/`)).map((row) => row.key);
       const out = await leases.forceRelease({ keys, by: user.id, reason: String(parameters.reason ?? '') });
-      return out.ok || out.code === 'LEASE_NO_ROW' ? ({ call_result: 'ok', errors: [], run: { run: newId('run') } } as never) : refused('SOURCE_NOT_PERMITTED', out.message);
+      return out.ok || out.code === 'LEASE_NO_ROW' ? ({ call_result: 'ok', errors: [], run: { run: newId('run') } } as never) : refused('SOURCE_NOT_PERMITTED', out.english.message);
     },
     async getRun(user, run) {
       return known.get(run) === user.id ? ({ run: { pack: 'test-bed@1.0.0', run, runner: user.id } } as never) : null;

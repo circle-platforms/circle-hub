@@ -1,5 +1,5 @@
 import { primeStartupSecrets } from './secret-readiness.ts';
-import { acceptedDispatch, dispatchedRuns, readEnvironmentCalls, readRunJobs, runInFlight, runReservations } from '../../dispatch/api.ts';
+import { acceptedDispatch, dispatchedRuns, readEnvironmentCalls, readRunJobs, resumeOpenJobs, runInFlight, runReservations } from '../../dispatch/api.ts';
 import { productVariableNameAvailable } from '../variables.ts';
 import { readReleaseId } from '../release.ts';
 // assembleHub: the Hub built from the real packages over an opened configuration and records kit. Order: the vault master
@@ -28,12 +28,13 @@ import { createPool, Database } from '../../records/api.ts';
 import { createSkillParserRegistry, type ParserRegistry } from '../../refs/api.ts';
 import { isolationFailureText, osIsolationAvailable, osIsolationFailure, type SandboxOptions } from '../../rules/api.ts';
 import { AssemblyError } from './errors.ts';
-import { closeComponents, startComponents, type InstalledComponent } from './components.ts';
+import { hostReadRefusal, sameProgramDocument, closeComponents, startComponents, type InstalledComponent } from './components.ts';
 import { createComponentRuns } from './component-runs.ts';
-import { createHostedEnvironments } from './environments.ts';
+import { compareCopies, createHostedEnvironments } from './environments.ts';
 import { PROGRAM_KITS_DIRECTORY, ProgramDownloads } from './program-kits.ts';
 import { leaseRowsHeld } from './lease-rows.ts';
 import { createClaimGuard } from './claim-guard.ts';
+import { learnEnglish } from '../english/catalogue.ts';
 import { createEnvironmentDocumentRule, type EnvironmentDocumentRule } from './environment-documents.ts';
 import {
   runById,
@@ -48,6 +49,7 @@ import {
   recheckEffectChecks,
   createWorkflowStore,
   type PackRegistry,
+  type PackRegistryOptions,
   type RunsEngine,
   type RunsEngineDeps,
 } from '../../runs/api.ts';
@@ -105,6 +107,8 @@ export interface AssemblyOptions {
    * assembly declares for it) for a test that hosts its own. A command assembly, and one without leases, hosts none.
    */
   components?: false | readonly InstalledComponent[];
+  /** For the registry (PackRegistryOptions.publishCheck); only the test Hub gives one. */
+  publishCheck?: PackRegistryOptions['publishCheck'];
 }
 
 /** Everything the assembly built: the server's dependencies and the services the administrator commands use. */
@@ -189,8 +193,10 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     extractDir: options.extractDir ?? join(config.dataDir, 'packs'),
     ...(now === undefined ? {} : { now }),
     sandbox,
+    ...(options.publishCheck === undefined ? {} : { publishCheck: options.publishCheck }),
     onError: notes.registryError,
     onTamper: notes.tamper,
+    onEnglish: learnEnglish,
   });
   const parsers = createSkillParserRegistry({ registry, records, sandbox, now });
   await parsers.refresh?.();
@@ -269,7 +275,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   let dispatch: DispatchService | null = null;
   const engineDeps:RunsEngineDeps = {
     effectRegistry:{snapshot:variables=>freezeEffectRegistry(records,variables)},
-    dispatch:{jobs:(by,run,reservations)=>dispatch?readRunJobs(records,dispatch,by,run,reservations?{reservations}:{}):Promise.resolve([]),reservations:()=>runReservations(records),runs:(jobs)=>dispatch?dispatchedRuns(records,jobs):Promise.resolve(new Map<string,string[]>()),reconcile:(by,job)=>{if(!dispatch)throw new Error('派发服务没有接线');return dispatch.resume(by,job);},accepted:(run,ready,caller)=>dispatch?acceptedDispatch(records,dispatch,run,ready,undefined,caller):Promise.resolve([]),inFlight:(run,caller)=>dispatch?runInFlight(records,dispatch,run,caller):Promise.resolve(null)},
+    dispatch:{jobs:(by,run,reservations)=>dispatch?readRunJobs(records,dispatch,by,run,reservations?{reservations}:{}):Promise.resolve([]),reservations:()=>runReservations(records),runs:(jobs)=>dispatch?dispatchedRuns(records,jobs):Promise.resolve(new Map<string,string[]>()),reconcile:(by,job)=>{if(!dispatch)throw new Error('派发服务没有接线');return dispatch.resume(by,job);},preparing:()=>dispatch?.preparing()??false,accepted:(run,ready,caller)=>dispatch?acceptedDispatch(records,dispatch,run,ready,undefined,caller):Promise.resolve([]),inFlight:(run,caller)=>dispatch?runInFlight(records,dispatch,run,caller):Promise.resolve(null)},
     records,
     personalPacks:registry.personal,
     workflows,
@@ -307,7 +313,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   };
   const engine=createRunsService(engineDeps);
   const runs = withCallNotes(engine, notes);
-  dispatch = leases ? new DispatchService({ records, executorRegistry, leases, runs, workflows, knowledge, adminLog:notes.engine,recheckChecks:input=>recheckEffectChecks(engineDeps,input),redactor:connectors.redactor, ...(leaseDatabase ? { close: () => leaseDatabase.end() } : {}), ...(now ? { now } : {}) }) : null;
+  dispatch = leases ? new DispatchService({ records, readAllowed: (device, line) => hostReadRefusal(device, line) === null, executorRegistry, leases, runs, workflows, knowledge, adminLog:notes.engine,recheckChecks:input=>recheckEffectChecks(engineDeps,input),redactor:connectors.redactor, ...(leaseDatabase ? { close: () => leaseDatabase.end() } : {}), ...(now ? { now } : {}) }) : null;
 
   // 8. The components the Hub hosts in its own process (D06 R[8]), over the services they keep their state in. A command assembly
   // serves nobody and hosts none.
@@ -335,9 +341,9 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     },
     records,
     memberCapabilities: (by, userId, packSummaries) => memberCapabilities(records, {
-      canUsePack: (target, pack) => registry.canUse(target.id, pack),
-      publicWorkflowIds: async () => (await registry.listPacks()).filter(pack => pack.kind === 'workflow' && pack.latest !== null).map(pack => pack.id),
-      packs: target => packSummaries !== undefined ? Promise.resolve(packSummaries) : workflows.summaries(target),
+      usablePacks: (target, ids) => registry.usable(target.id, ids),
+      unassignedWorkflows: target => registry.unassignedWorkflows(target.id),
+      packs: target => packSummaries !== undefined ? Promise.resolve(packSummaries) : workflows.names(target),
       connections: async target => (await resources.list(target)).map(item => ({
         id: item.id, name: item.name, systemPack: item.system_pack, environment: item.environment, enabled: item.enabled,
       })),
@@ -352,7 +358,12 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     registry,
     // Beside the runs' maintenance, the build of the knowledge search index: no request does that work (hub/knowledge README).
     ...(options.command?{}:{maintenance:{
-      startMaintenance(){knowledge.spaces?.startIndexing(detail=>notes.engine({traceId:null,run:null,what:'knowledge index',detail}));return engine.startMaintenance();},
+      async startMaintenance(){
+        knowledge.spaces?.startIndexing(detail=>notes.engine({traceId:null,run:null,what:'knowledge index',detail}));
+        // Before the first pass, which would take the first of these jobs and read it to its end.
+        if(dispatch)await resumeOpenJobs(records,dispatch).catch((error:unknown)=>notes.engine({traceId:null,run:null,what:'resume after a start',detail:String(error)}));
+        return engine.startMaintenance();
+      },
       async stopMaintenance(stopping){await Promise.all([engine.stopMaintenance(stopping),knowledge.spaces?.stopIndexing()]);},
     }}),
     knowledge,
@@ -380,7 +391,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
           return (await records.artifacts.source(by, original.body.sha256, { consumer: 'function', record: original.digest }))?.bytes ?? null;
         });
       },
-      ...(dispatch && leases ? { readiness: createEnvironmentReadiness(records, new ExecutorRegistry(records), dispatch, leases, (actor, id) => canUseEnvironment(records, actor, id), now) } : {}),
+      ...(dispatch && leases ? { readiness: createEnvironmentReadiness(records, new ExecutorRegistry(records), dispatch, leases, (actor, id) => canUseEnvironment(records, actor, id), now, compareCopies(executorRegistry, docs, records.objects, sameProgramDocument)) } : {}),
       executors: async (by) => {
         const views: ExecutorView[] = [];
         for (const entry of await new ExecutorRegistry(records).views(by)) {

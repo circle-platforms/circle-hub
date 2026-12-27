@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 import {packSchema} from '../../../hub/runs/engine/slots.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';

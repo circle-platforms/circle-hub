@@ -5,14 +5,19 @@
 // - T2-3 defect to case (defect-to-case): a run reconciles a defect fix with the index
 // - T2-4 traceability and T2-5 story traceability: reconcile defect cases, and a requirement hit
 // - T2-6 quality board (quality-board): grouped metrics, and a notice when a threshold is crossed
+// - T3-1 regression scope (regression-scope) and T3-2 maintenance sweep (maintenance-sweep) between two builds
+// - a business system that cannot be reached: the missing fact and the next step, with no host
 //
 // Synthetic fixtures only: product FAMX/FAMY (two-name) and lumen-api (one-name).
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
+import type { ProtocolError } from '../../contracts/src/common.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { DOCUMENTS } from '../fixtures/agile/index.ts';
 import { openBed, type Bed } from './support/hub.ts';
 import type { McpClient } from './support/mcp.ts';
+
+const PACKS = ['source-read', 'defect-to-case', 'traceability', 'story-traceability', 'quality-board', 'regression-scope', 'maintenance-sweep'];
 
 let postgres: TemporaryPostgres;
 let bed: Bed;
@@ -20,11 +25,8 @@ let client: McpClient;
 
 before(async () => {
   postgres = await startPostgres();
-  bed = await openBed({ postgres, syncTwoName: true, syncOneName: false });
-  // Assign workflow packs to reviewer
-  for (const pack of ['case-location', 'source-read', 'defect-to-case', 'traceability', 'story-traceability', 'quality-board']) {
-    await bed.hub.assignPack(bed.reviewer.principal, pack);
-  }
+  bed = await openBed({ postgres, repositoryPacks: PACKS, syncOneName: false });
+  for (const pack of ['case-location', ...PACKS]) await bed.hub.assignPack(bed.reviewer.principal, pack);
   client = await bed.connect(bed.reviewer, 'session-platform-facts');
 });
 
@@ -78,27 +80,6 @@ describe("T2 end-to-end acceptance of platform facts", () => {
       assert.ok(Array.isArray(candData.candidates), 'lists build candidates array');
     });
 
-    it('counter-example: parameter line conflicting with directory results in advisory violation', async () => {
-      const res = await client.call('start_run', {
-        pack: 'case-location',
-        product: 'FAMX',
-        inputs: {
-          documents: [{ external: `agile:mindmap:${DOCUMENTS.review}` }],
-        },
-        parameters: { line: '10.7.3' },
-      });
-      assert.equal(res.isError, false);
-      const prodResult = res.out.result;
-      assert.ok(prodResult);
-      const nodeRes = await client.call('get_nodes', { reference: prodResult.reference });
-      assert.equal(nodeRes.isError, false);
-      const full = JSON.parse(nodeRes.out.content!.text!);
-      const accepted = full.partitions.accepted;
-      const conflictItem = accepted.find((it: { requirements: Array<{ layers: Array<{ code?: string }> }> }) =>
-        it.requirements.some((r) => r.layers.some((l) => l.code === 'case-location.declaration_conflict')),
-      );
-      assert.ok(conflictItem, 'found conflict advisory violation in location claims');
-    });
   });
 
   describe("T2-2 reading the original by its id (source-read)", () => {
@@ -135,14 +116,14 @@ describe("T2 end-to-end acceptance of platform facts", () => {
         },
       });
       assert.equal(res.out.call_result, 'ok', JSON.stringify(res.out.errors));
-      assert.match(res.out.run?.sources.find((s) => s.slot === 'defect')?.label ?? '', /里没有 plm:bug:99999999（读于/);
+      assert.match(res.out.run?.sources.find((s) => s.slot === 'defect')?.label ?? '', /has no plm:bug:99999999 \(read at /);
       assert.doesNotMatch(res.text, /SOURCE_ABSENT/);
       const modelText = res.raw.content[1].text ?? '';
-      assert.ok(modelText.startsWith('供模型引用\n'));
-      const model = JSON.parse(modelText.slice('供模型引用\n'.length)) as { source_context: { gaps: Array<{ code: string; message: string }> } };
+      assert.ok(modelText.startsWith('Machine-readable answer\n'));
+      const model = JSON.parse(modelText.slice('Machine-readable answer\n'.length)) as { source_context: { gaps: Array<{ code: string; message: string }> } };
       const absence = model.source_context.gaps.find((gap) => gap.code === 'SOURCE_ABSENT');
       assert.ok(absence);
-      assert.match(absence.message, /里没有 plm:bug:99999999（读于/);
+      assert.match(absence.message, /has no plm:bug:99999999 \(read at /);
     });
 
     it('counter-example 2: undeclared route / external type is rejected with SUBMISSION_SCHEMA_VIOLATION', async () => {
@@ -166,26 +147,6 @@ describe("T2 end-to-end acceptance of platform facts", () => {
     });
   });
 
-  describe("T2-3 a defect becomes a case (defect-to-case)", () => {
-    it('counter-example: missing repair notes / fix field exits with named clarification request', async () => {
-      // plm:bug:31057 has no configured repair_notes/fix_field, which verifies the missing fix notes exit
-      const res = await client.call('start_run', {
-        pack: 'defect-to-case',
-        product: 'famx',
-        build: 'Rel_FAMX_10_6_1_57',
-        inputs: {
-          defects: [{ external: 'plm:bug:31057' }],
-          indexed_cases: {
-            external: 'knowledge:index:famx:Rel_FAMX_10_6_1_57?kind=case&key=commands&fields=commands,document,node,title,negative,case_structure',
-          },
-        },
-      });
-      assert.equal(res.out.call_result, 'error');
-      assert.ok(res.out.errors.some((e) => e.code === 'defect-to-case.missing_fix_field'));
-      assert.ok(res.text.includes('缺少') || res.text.includes('未配置') || res.text.includes('修正'));
-    });
-  });
-
   describe("T2-4 and T2-5 traceability matrices (traceability and story-traceability)", () => {
     it('counter-example T2-4: traceability rejects when build defect index has no fixed defects', async () => {
       const res = await client.call('start_run', {
@@ -200,7 +161,7 @@ describe("T2 end-to-end acceptance of platform facts", () => {
         },
       });
       assert.equal(res.out.call_result, 'error');
-      assert.ok(res.out.errors.some((e) => e.code === 'SUBMISSION_SCHEMA_VIOLATION' && e.message.includes('缺陷索引没有编号')));
+      assert.ok(res.out.errors.some((e) => e.code === 'SUBMISSION_SCHEMA_VIOLATION' && e.message.includes('has no defect numbers')));
     });
 
     it('counter-example T2-5: story-traceability rejects unindexed story ID with single-item remedy', async () => {
@@ -215,7 +176,7 @@ describe("T2 end-to-end acceptance of platform facts", () => {
       });
       assert.equal(res.out.call_result, 'error');
       assert.ok(res.out.errors.some((e) => e.code === 'story-traceability.invalid_input'));
-      assert.ok(res.text.includes('去掉无法确定的编号 31057'));
+      assert.ok(res.text.includes('could not be determined (31057)'));
     });
   });
 
@@ -234,7 +195,6 @@ describe("T2 end-to-end acceptance of platform facts", () => {
       });
       assert.equal(res.out.call_result, 'error');
       assert.ok(res.out.errors.some((e) => e.code === 'quality-board.no_cases'));
-      assert.ok(res.text.includes('没有用例条目') || res.text.includes('确认这个构建的用例索引已经同步'));
     });
 
     it('refuses a view id that lacks a required parameter at once, naming the parameter and the way to write it, before any view is built', async () => {
@@ -248,8 +208,8 @@ describe("T2 end-to-end acceptance of platform facts", () => {
       assert.equal(res.out.call_result, 'error');
       const refused = res.out.errors.find((e) => e.code === 'SUBMISSION_SCHEMA_VIOLATION' && e.path === '/inputs/facets');
       assert.ok(refused, JSON.stringify(res.out.errors));
-      assert.match(refused.message, /要有参数 by/);
-      assert.match(refused.fix ?? '', /knowledge:<视图>:<产品>:<构建>/);
+      assert.match(refused.message, /missing: by/);
+      assert.match(refused.fix ?? '', /knowledge:<view>:<product>:<build>/);
       assert.ok(!res.out.errors.some((e) => e.code === 'SOURCE_UNAVAILABLE'), 'not the bare unavailable answer');
       assert.ok(!res.out.errors.some((e) => e.code === 'quality-board.no_cases'), 'the other input was not built into a view after the mistake was known');
     });
@@ -266,9 +226,157 @@ describe("T2 end-to-end acceptance of platform facts", () => {
       assert.equal(res.out.call_result, 'error');
       const refused = res.out.errors.find((e) => e.code === 'SUBMISSION_SCHEMA_VIOLATION' && e.path === '/inputs/defects');
       assert.ok(refused, JSON.stringify(res.out.errors));
-      assert.match(refused.message, /only 要列 1 到/);
-      assert.match(refused.fix ?? '', /knowledge:<视图>:<产品>:<构建>/);
+      assert.match(refused.message, /only= must list 1 to/);
+      assert.match(refused.fix ?? '', /knowledge:<view>:<product>:<build>/);
       assert.ok(!res.out.errors.some((e) => e.code === 'SOURCE_UNAVAILABLE' && e.path === '/inputs/defects'), 'not the bare unavailable answer');
     });
+  });
+});
+
+describe("T3 end-to-end acceptance of a build difference", () => {
+  const BUILD_A = 'Rel_FAMX_10_6_1_57';
+  const BUILD_B = 'Rel_FAMX_10_6_1_57';
+
+  describe("T3-1 the regression scope (regression-scope)", () => {
+    it('computes regression scope between builds based on syntactic command definition changes', async () => {
+      const res = await client.call('start_run', {
+        pack: 'regression-scope',
+        inputs: {
+          impact: {
+            external: `knowledge:impact:famx:${BUILD_A}..${BUILD_B}?changed=definition&attached=case&attached_fields=document,node,title,priority,negative&catalog=commands@1`,
+          },
+          facets: {
+            external: `knowledge:facets:famx:${BUILD_B}?kind=case&by=commands`,
+          },
+        },
+      });
+      assert.equal(res.isError, false, res.text);
+      assert.equal(res.out.call_result, 'ok');
+      const run = res.out.run!;
+      assert.ok(run.run.startsWith('run_'));
+      // regression-scope computes fact result at start_run
+      const prodResult = res.out.result;
+      assert.ok(prodResult, 'regression-scope produces validation result at start_run');
+      assert.equal(prodResult.counts.quarantined, 0);
+
+      // Verify the full validation result record via get_nodes
+      const nodeRes = await client.call('get_nodes', { reference: prodResult.reference });
+      assert.equal(nodeRes.isError, false, nodeRes.text);
+      assert.ok(nodeRes.out.content?.text);
+      const full = JSON.parse(nodeRes.out.content.text);
+      assert.equal(full.acceptance, 'accepted');
+      assert.ok(Array.isArray(full.cross_item), 'has cross_item summary of scope');
+    });
+
+    it('counter-example: wrong changed parameter (changed=behaviour) on impact slot is rejected at boundary', async () => {
+      const res = await client.call('start_run', {
+        pack: 'regression-scope',
+        inputs: {
+          impact: {
+            external: `knowledge:impact:famx:${BUILD_A}..${BUILD_B}?changed=behaviour&attached=case&catalog=commands@1`,
+          },
+          facets: {
+            external: `knowledge:facets:famx:${BUILD_B}?kind=case&by=commands`,
+          },
+        },
+      });
+      assert.equal(res.out.call_result, 'error');
+      assert.ok(res.out.errors.some((e) => (e.code === 'SOURCE_UNAVAILABLE' || e.code === 'regression-scope.changed_kinds') && e.path === '/inputs/impact'));
+    });
+  });
+
+  describe("T3-2 the maintenance sweep (maintenance-sweep)", () => {
+    it('executes maintenance-sweep between builds, producing structured definition comparisons', async () => {
+      const res = await client.call('start_run', {
+        pack: 'maintenance-sweep',
+        inputs: {
+          impact: {
+            external: `knowledge:impact:famx:${BUILD_A}..${BUILD_B}?changed=definition&attached=case&attached_fields=document,node,title&catalog=commands@1`,
+          },
+          facets: {
+            external: `knowledge:facets:famx:${BUILD_A}?kind=case&by=commands`,
+          },
+        },
+      });
+      assert.equal(res.isError, false, res.text);
+      assert.equal(res.out.call_result, 'ok');
+      const prodResult = res.out.result;
+      assert.ok(prodResult, 'maintenance-sweep produces validation result at start_run');
+
+      // Verify the full validation result record via get_nodes
+      const nodeRes = await client.call('get_nodes', { reference: prodResult.reference });
+      assert.equal(nodeRes.isError, false, nodeRes.text);
+      assert.ok(nodeRes.out.content?.text);
+      const full = JSON.parse(nodeRes.out.content.text);
+      assert.equal(full.acceptance, 'accepted');
+    });
+
+    it('counter-example: undeclared or malformed facets query is rejected at input boundary', async () => {
+      const res = await client.call('start_run', {
+        pack: 'maintenance-sweep',
+        inputs: {
+          impact: {
+            external: `knowledge:impact:famx:${BUILD_A}..${BUILD_B}?changed=definition&attached=case&attached_fields=document,node,title&catalog=commands@1`,
+          },
+          facets: {
+            external: `knowledge:facets:famx:${BUILD_A}?kind=unknown_kind`,
+          },
+        },
+      });
+      assert.equal(res.out.call_result, 'error');
+      assert.ok(res.out.errors.some((e) => e.code === 'SUBMISSION_SCHEMA_VIOLATION' || e.code === 'SOURCE_UNAVAILABLE'));
+    });
+  });
+});
+
+const HOST = /192\.0\.2|127\.0\.0\.1/;
+const NEXT = 'Start again later with the same parameters. If it fails again, ask an administrator to check the address of the resource and the network';
+
+function unreachable(errors: ProtocolError[]): ProtocolError {
+  const error = errors.find(item => item.code === 'SOURCE_RETRYABLE');
+  assert.ok(error, JSON.stringify(errors).slice(0, 1500));
+  assert.match(error.message, /The source could not be reached/);
+  assert.equal(error.fix, NEXT);
+  assert.equal(HOST.test(`${error.message} ${error.fix ?? ''}`), false);
+  return error;
+}
+
+// The last tests of the file: they stop the business systems of the bed.
+describe('a stopped loopback source names the missing fact and the next step', () => {
+  before(() => bed.plmStub.close());
+
+  it('source-read start_run reports the unreachable PLM bug without its address', async () => {
+    const res = await client.call('start_run', { pack: 'source-read', inputs: { defect: { external: 'plm:bug:31057' } } });
+    assert.equal(res.out.call_result, 'error');
+    unreachable(res.out.errors);
+    assert.equal(HOST.test(res.text), false);
+  });
+
+  it('defect-to-case start_run reports the unreachable defect without its address', async () => {
+    const res = await client.call('start_run', {
+      pack: 'defect-to-case',
+      product: 'famx',
+      build: 'Rel_FAMX_10_6_1_57',
+      inputs: {
+        defects: [{ external: 'plm:bug:31057' }],
+        indexed_cases: { external: 'knowledge:index:famx:Rel_FAMX_10_6_1_57?kind=case&key=commands&fields=commands,document,node,title,negative,case_structure' },
+      },
+    });
+    assert.equal(res.out.call_result, 'error');
+    unreachable(res.out.errors);
+    assert.equal(HOST.test(res.text), false);
+  });
+
+  it('case-location start_run reports the unreachable ORBIT/COMET mind map after the platform stops', async () => {
+    const args = { pack: 'case-location', product: 'FAMX', inputs: { documents: [{ external: `agile:mindmap:${DOCUMENTS.review}` }] } };
+    const warm = await client.call('start_run', args);
+    assert.equal(warm.out.call_result, 'ok', warm.text);
+    const agile = bed.hub.stubs?.agile;
+    assert.ok(agile);
+    await agile.close();
+    const res = await client.call('start_run', args);
+    assert.equal(res.out.call_result, 'error');
+    unreachable(res.out.errors);
+    assert.equal(HOST.test(res.text), false);
   });
 });

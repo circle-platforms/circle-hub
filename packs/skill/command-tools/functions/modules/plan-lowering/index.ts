@@ -15,7 +15,7 @@ export type QuoteLocator = { reference: string; line_range?: [number, number]; s
 /** A writer may keep a long text in a file beside its plan: from names it. The program that reads the plan puts it in; the lowering reads no file and takes the text only. */
 export interface IrHostFile { path: string; content?: string; from?: string }
 export interface IrCall { object: string; method: string; args: string[]; keywords: Record<string, string | number>; file?: IrHostFile }
-export interface ManualCleanupSpec { step_or_block_id: string; call: IrCall; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; reason?: string; rationale?: string }
+export interface ManualCleanupSpec { step_or_block_id: string; input_register?: string; call: IrCall; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; reason?: string; rationale?: string }
 export interface ModelPlanIr {
   schema: 'plan-ir@1'; item: string; handling: string; reason?: string; text?: string; /** For the next writer of the case: nothing of it is lowered. */ unsettled?: string[];
   address_bindings?: Record<string, AddressBindingSpec>; cleanup_mode?: CleanupMode; manual_cleanup_blocks?: ManualCleanupSpec[]; slot_bindings?: Array<{ slot: string; assertions: string[] }>;
@@ -48,6 +48,10 @@ export interface PlanLoweringContext {
    * matches none. `no_undo` where the line has no one undo command: why, and the first `forms` where the tree has more than one; `needs_none` where this plan needs none for it. `cleared`: also of those that the executor clears by itself.
    */
   requiredInverses?: (operations: readonly CleanupSource[], cleared?: boolean) => ReadonlyMap<string, string | null | { unread: string | null } | { no_undo: string; forms: string[]; needs_none?: boolean }>;
+  /** Whether an undo on one device takes back there what one of these made on another one: a pair synchronises it, and no command of the plan shows that. The check of the lowered plan goes by the same. */
+  undoesElsewhere?: (operations: readonly CleanupSource[], undo: CleanupSource) => boolean;
+  /** Where the case has actions in the global session and in a partition: whether a method is one of the partition. The same line in the two is not the same undo. */
+  scopeOf?: (call: { object: string; method: string }) => boolean | undefined;
   /** `answers`: which of these calls, in the order they are sent, answer a question of the device and are no commands. `asks`: the prompt and the answer that the product declares for a command, where the method takes a prompt. The check of the lowered plan goes by the same rules. */
   dialogue?: { answers: (calls: readonly SentCall[]) => ReadonlySet<number>; asks: (object: string, method: string, line: string) => { prompt: Record<string, string>; answer: string } | undefined };
 }
@@ -184,6 +188,8 @@ export function specializePlanIrSchema(baseSchema: Record<string, unknown>, prof
     } else if (isRecord(blocks.kind) && Array.isArray(blocks.kind.enum)) {
       blocks.kind.enum = blocks.kind.enum.filter(k => k !== 'SELECT_CELL');
       delete blocks.input_register;
+      const manual = props.manual_cleanup_blocks;
+      if (isRecord(manual) && isRecord(manual.items) && isRecord(manual.items.properties)) delete manual.items.properties.input_register;
     }
     if (ops?.length && isRecord(blocks.op)) blocks.op.enum = ops;
     if (ops?.length && isRecord(blocks.assertions) && isRecord(blocks.assertions.items) && isRecord(blocks.assertions.items.properties) && isRecord(blocks.assertions.items.properties.op)) blocks.assertions.items.properties.op.enum = ops;
@@ -862,7 +868,9 @@ export const writtenPlaces = (payload: object): ((pointer: string) => WrittenPla
  * Deterministically lower a validated ModelPlanIr into Hub slots.schema.json shape. addresses: the address that each key of address_bindings got, also where the plan is refused for something else. Its writer cannot work
  * them out: it does not have the seats of the executor.
  */
-export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: true; payload: LoweredPlanPayload; addresses: Record<string, string> } | { ok: false; problems: PlanLoweringProblem[]; addresses?: Record<string, string> } {
+/** An undo by hand that is not sent: the step that it is written for needs none, and it takes nothing back that the plan made on another device. */
+export interface UndoLeftOut { pointer: string; object: string; line: string }
+export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: true; payload: LoweredPlanPayload; addresses: Record<string, string>; left_out?: UndoLeftOut[] } | { ok: false; problems: PlanLoweringProblem[]; addresses?: Record<string, string> } {
   const guardProblems = assertNoLoweredLiterals(rawIr, { bed: ctx.bed, leases: ctx.leases, now: ctx.now });
   // An address of the environment that is written out keeps nothing else of the plan from being read.
   if (guardProblems.some((row) => row.code !== 'forbidden_bed_literal')) return { ok: false, problems: guardProblems };
@@ -924,12 +932,13 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   /** observed: the command of a block whose output is looked at. */
   type Cleanup = { id: string; object: string; line: string; method: string; refs?: string[]; input_register?: string; session?: Session; observed?: boolean };
   /** A call at the end of the plan, `of` which entry: what the writer gave beside the line, or the prompt of a question. */
-  type Undo = Cleanup & { of: number; origin: Origin; more?: string[]; keywords?: IrCall['keywords'] };
+  type Undo = Cleanup & { of: number; /** Which entry of manual_cleanup_blocks it is, or answers. */ group?: number; origin: Origin; more?: string[]; keywords?: IrCall['keywords'] };
   const undoCall = (c: Undo): SentCall => ({ object: c.object, method: c.method, args: [c.line, ...(c.more ?? [])], keywords: { ...c.keywords, ...(c.session ? { context: c.session.id } : {}) } });
   // The way from the file to the plan as it is sent, and back. A field of a call that moves is in `sent` by the place it was written at, and in
   // `written` by the place it is sent at.
   const origins: Origin[] = [], written = new Map<string, string>(), sent = new Map<string, string>();
   const moved = (from: string, to: string): void => { if (from !== to) { sent.set(from, to); written.set(to, from); } };
+  let leftOut: Array<UndoLeftOut & { session?: string; scope?: boolean }> = [];
   /** calls: the steps or the blocks as they are sent, each with its call. A step that answers a question of the device is no command, and needs no undo. */
   const deriveCleanups = (entries: ReadonlyArray<Cleanup & { ptr: string }>, calls: readonly unknown[]) => {
     const out: Undo[] = [];
@@ -950,8 +959,10 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       replayed.push(undo);
       return true;
     };
+    const isOfPeer = (undo: CleanupSource): boolean => !undo.session && ctx.undoesElsewhere?.(cli.filter((e) => !e.session), undo) === true;
     if (cleanupMode === 'manual') {
-      const last = new Map<string, { call: IrCall; isSent: boolean }>();
+      const last = new Map<string, { call: IrCall; isSent: boolean; isPeer: boolean }>(), sentKey = (call: { object: string; method: string }, line: string): string => JSON.stringify([call.object, line, ctx.scopeOf?.(call) ?? null]), peersSent = new Set<string>(), peerRows = new Map<string, number>(), ownRows = new Set<string>();
+      let group = -1;
       for (const [i, m] of (ir.manual_cleanup_blocks ?? []).entries()) {
         const ptr = `/manual_cleanup_blocks/${i}/call`, call = sub(m.call, ptr);
         const stepId = m.step_or_block_id.replace(/^cleanup_/, '');
@@ -968,14 +979,24 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
         }
         const needsNone = required !== undefined && targets.length > 0 && targets.every(e => cli.includes(e) && !required.has(e.ptr));
         // The answer to a question of an undo is sent where that undo is.
-        const before = last.get(m.step_or_block_id), goes = before && ctx.dialogue?.answers([before.call, call]).has(1) ? before.isSent : !needsNone || !isCliCall(call.object, call.method) || isSent({ object: call.object, method: call.method, line: call.args[0] ?? '', ptr, session });
-        last.set(m.step_or_block_id, { call, isSent: goes });
-        if (!goes) continue;
+        const undo = { object: call.object, method: call.method, line: call.args[0] ?? '', input_register: m.input_register, ptr, session }, isAnswer = !!last.get(m.step_or_block_id) && ctx.dialogue?.answers([last.get(m.step_or_block_id)!.call, call]).has(1) === true;
+        const asked = isCliCall(call.object, call.method) && ctx.requiredInverses !== undefined && targets.length > 0, foreign = asked && call.object !== targets[0]!.object;
+        // The step that it is written for keeps its own undo: one on another device is none of it.
+        const goesHere = isAnswer ? last.get(m.step_or_block_id)!.isSent : !foreign && (!needsNone || !isCliCall(call.object, call.method) || isSent(undo));
+        // What was made once is taken back once, behind however many steps the undo is written.
+        const key = sentKey(undo, undo.line), again = !isAnswer && !goesHere && peersSent.has(key);
+        const elsewhere = isAnswer ? last.get(m.step_or_block_id)!.isPeer : asked && !goesHere && !again && isOfPeer(undo), goes = goesHere || elsewhere || !isAnswer && !again && foreign && (!needsNone || isSent(undo));
+        if (elsewhere && !isAnswer) peersSent.add(key);
+        last.set(m.step_or_block_id, { call, isSent: goes, isPeer: elsewhere });
+        if (!goes) { if (!isAnswer) leftOut.push({ pointer: `/manual_cleanup_blocks/${i}`, object: call.object, line: call.args[0] ?? '', session: session?.id, scope: ctx.scopeOf?.(call) }); continue; }
         const cleanId = m.step_or_block_id.startsWith('cleanup_') ? m.step_or_block_id : `cleanup_${m.step_or_block_id}`;
-        coveredIds.add(m.step_or_block_id);
-        coveredIds.add(stepId);
-        out.push({ id: cleanId, of: targets.length ? entries.indexOf(targets[0]!) : -1, object: call.object, method: call.method, line: call.args[0] ?? '', more: call.args.slice(1), keywords: call.keywords, refs: m.author_step_refs, session, origin: { at: `/manual_cleanup_blocks/${i}` } });
+        if (!elsewhere) { coveredIds.add(m.step_or_block_id); coveredIds.add(stepId); }
+        // One that takes back what the other device was given is sent once, also where the same line stands here for a step of this device.
+        if (!isAnswer) { group = i; if (elsewhere) peerRows.set(key, i); else ownRows.add(key); }
+        out.push({ group, id: cleanId, of: targets.length ? entries.indexOf(targets[0]!) : -1, object: call.object, method: call.method, line: call.args[0] ?? '', more: call.args.slice(1), keywords: call.keywords, refs: m.author_step_refs, input_register: m.input_register, session, origin: { at: `/manual_cleanup_blocks/${i}` } });
       }
+      const twice = new Set([...peerRows].flatMap(([key, entry]) => (ownRows.has(key) ? [entry] : [])));
+      if (twice.size) out.splice(0, out.length, ...out.filter((row) => row.group === undefined || !twice.has(row.group)));
     }
     for (let i = cli.length - 1; i >= 0; i--) {
       const e = cli[i]!;
@@ -1011,6 +1032,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       const asked = ctx.dialogue?.asks(e.object, e.method, command), added = (line: string): Undo => ({ id: `cleanup_${e.id}`, of: entries.indexOf(e), object: e.object, method: e.method, line, refs: e.refs, session: e.session, origin: { at: e.ptr, added: UNDOES, line } });
       out.push({ ...added(command), keywords: asked?.prompt, ...(e.input_register && (command.includes('{}') || command.includes('{0}')) ? { input_register: e.input_register } : {}) }, ...(asked ? [added(asked.answer)] : []));
     }
+    leftOut = leftOut.filter((undo) => !out.some((one) => one.object === undo.object && one.line === undo.line && one.session?.id === undo.session && ctx.scopeOf?.(one) === undo.scope));
     // What was set up last is undone first, whoever wrote the undo: written ahead of the others, a right one was refused as missing.
     return out.sort((a, b) => b.of - a.of);
   };
@@ -1159,5 +1181,5 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   };
   const payload: LoweredPlanPayload = { item: ir.item, handling: 'handled', slots: { plan: [{ text: ir.text ?? '程序由 plan-ir@1 确定性下沉', quotes, data }] } };
   PLACES.set(payload, placesIn(ir, { list: blocks.length ? 'blocks' : 'steps', origins, written, bindings: applied.keys, quotedAt }));
-  return { ok: true, payload, addresses };
+  return { ok: true, payload, addresses, ...(leftOut.length ? { left_out: leftOut.map(({ pointer, object, line }) => ({ pointer, object, line })) } : {}) };
 }

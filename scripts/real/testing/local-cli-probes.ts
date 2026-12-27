@@ -235,7 +235,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     },
     {
       argv: ['renew', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.renew, subcommand: 'renew', stdinValues: ['synthetic-hub-token'],
-      complete: { status: 65, stdout: kindLine({ kind: 'fault' }) },
+      complete: { status: 65, stdout: kindLine({ kind: 'folder_changed', what: 'open' }) },
       empty: NO_KEY,
     },
     {
@@ -256,6 +256,8 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     { argv: ['inputs', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.aside, subcommand: 'inputs', stdinValues: ['synthetic-hub-token'], complete: { status: 0, stdout: line({ schema: 'compile-inputs@1', changed: [], unknown: [] }), stderr: '' }, empty: NO_KEY },
     { argv: ['finish-scope', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: dirs.scope, subcommand: 'finish-scope', stdinValues: [], complete: { status: 0, stdout: line({ complete: false }), stderr: '' } },
     { argv: ['set-aside', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: dirs.aside, subcommand: 'set-aside', stdinValues: [], complete: { status: 0, stdout: line({ schema: 'compile-set-aside@1', into: null, moved: [] }), stderr: '' } },
+    { argv: ['end-previous', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.aside, subcommand: 'end-previous', stdinValues: ['synthetic-hub-token'], complete: { status: 0, stdout: line({ schema: 'previous-ended@1', ended: 0, left: [] }), stderr: '' }, empty: NO_KEY },
+    { argv: ['previous-jobs', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.aside, subcommand: 'previous-jobs', stdinValues: ['synthetic-hub-token'], complete: { status: 0, stdout: line({ schema: 'previous-jobs@1', active: 0, lost: 0 }), stderr: '' }, empty: NO_KEY },
     { argv: ['answer', '--file', 'tool-answers/position', '--part', '1'], cwd: dirs.answer, subcommand: 'answer', stdinValues: [], complete: { status: 0, stdout: line(ANSWER_PART), stderr: '' } },
   ];
 }

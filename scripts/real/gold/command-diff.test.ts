@@ -3,6 +3,7 @@
 // parameter type or value-range change is. The gold script implements the convention itself and
 // imports nothing from hub/ or packs/ (its independence is its whole value), so these tests also
 // hand-compute the expected answer and compare item by item.
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

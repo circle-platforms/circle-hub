@@ -1,4 +1,4 @@
-import type { VerifiedScope } from './partition-route.ts';
+import { isRouteParts, type VerifiedScope } from './partition-route.ts';
 import { executionContextGaps } from './managed-sessions.ts';
 import {callBoundaryGaps,type CallBoundaryGap} from './call-boundaries.ts';
 import {blockMeta,blockPointer} from './blocks.ts';
@@ -27,7 +27,7 @@ export interface AuthorityGap { document: string; pointer: string; message: stri
 export function replacedIdentity(identity:CommandIdentity,slots:PlanSlots):CommandIdentity {
  const out=structuredClone(identity);for(const p of out.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const original=p.parsed.value.value;const replacement=slots.replacements.find(r=>addressKey(r.case)===addressKey(original));if(replacement){p.parsed.value.value=replacement.bed;p.raw=replacement.bed;}}return out;
 }
-export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimeProfile, slots: PlanSlots, known?:unknown,catalog?:unknown,caseTexts:readonly string[]=[],manifestSha?:string,services?:unknown,covered?:RunnerCovered[],executionContext?:VerifiedScope|null,sourceAtoms?:unknown,undosOfPlan?:UndoOfPlan[]): AuthorityGap[] {
+export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimeProfile, slots: PlanSlots, known?:unknown,catalog?:unknown,caseTexts:readonly string[]=[],manifestSha?:string,services?:unknown,covered?:RunnerCovered[],executionContext?:VerifiedScope|null,sourceAtoms?:unknown,undosOfPlan?:UndoOfPlan[],priorRemovals?:string[]): AuthorityGap[] {
  const blockGaps=blockRuntimeGaps(contract,profile,slots,catalog);
  const meta=blockMeta(slots);
  if(blockGaps.length&&(meta?.deferred.length||!runtimeBlocks(contract)||profile.block_model!==true))return blockGaps;
@@ -71,8 +71,9 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
   if(!a||!name||!a.parameters[name]){if(!meta||target)note(entry?.sourcePointer??'/entries','断言方法缺类型、角色或效果依据','the contract gives the assertion method no type, role or effect');}
   else{if(a.parameters[name].role!=='literal_assertion')note(`/expects/${i}`,'断言角色不等于原合约声明','the role of the assertion is not the one that the contract declares','fail');if(!expect.register){const problem=valueProblem(a.parameters[name].type,assertionCells(expect,target!).g);if(problem)note(`/expects/${i}/text`,problem.message,problem.english,'fail');}if(expect.count!==undefined&&target){const countName=Object.keys(target.call.parameters).find(name=>target.call.parameters[name]==='checkpoint_count');if(countName&&a.parameters[countName]){const problem=valueProblem(a.parameters[countName].type,expect.count);if(problem)note(`/expects/${i}/count`,problem.message,problem.english,'fail');}}}
  }
- const discharged:RunnerCovered[]=[],byPlan:UndoOfPlan[]=[];
- gaps.push(...commandObligations((cleanupOperations(contract,profile,slots,resolution.answers)),slots,catalog,caseTexts,contract.cleanup,discharged,undefined,contract.cellOutputType,resolution.byPointer,path=>destructiveHit(contract,path)!==null,byPlan));
+ const discharged:RunnerCovered[]=[],byPlan:UndoOfPlan[]=[],removed:string[]=[];
+ gaps.push(...commandObligations((cleanupOperations(contract,profile,slots,resolution.answers)),slots,catalog,caseTexts,contract.cleanup,discharged,undefined,contract.cellOutputType,resolution.byPointer,path=>destructiveHit(contract,path)!==null,byPlan,isRouteParts(executionContext)?'both':undefined,priorRemovals ? removed : undefined));
+ priorRemovals?.push(...removed.map(pointer=>blockPointer(slots,pointer)));
  covered?.push(...discharged.map(row=>({...row,pointer:blockPointer(slots,row.pointer)})));
  const place=(row:UndoOfPlan):number=>Number(row.pointer.split('/')[2]);
  undosOfPlan?.push(...byPlan.sort((a,b)=>place(a)-place(b)).map(row=>({...row,pointer:blockPointer(slots,row.pointer),undo_pointer:blockPointer(slots,row.undo_pointer)})));

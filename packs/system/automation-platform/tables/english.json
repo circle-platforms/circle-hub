@@ -1,0 +1,18 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "自动化平台环境列表响应不可读": "The answer of the automation platform with the list of test environments cannot be read",
+    "自动化平台返回的环境列表缺少 beds 数组": "The list of test environments from the automation platform lacks the array beds",
+    "自动化平台不存在环境 {0}": "The automation platform has no test environment {0}",
+    "自动化平台没有登记环境 {0}": "The test environment {0} is not registered on the automation platform",
+    "读取环境 {0} 失败": "The test environment {0} could not be read",
+    "环境 {0} 响应格式无效": "The answer for the test environment {0} does not have a valid format",
+    "通用自动化测试平台管理只读接入包与 MCP 服务端：支持环境列表与档案只读检查，以及登记、匹配、分享、占床、释放、强放、重核、预检与升级工具契约": "Pack for read-only access to the management of a general automated test platform, with an MCP server. It reads the list of test environments and their profiles, and changes nothing there. It also has the contracts of the tools that register, match, share, book, release, release by force, check again, precheck and upgrade a test environment",
+    "第 5 个通用平台（测试环境管理）：通过只读 GET 路由接入 Hub（automation:beds:<all>、automation:bed:<env_id>），并与标准 Streamable HTTP MCP 服务端配合完成环境登记、匹配、分享、预订、强放、重核、预检与升级。": "The fifth general platform, for the management of test environments. The Hub connects to it through read-only GET routes (automation:beds:all, automation:bed:<env_id>). Together with a standard Streamable HTTP MCP server, it registers, matches, shares, books, releases by force, checks again, prechecks and upgrades test environments.",
+    "通用自动化平台管理服务只读状态与 MCP 接口基地址": "Base address of the management service of the general automation platform, for its read-only state and its MCP interface",
+    "列出通用自动化平台中当前账号可见的环境摘要（无参只读探活路由）": "Lists a summary of each test environment that the current account can see on the general automation platform (a read-only route without parameters, which serves to probe whether the platform answers)",
+    "读取单套测试环境的只读档案（拓扑、设备、能力标签与占用摘要）": "Reads the read-only profile of one test environment (topology, devices, capability tags and a summary of who holds it)",
+    "读取全部可见测试环境摘要列表（key 写 all）": "Reads the list with a summary of every visible test environment. The key is the word all",
+    "读取指定测试环境的档案与健康状况（key 写环境 ID）": "Reads the profile and the health of one test environment. The key is the id of the test environment"
+  }
+}

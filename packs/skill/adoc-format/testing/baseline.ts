@@ -9,6 +9,7 @@
 // scripts/diagnostics/seed-lists-repro.test.ts against the original module, then deduplicated.
 // trees.json holds, per production fixture of testing/production.ts, the tree root digest, the composition's entry
 // digests and the bound sources the same harness produced at that commit.
+import '../../../../hub/testing/own-folder.ts';
 import {createHash} from 'node:crypto';
 import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';

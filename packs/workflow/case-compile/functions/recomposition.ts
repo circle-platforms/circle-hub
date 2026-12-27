@@ -160,6 +160,8 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
     }
     const recordSlots: any[] = proof.record.expected_results.slots, slotIds: string[] = recordSlots.map(s => s.slot_id);
     const assigned = new Map<string, string>();
+    // A structured observation is bound to a cell of the source, so it stands for every sentence of that cell, each with a slot of its own.
+    const observed = (id: string, slotId: string): boolean => slots.execution_requirements?.some(rule => rule.expectation === id) === true && recordSlots.some((s: any) => s.slot_id === slotId && atomOf(s)?.quote_ref === id);
     for (const [i, row] of use.slots.entries()) {
         if (!recordSlots.some((s: any) => s.slot_id === row.slot))
             note({
@@ -174,7 +176,7 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
                 next: 'write one of the allowed slots, or remove this row',
             }, 'fail');
         for (const [j, id] of row.assertions.entries()) {
-            if (assigned.has(id))
+            if (assigned.has(id) && !(observed(id, row.slot) && observed(id, assigned.get(id)!)))
                 note({
                     what: '不同的预期结果判断依据不能共用一个断言',
                     place: `${DECLARED}/slots/${i}/assertions/${j}`,
@@ -197,7 +199,7 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
             const matches = slots.execution_requirements.filter(rule => rule.expectation === atom?.quote_ref);
             const row = matches[0];
             if (atom?.kind === 'expectation' && matches.length === 1 && row && rows[0].assertions[0] === row.expectation &&
-                recordSlots.filter(s => atomOf(s)?.quote_ref === row.expectation).length === 1 &&
+                recordSlots.filter(s => s.atom_id === slot.atom_id).length === 1 &&
                 (slot.criterion_id === undefined || slot.criterion_id === row.criterion) &&
                 slots.steps[row.after - 1] && !slots.steps[row.after - 1].cleanup) continue;
         }

@@ -15,7 +15,8 @@ export interface RefusalForm {
 
 export function listed(values:readonly string[],limit:number=LISTED_LIMIT):string{
  if(!values.length)return '无';
- return values.slice(0,limit).join('、')+(values.length>limit?`…（共 ${values.length} 个）`:'');
+ const shown=values.slice(0,limit).join('、');
+ return values.length>limit?`${shown}…（共 ${values.length} 个）`:shown;
 }
 
 export function shownValue(value:unknown):string{

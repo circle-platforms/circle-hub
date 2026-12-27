@@ -2,12 +2,15 @@
 // the commands this case uses and the hosts it may use. A task of 3.39.0 had 95,000 to 115,000 characters with 45 demands, the sentence that matters in the middle of them, and
 // a writer used about a third of its longest section. What check-plan.ts finds is not told here, and what a look-up prints is named with the line that prints it.
 import { dirname, join } from 'node:path';
-import { conditionKind, hostsAway, isSegmentScoped, managedCallLines, renderPriorDeviceHistoryLines, responderServiceLines, captureLines, serviceLines, type BriefKnowledge, type BriefNode, type CarriedOver, type CompileBriefV1 } from './authoring-brief.ts';
+import { conditionKind, hostsAway, isSegmentScoped, managedCallLines, scopesByAction, renderPriorDeviceHistoryLines, responderServiceLines, captureLines, serviceLines, type BriefKnowledge, type BriefNode, type CarriedOver, type CompileBriefV1 } from './authoring-brief.ts';
 import { branchConditionLines, type saidOfLines } from './branch-notes.ts';
+import { HOST_READS_DIRECTORY, READS_DIRECTORY } from './device-read-lines.ts';
 import { hostFactLines, type HostReads } from './host-facts.ts';
 import { executorFactLines } from './executor-rules.ts';
 import { analysisLines, earlierRoundLines, lastRoundLines, refusedWords, type PassedRun, type RefusedPass } from './last-round.ts';
 import { addressKey, addressRanges } from './manifest.ts';
+import { elsewhereLines } from './manual-elsewhere.ts';
+import { readAgainRule } from './repeat-read.ts';
 import { implicitAccessRefused } from './plan-commands.ts';
 import { shortReference } from './plan-defaults.ts';
 import { planText } from './plan-files.ts';
@@ -17,7 +20,7 @@ import type { AllowedCall } from './profile.ts';
 import type { PriorAttributionItem, PriorRoundRecord } from './rework-history.ts';
 import { destructiveHit, destructiveNames, type DestructiveCommands } from './runtime-contract.ts';
 import { scriptGuideLines } from './script-method.ts';
-import { commandWords, specificationLines, type Specification } from './specification.ts';
+import { commandWords, documentLines, examples, manualParts, specificationLine, underHeading, type Specification } from './specification.ts';
 import { quotedPath } from './subagent-roles.ts';
 import { wrapProseLine } from './text.ts';
 import { ALLOWED_PROGRAMS } from './readonly-linux.ts';
@@ -34,7 +37,7 @@ const list = (names: readonly string[]): string => (names.length < 2 ? names.joi
  */
 export interface HeldPlan { form: 'draft' | 'sent'; beside: string[]; was?: 'passed' | 'ran' | 'settled' | 'silent' | 'new' }
 /** The command of a tool, ready to be run. */
-export interface ToolLines { check: string; command: string; contract: string; host?: string }
+export interface ToolLines { check: string; command: string; contract: string; host?: string; device?: string }
 
 type Atom = Pick<CompileBriefV1['materials']['original_case']['atoms'][number], 'atom_id' | 'kind' | 'text'>;
 export interface WriterTaskInput {
@@ -50,8 +53,12 @@ export interface WriterTaskInput {
   /** The section on the last run of the case where it passed (runsOfCase): then every round of `rounds` is an earlier one. `passes`: the runs that passed; `refusedPass`: the one of them whose plan an audit sent back. */
   passed?: readonly string[]; passes?: readonly PassedRun[]; refusedPass?: RefusedPass;
   specifications: readonly Specification[]; reads: HostReads;
+  /** The folder with the sections of the manual, or its one file (manual-folder.ts), from the work folder on. */
+  manual?: string | null;
   /** What the rules of the executor say that it does by itself (RuntimeContract.facts). */
   executorFacts?: readonly string[];
+  /** Whether the product runs a command in the global session alone. */
+  globalOnly?: (path: string) => boolean;
   /** The commands that its contract declares as never sent (RuntimeContract.destructive). */
   destructive?: DestructiveCommands;
   calls: readonly AllowedCall[]; checks: RunChecks | null; references: readonly string[]; tools: ToolLines; workDir: string; scope: string;
@@ -60,7 +67,11 @@ export interface WriterTaskInput {
 }
 
 
+/** The actions of the case by the scope they run in, where it has both and the executor has methods for a partition. */
+const scopesOf = (input: WriterTaskInput): ReturnType<typeof scopesByAction> => (input.calls.some((call) => call.method.startsWith('cmd_seg_')) ? scopesByAction(input.brief?.materials.original_case.execution) : null);
+
 function goal(input: WriterTaskInput): string[] {
+  const scopes = scopesOf(input), both = scopes?.global.filter((id) => scopes.partition.includes(id)) ?? [];
   const says = (atom: Atom): string => (atom.kind === 'expectation' ? 'expected result' : 'step');
   return [`# The plan of test case ${input.autoid}${input.round > 1 ? `, round ${input.round}` : ''}`, '', '## What this case has to show',
     ...(input.path.length ? [`Path: ${input.path.join(' > ')}`] : []),
@@ -70,6 +81,8 @@ function goal(input: WriterTaskInput): string[] {
     ...input.rulings.map((ruling) => `- Decided by the user: ${oneLine(ruling)}`),
     ...(isSegmentScoped(input.brief?.materials.original_case.execution) && input.calls.some((call) => call.method.startsWith('cmd_seg_'))
       ? ['- The author works inside a partition. The executor makes it on one device, before the first line that cmd_seg_config or cmd_seg_enable sends there, and removes it at the end.'] : []),
+    ...(scopes ? [`- The author works in the global session in ${list(scopes.global)}, and inside a partition in ${list(scopes.partition)}${both.length ? `: ${list(both)} ${both.length > 1 ? 'have' : 'has'} a part in each` : ''}. The executor makes the partition on one device, before the first line that cmd_seg_config or cmd_seg_enable sends there, and removes it at the end.`,
+      '- Where lines sent to a device name an action in author_step_refs, one of them is sent in the session of that action. For an action inside the partition a line that only reads, or that runs in the global session only, is taken as well.'] : []),
     ...foreignAddresses(input),
     '', `Write the plan to ${input.out} (item ${input.item}).${heldWords(input)}`,
     ...(input.note ? ['', '## Why it comes to you', input.note] : [])];
@@ -147,15 +160,14 @@ function entryOf(knowledge: BriefKnowledge | null, reference: string): BriefNode
   return null;
 }
 
-/** The specifications, and what they say of the commands the recomposition names: neither the command tree nor the manual tells what the columns of an output mean. */
-function specificationPart({ specifications, knowledge }: WriterTaskInput, commands: readonly string[]): string[] {
-  if (!knowledge) return [];
-  const files = specificationLines(specifications, [], knowledge).map((line) => specifications.reduce((text, one) => text.replace(one.reference, shortReference(one.reference)), line));
-  return [...files, ...commandWords(specifications, commands, knowledge, PASSAGES, PASSAGE_CHARS)];
+/** Where the specifications and the manual are, and how a plan quotes a specification. */
+function documents({ specifications, manual = null, knowledge }: WriterTaskInput): string[] {
+  // Told the reference alone, five of eight writers named a specification of some 900 lines as a whole for the sentence that they meant.
+  const cited = ({ reference, quotable }: Specification): string => (quotable ? `. A locator quotes its lines: {"reference": "${shortReference(reference)}", "line_range": [<first>, <last>]}` : `, cited as ${shortReference(reference)}. A plan of this run cannot quote it`);
+  return documentLines(specifications.map((one) => specificationLine(one, cited(one))), manual, { text: specifications.some((one) => one.text !== null), parts: knowledge ? manualParts(knowledge) : [] });
 }
-
-/** The command lines of an example in the manual: what stands behind the prompt of a device. */
-const examples = (text: string): string[] => text.split('\n').flatMap((line) => /^\s*\S{1,40}(?:\([\w-]+\))?[#>]\s*(\S.*)$/.exec(line)?.[1] ?? []);
+/** What the specifications say of the commands the recomposition names: neither the command tree nor the manual tells what the columns of an output mean. */
+const specificationPart = ({ specifications, knowledge }: WriterTaskInput, commands: readonly string[]): string[] => (knowledge ? underHeading(commandWords(specifications, commands, knowledge, PASSAGES, PASSAGE_CHARS)) : []);
 
 const LEVEL = /CLI_LEVEL_[A-Z]+/;
 const RANGE = /(?<![\d.])(\d[\d,]*)\s*(?:to|and|-|–|~|～|至|到)\s*(\d[\d,]*)(?![\d.])/g, NUMBER = /(?<![\w.,/])\d[\d,]*(?![\w.])/g;
@@ -174,28 +186,36 @@ export function statedSignature(statement: string): string {
 }
 /** The commands of the case, one line each: the signature of the command tree, the one of the manual where it names the parameters, and the level. */
 function commandLines(input: WriterTaskInput, commandOf: (line: string) => string | null): string[] {
-  const knowledge = input.knowledge, named = input.brief?.materials.commands_and_manual.named_commands.map((one) => one.path) ?? [];
+  const knowledge = input.knowledge, cites = input.brief?.materials.commands_and_manual, named = [...cites?.named_commands.map((one) => one.path) ?? [], ...cites?.global_only_paths ?? []], inside = isSegmentScoped(input.brief?.materials.original_case.execution);
   if (!knowledge) return [];
-  const paths = [...new Set([...named, ...[...cited(input).flatMap((entry) => examples(entry.statement)), ...input.lines].flatMap((line) => commandOf(line) ?? [])])], levels = new Map<string, string[]>();
+  const paths = [...new Set([...named, ...[...cited(input).flatMap((entry) => examples(entry.statement)), ...input.lines].flatMap((line) => commandOf(line) ?? [])])], levels = new Map<string, string[]>(), scopes = scopesOf(input);
   for (const path of paths) {
     const node = knowledge.nodes.get(path), tree = node?.entries.find((entry) => LEVEL.test(entry.statement));
     if (!node || destructiveHit(input, path)) continue;
     const first = (tree ?? node.entries[0])?.statement.split('\n', 1)[0] ?? '', signature = tree ? statedSignature(tree.statement) : first, manual = node.entries.find((entry) => entry !== tree && !entry.statement.includes('\n') && entry.statement.trim() !== first)?.statement.trim();
     const level = LEVEL.exec(tree?.statement ?? '')?.[0] ?? 'no level given', line = clip(`${signature}${manual && /[<[{]/.test(manual) ? `   manual: ${manual}` : ''}`, SIGNATURE_CHARS);
-    levels.set(level, [...(levels.get(level) ?? []), line]);
+    // A case with actions in both sessions has commands for each. Those that the product runs in the global session alone stood under a heading that offered the methods of the partition too.
+    // For one that cannot be sent where the case is, the task said nothing at all until 3.52.0, and the recomposition beside it named the command.
+    const globalOnly = input.globalOnly?.(path) === true, heading = `${level}${sentWith(input, level, (inside || scopes !== null) && globalOnly)}`;
+    levels.set(heading, [...(levels.get(heading) ?? []), line]);
   }
   const missing = input.brief?.materials.commands_and_manual.missing_paths ?? [];
   if (!levels.size && !missing.length) return [];
+  const elsewhere = elsewhereLines(knowledge, paths, (reference, text) => cited(input).some((entry) => entry.reference === reference && clip(entry.statement.trim(), STATEMENT_CHARS).includes(text)));
   return ['## Commands', 'Of the command tree, those nearest to this case. A look-up finds the others, and gives the meaning of the parameters and the manual\'s text.',
-    ...[...levels].flatMap(([level, lines]) => [`${level}${sentWith(input, level)}:`, ...lines.map((line) => `- ${line}`)]), ...(missing.length ? [`Named by the recomposition, but not in this tree: ${missing.map((path) => decodeURIComponent(path)).join(', ')}`] : [])];
+    ...[...levels].flatMap(([heading, lines]) => [`${heading}:`, ...lines.map((line) => `- ${line}`)]), ...(elsewhere.length ? ['What the manual says of them beneath other headings:', ...elsewhere] : []), ...(missing.length ? [`Named by the recomposition, but not in this tree: ${missing.map((path) => decodeURIComponent(path)).join(', ')}`] : [])];
 }
 
 /** The method that sends a command of this level: of those the check takes for it, the one that takes the fewest others. */
-function sentWith(input: WriterTaskInput, level: string): string {
-  const inside = isSegmentScoped(input.brief?.materials.original_case.execution), methods = [...new Set(input.calls.filter((call) => has('device_cli')(call) && call.method.startsWith('cmd_seg_') === inside).map((call) => call.method))];
+function sentWith(input: WriterTaskInput, level: string, globalOnly = false): string {
+  const inside = isSegmentScoped(input.brief?.materials.original_case.execution);
   const refuses = (method: string): number => ['CLI_LEVEL_CONFIG', 'CLI_LEVEL_ENGINEER'].filter((one) => implicitAccessRefused(one, method)).length;
-  const fit = methods.filter((method) => !implicitAccessRefused(level, method)).sort((a, b) => refuses(b) - refuses(a))[0];
-  return fit === undefined ? '' : `, sent with ${fit}`;
+  const fitting = (partition: boolean): string | undefined => [...new Set(input.calls.filter((call) => has('device_cli')(call) && call.method.startsWith('cmd_seg_') === partition).map((call) => call.method))].filter((method) => !implicitAccessRefused(level, method)).sort((a, b) => refuses(b) - refuses(a))[0];
+  // In a case inside a partition the check takes a method of the whole device for a line that runs in the global session only.
+  const out = inside && globalOnly, fit = fitting(inside && !out), there = scopesOf(input) && !globalOnly ? fitting(true) : undefined;
+  if (out && fit !== undefined) return `, sent with ${fit} outside the partition, in the global session only`;
+  if (globalOnly) return fit === undefined ? ', in the global session only' : `, sent with ${fit}, in the global session only`;
+  return fit === undefined ? there === undefined ? '' : `, sent inside the partition with ${there}` : `, sent with ${fit}${there === undefined ? '' : `, and inside the partition with ${there}`}`;
 }
 
 function environment(input: WriterTaskInput): string[] {
@@ -229,12 +249,13 @@ const ABSENT_IN_BLOCKS = 'with op not_found, that any text does not';
  * What a check can ask in this run, and what can be done with a value of an output. A writer that had to count 20,000 rows looked for a way to do it through 13 calls before it read that a check counts.
  * Said is what the functions are and take, the same for every case, and not what to do with them.
  */
-function checkLines(checks: RunChecks | null): string[] {
+function checkLines(checks: RunChecks | null, calls: readonly AllowedCall[]): string[] {
   if (!checks) return [];
   const asks = (ops: readonly string[]): string[] => ops.flatMap((op) => (ASKS[op] ? [`with op ${ASKS[op]}`] : []));
+  const again = readAgainRule(checks.again ?? [], (object, method) => calls.some((call) => call.object === object && call.method === method));
   const more = [...(checks.blocks.includes('not_found') ? [ABSENT_IN_BLOCKS] : []), ...asks(checks.blocks.filter((op) => op !== 'not_found' && !checks.steps.includes(op))), ...(checks.relations.length ? [`whether two kept outputs are ${checks.relations.map((relation) => (relation === 'same' ? 'the same' : 'different')).join(' or ')}`] : [])];
   return [`- a check, of the output of one step, and every one has to hold: ${['that a text stands in it', ...asks(checks.steps)].join('; ')}${more.length ? `. In blocks also: ${more.join('; ')}` : ''}`,
-    ...(checks.cells ? ['- a value of an output, in blocks: CAPTURE keeps the output of a command, SELECT_CELL takes one cell without a blank in it out of that, and a later command can have it'] : [])];
+    ...(checks.cells ? ['- a value of an output, in blocks: CAPTURE keeps the output of a command, SELECT_CELL takes one cell without a blank in it out of that, and a later command can have it'] : []), ...(again === null ? [] : [`- ${again}.`])];
 }
 
 const has = (role: string) => (call: AllowedCall): boolean => Object.values(call.parameters).includes(role);
@@ -243,12 +264,13 @@ const has = (role: string) => (call: AllowedCall): boolean => Object.values(call
  * of the partition they were taken for any line, and the check sent the plan back. What only the program writes is left out.
  */
 function callLines(input: WriterTaskInput): string[] {
-  const inside = isSegmentScoped(input.brief?.materials.original_case.execution), partition = (call: AllowedCall): boolean => call.method.startsWith('cmd_seg_'), split = inside && input.calls.some(partition);
+  const inside = isSegmentScoped(input.brief?.materials.original_case.execution), partition = (call: AllowedCall): boolean => call.method.startsWith('cmd_seg_'), split = inside && input.calls.some(partition), scopes = scopesOf(input);
   const line = has('device_cli'), outside = (call: AllowedCall): boolean => split && line(call) && !partition(call);
-  const calls = input.calls.filter((call) => !has('literal_assertion')(call) && !has('cell_source')(call) && (inside || !partition(call)) && (!outside(call) || ['cmd_config', 'cmd_enable'].includes(call.method)));
+  const calls = input.calls.filter((call) => !has('literal_assertion')(call) && !has('cell_source')(call) && (inside || scopes !== null || !partition(call)) && (!outside(call) || ['cmd_config', 'cmd_enable'].includes(call.method)));
   if (!calls.length) return [];
   const kinds: Array<[string, (call: AllowedCall) => boolean]> = [
-    ['a line on the command line of a device', (call) => line(call) && !outside(call)], ['a line that only reads or that runs in the global session only, outside the partition', outside],
+    ...(scopes ? [[`a line on the command line of a device, in the global session, for ${list(scopes.global)}, and for every action a line that only reads or that runs in the global session only`, (call) => line(call) && !partition(call)], [`a line on the command line of a device, inside the partition, for ${list(scopes.partition)}`, (call) => line(call) && partition(call)]] as Array<[string, (call: AllowedCall) => boolean]>
+      : [['a line on the command line of a device', (call) => line(call) && !outside(call)], ['a line that only reads or that runs in the global session only, outside the partition', outside]] as Array<[string, (call: AllowedCall) => boolean]>),
     ['a line that only reads, in the Linux shell of a device', has('device_readonly_shell')],
     ['a line in the shell of a test host', has('host_shell')], ['a wait of so many seconds', has('wait')], ['a Python script on a test host', has('script_name')]];
   const rest = calls.filter((call) => !kinds.some(([, is]) => is(call)));
@@ -260,7 +282,7 @@ function callLines(input: WriterTaskInput): string[] {
   const facts = input.brief?.materials.bed_facts, managed = input.brief?.materials.original_case.execution?.calls ?? [];
   // The role and the list of fields speak of scripts that a step runs by name. That this executor has no call for that was said nowhere (16,700 characters of thinking of eight writers and analysts of 3.42.1).
   const noScripts = calls.some(has('host_shell')) && !calls.some(has('script_name')) ? ['- a Python script: no call of this executor runs one by its name, so `scripts` has no use here. `file` on a step puts a program on a test host, and a line in its shell runs it'] : [];
-  return ['## The calls of a step (object: methods)', ...onDevice, ...never, ...told(kinds.slice(2)), ...noScripts, ...(rest.length ? [`- others: ${named(rest)}`] : []), ...checkLines(input.checks), ...(managed.length ? ['Calls with an execution context that fit this case:', ...managedCallLines(managed)] : []), ...captureLines(facts?.capture_objects), ...scriptGuideLines(facts?.scripts)];
+  return ['## The calls of a step (object: methods)', ...onDevice, ...never, ...told(kinds.slice(2)), ...noScripts, ...(rest.length ? [`- others: ${named(rest)}`] : []), ...checkLines(input.checks, calls), ...(managed.length ? ['Calls with an execution context that fit this case:', ...managedCallLines(managed)] : []), ...captureLines(facts?.capture_objects), ...scriptGuideLines(facts?.scripts)];
 }
 
 type Segments = CompileBriefV1['materials']['bed_facts']['segments'];
@@ -279,28 +301,31 @@ export function exampleDraft(input: Pick<WriterTaskInput, 'item' | 'calls'> & { 
 }
 function example(input: WriterTaskInput): string[] {
   if (input.held !== null || !input.brief) return [];
-  return ['## What a plan looks like', '```json', exampleDraft({ item: input.item, calls: input.calls, atoms: input.atoms, segments: input.brief.materials.bed_facts.segments, inside: isSegmentScoped(input.brief.materials.original_case.execution) }), '```'];
+  return ['## What a plan looks like', '```json', exampleDraft({ item: input.item, calls: input.calls, atoms: input.atoms, segments: input.brief.materials.bed_facts.segments, inside: isSegmentScoped(input.brief.materials.original_case.execution) || scopesOf(input)?.partition.includes(input.atoms.find((atom) => atom.kind !== 'expectation')?.atom_id ?? '') === true }), '```'];
 }
 
-/** The commands of the tools that a task gives its writer: the look-ups of the command tree and of the contract, the check, and, where the test environment is booked, a read of a test host. */
+/** The commands of the tools that a task gives its writer: the look-ups of the command tree and of the contract, the check, and, where the test environment is booked, a read of a test host and one of a device. */
 export function writerTools({ skillDir, run, out, host }: { skillDir: string; run: string; out: string; host?: { booking: string; inventory: string; bed?: string } | null }): ToolLines {
   const tool = (skill: string, name: string): string => `node ${quotedPath(join(skill, 'tools', name))}`;
   // The program knows the reads of a case by the number their names begin with (hostReadNote): 135 reads of 13 first writers had other names, and the writers after them were told of none.
   const own = /(?:^|[\\/])cases[\\/]([^\\/]+)[\\/]/.exec(out)?.[1];
+  const read = (name: string, on: string, directory: string): string => `${tool(skillDir, name)} --hub %HUB_URL% --booking ${quotedPath(host!.booking)} --inventory ${quotedPath(host!.inventory)}${host!.bed ? ` --bed ${quotedPath(host!.bed)}` : ''} --${on} '<${on}>' --line '<line>' --out '${directory}/${own === undefined ? '' : `${own}-`}<name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF`;
   return {
     check: `${tool(skillDir, 'check-plan.ts')} --file ${quotedPath(out)} --run ${quotedPath(run)}`,
     command: `${tool(join(dirname(skillDir), 'command-tools'), 'cmd-lookup.ts')} --run ${quotedPath(run)}`,
     contract: `${tool(skillDir, 'contract-lookup.ts')} --run ${quotedPath(run)}`,
-    ...(host ? { host: `${tool(skillDir, 'host-read.ts')} --hub %HUB_URL% --booking ${quotedPath(host.booking)} --inventory ${quotedPath(host.inventory)}${host.bed ? ` --bed ${quotedPath(host.bed)}` : ''} --host '<host>' --line '<line>' --out 'host-reads/${own === undefined ? '' : `${own}-`}<name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF` } : {}),
+    ...(host ? { host: read('host-read.ts', 'host', HOST_READS_DIRECTORY), device: read('device-read.ts', 'device', READS_DIRECTORY) } : {}),
   };
 }
 /** The fields of a plan that a writer fills in and may look up. The look-up was offered without the names there are (17,700 characters of thinking of eight writers and analysts of 3.42.1). */
 export const PLAN_FIELDS = ['steps', 'expects', 'blocks', 'block_context', 'scripts', 'address_bindings', 'cleanup_mode'] as const;
 export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 'workDir'>): string[] {
   return ['## Look-ups and the check', `They run with execute, from ${workDir}, where every relative path of this file begins.`,
-    `- A command of the device: \`${tools.command} --param '<command words>'\` gives its parameters, the manual's text with the references that a locator takes, and its undo, \`--heads '<prefix>'\` lists commands, \`--check '<command line>'\` judges a line, \`--text '<words>'\` finds passages of the manual, and \`--node '<path or reference>'\` prints one of its sections.`,
+    `- A command of the device: \`${tools.command} --param '<command words>'\` gives its parameters, the manual's text with the references that a locator takes, and its undo, \`--heads '<prefix>'\` lists commands, \`--check '<command line>'\` judges a line, and \`--text '<words>'\` finds passages of the manual.`,
     `- A call, a block, with a whole draft that has it, or a field of the plan: \`${tools.contract} --method '<object>.<method>'\`, \`--block <kind>\` or \`--field <name>\`, such as ${list(PLAN_FIELDS)}, or a field inside one of them.`,
     ...(tools.host ? [`- A test host as it is now, with a line that only reads and sends its output nowhere else. ${ALLOWED_PROGRAMS}`, '```sh', tools.host, '```'] : []),
+    ...(tools.device ? ['- A device under test as it is now, with one command that only reads: the Hub sends no other.', '```sh', tools.device, '```'] : []),
+    ...(tools.host || tools.device ? ['- While a batch of this compile is out for its test execution the Hub refuses these reads.'] : []),
     `- The plan: \`${tools.check}\``,
     'These commands and the file tools are approved; another command may have to wait for the user.'];
 }
@@ -312,7 +337,7 @@ export function renderWriterTask(input: WriterTaskInput, commandOf: (line: strin
     history?.status === 'available' ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)]
       // Words that no source has cost eight writers and analysts of 3.42.1 88,000 characters of thinking, and nothing said that these replies are not to be had. The reason is for the people who run the Hub, and in their language.
       : history?.status === 'unavailable_from_hub' ? ['## Runs of this case before this compile', 'It is not known whether there are any: no reply of a device to this case from before this compile is here.'] : [],
-    conditions(input), specificationPart(input, authored.length ? authored : named), environment(input), callLines(input), executorFactLines(input.executorFacts), commandLines(input, commandOf), example(input), lookUpLines(input),
+    documents(input), specificationPart(input, authored.length ? authored : named), conditions(input), environment(input), callLines(input), executorFactLines(input.executorFacts), commandLines(input, commandOf), example(input), lookUpLines(input),
   ].map((lines) => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)));
   // The words of the user stand as they are, however long a line of them is.
   return [...sections, ['## What the user asked for, word for word', input.scope.trim()]].filter((lines) => lines.some(Boolean)).map((lines) => lines.join('\n')).join('\n\n');

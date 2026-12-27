@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-review-verify",
-  "version": "1.1.18",
+  "version": "1.1.19",
   "kind": "workflow",
   "title": "测试脑图评审（独立复核）",
   "description": "按团队的复核方法（review-verifier）独立复核 case-review 的初评：逐条处置初评发现、用七个探针找遗漏、质疑等级，给出 PASS、PARTIAL 或 FAIL 和最终等级；只能由与初评不同的会话和模型完成",
@@ -13,8 +13,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "b73be3870e1f239c2dc55c6652c76834b85b2b0b7d1429aa8d5694e77d89996b",
-      "size": 7900
+      "sha256": "37accd07e095a2e76b44fa9ff1ed829d3a153e96420eba9447236864e1ddf666",
+      "size": 7905
     },
     {
       "path": "checks.json",
@@ -43,8 +43,8 @@
     },
     {
       "path": "functions/expected-sources.ts",
-      "sha256": "ce5949f97b9aacb4ddb53b768412e5d44984209668be7f0fec9d5eb8a07f7b45",
-      "size": 13451
+      "sha256": "c5d4bda096020eb7b2bed9a5c5b753dbd3e6a1e16a7aef84ca74bc02ee7fcc8e",
+      "size": 13452
     },
     {
       "path": "functions/expected.ts",
@@ -255,6 +255,11 @@
       "path": "tables/command-claims.json",
       "sha256": "1834eca3fde1a777174b5fc37e87bf9f87b10200fcedb143887789f019378fde",
       "size": 1332
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "0d31bdd6227ced6392938d4c63421bc3b6f0b8eb215a844927bfd5fd67c2131c",
+      "size": 39302
     },
     {
       "path": "tables/resource-tags.json",

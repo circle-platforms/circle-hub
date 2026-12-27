@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 // The pack as files: pack.json lists exactly the pack's files, every declaration has its contract shape, the parameter
 // schemas are ones the engine enforces, the codes the functions give are declared, the examples agree with the scheme, and
 // the staged pack passes the registry's validation and publish check (offline; publish.test.ts publishes it for real).

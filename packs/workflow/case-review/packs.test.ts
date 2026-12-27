@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 // Every pack of this package, staged exactly as it is published, against the real validator of the pack registry and its
 // publish check (hub/runs api: readPackDirectory, validatePack, runPublishCheck, refusalsOf), without a database. The
 // registry publication itself (records, owner, activation) runs in packs/workflow/case-review-verify/end-to-end.test.ts.
@@ -127,6 +128,18 @@ function handWrittenAxes(text: string, semantic?: { source: ts.SourceFile; check
       return actual.length === expected.size && actual.every(property => expected.has(property.name));
     }) ?? false;
   };
+  // Object.keys(x).every(key => ['a', 'b'].includes(key)): the list holds the names of an object's members, no values of an axis.
+  const memberNames = (list: ts.Node): boolean => {
+    const access = list.parent, call = access.parent;
+    if (!ts.isPropertyAccessExpression(access) || access.name.text !== 'includes' || !ts.isCallExpression(call) || call.expression !== access) return false;
+    const argument = call.arguments[0];
+    if (argument === undefined || !ts.isIdentifier(argument)) return false;
+    let at: ts.Node = call;
+    while (!ts.isSourceFile(at) && !(ts.isArrowFunction(at) && at.parameters.some(p => ts.isIdentifier(p.name) && p.name.text === argument.text))) at = at.parent;
+    const each = at.parent;
+    return ts.isArrowFunction(at) && ts.isCallExpression(each) && ts.isPropertyAccessExpression(each.expression)
+      && ts.isCallExpression(each.expression.expression) && each.expression.expression.expression.getText(source) === 'Object.keys';
+  };
   const visit = (node: ts.Node): void => {
     // Compiler-checked subsets are allowed; their argument literals do not declare a new enumeration.
     if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && ['Extract', 'Exclude'].includes(node.typeName.text)
@@ -207,7 +220,7 @@ function handWrittenAxes(text: string, semantic?: { source: ts.SourceFile; check
       node.typeArguments.forEach((argument, index) => { if (!checkedKeyArgument(node, index)) visit(argument); });
       return;
     }
-    const parts = ts.isUnionTypeNode(node) ? [...node.types] : ts.isArrayLiteralExpression(node) ? [...node.elements] : null;
+    const parts = ts.isUnionTypeNode(node) ? [...node.types] : ts.isArrayLiteralExpression(node) && !memberNames(node) ? [...node.elements] : null;
     if (parts !== null) {
       const values = [...new Set(parts.map(literal).filter((v): v is string => v !== undefined))];
       const shared = axes.map(axis => ({ axis, matching: values.filter(v => axis.values.has(v)) }));
@@ -274,6 +287,9 @@ describe('the vocabulary', () => {
 
   it('distinguishes structured fields, untyped subsets and generated typed branches', () => {
     assert.deepEqual(handWrittenAxes("const shape = { added: { type: 'string' }, removed: { type: 'string' } };"), []);
+    assert.deepEqual(handWrittenAxes("Object.keys(x).every(key => ['added', 'removed', 'other'].includes(key));"), []);
+    assert.ok(handWrittenAxes("values.every(key => ['added', 'removed', 'other'].includes(key));").some(h => h.axis === 'change_kind'));
+    assert.ok(handWrittenAxes("Object.keys(x).every(key => ['added', 'removed'].includes(value));").some(h => h.axis === 'change_kind'));
     assert.ok(handWrittenAxes("value === 'added' || value === 'removed';").some(h => h.axis === 'change_kind'));
     const file = join(root, 'scan-self-test.ts');
     const text = "import type { ChangeKind } from './contracts/generated/vocabulary.ts'; type Narrow = Extract<ChangeKind, 'added' | 'removed'>; declare const typed: ChangeKind; declare const narrow: Narrow; declare const raw: string; typed === 'added' || typed === 'removed'; narrow === 'added' || narrow === 'removed'; raw === 'added' || raw === 'removed';";

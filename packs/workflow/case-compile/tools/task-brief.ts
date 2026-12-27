@@ -11,7 +11,9 @@ import { planDataOf } from '../functions/subject.ts';
 import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
 import { renderAnalystTask, renderPlanFaultTask, type AnalystTaskInput, type TextFile } from '../functions/analyst-task.ts';
 import { WHAT_STAYS_ON_A_HOST } from '../functions/failure-packet.ts';
-import { specificationSection, specificationsOf } from '../functions/specification.ts';
+import { elsewhereLines } from '../functions/manual-elsewhere.ts';
+import { documentLines, manualParts, specificationLine, specificationSection, specificationsOf } from '../functions/specification.ts';
+import { isManualFile, manualFolder, sectionPlaces } from '../functions/manual-folder.ts';
 import { fidelityScope } from '../functions/fidelity.ts';
 import { branchNoteLines, branchNotesOf, saidOfLines } from '../functions/branch-notes.ts';
 import { withScopeUserRulings } from '../functions/authoring-brief.ts';
@@ -26,6 +28,7 @@ import {
   COMPILE_BRIEF_SCHEMA,
   validateCompileBrief,
   carriedOver,
+  isGlobalOnlyInBrief,
   seenBy,
   commandPath,
   policyOf,
@@ -560,21 +563,21 @@ async function triedOnOutputs(cwd: ResolvedCwd, context: RunStructuredContext, r
   } catch { return []; }
 }
 
-const SECTIONS = 2;
-/** For each command the lines at which the look-up files have it: in the command tree, and in sections of the manual, those that describe it before those that name it. An analyst has grep alone, and searched ten times for what one look-up of a writer prints. */
-function commandPlaces(knowledge: BriefKnowledge, commands: readonly string[]): string[] {
-  const words = (path: string): string => decodeURIComponent(path.split('/').slice(2).join(' ')), manual = [...knowledge.nodes].filter(([path]) => !path.startsWith('/commands')).map(([path, node]) => ({ path, about: new Set(node.entries.flatMap((entry) => [entry.under, ...(entry.parameter?.commands ?? [])])), text: node.entries.map((entry) => entry.statement.replace(/[*\\]/g, '')).join('\n') }));
-  const at = (path: string): string[] => { const place = knowledge.lines.get(path); return place ? [`${place.file === 'commands.txt' ? 'tree' : 'manual'} ${place.line}-${place.line + place.count - 1}`] : []; };
-  return [...new Set(commands)].flatMap((path) => { const found = [...at(path), ...[...manual.filter((section) => section.about.has(words(path))), ...manual.filter((section) => !section.about.has(words(path)) && section.text.includes(words(path)))].slice(0, SECTIONS).flatMap((section) => at(section.path))]; return found.length ? [`\`${words(path)}\` ${found.join(', ')}`] : []; });
+/** For each command the lines at which the file of the command tree has it, and the file of the first section of the manual that describes it, or else names it. An analyst has no look-up tool, and searched ten times for what one look-up of a writer prints. */
+function commandPlaces(knowledge: BriefKnowledge, commands: readonly string[], folder: boolean): string[] {
+  const words = (path: string): string => decodeURIComponent(path.split('/').slice(2).join(' ')), manual = [...(folder ? knowledge.nodes : [])].filter(([path]) => !path.startsWith('/commands')).map(([path, node]) => ({ path, about: new Set(node.entries.flatMap((entry) => [entry.under, ...(entry.parameter?.commands ?? [])])), text: node.entries.map((entry) => entry.statement.replace(/[*\\]/g, '')).join('\n') }));
+  const places = sectionPlaces(manual.map(({ path }) => path));
+  const at = (path: string): string[] => { const place = knowledge.lines.get(path), section = places.get(path); return section !== undefined ? [`${section}.txt`] : place ? [`tree ${place.line}-${place.line + place.count - 1}`] : []; };
+  return [...new Set(commands)].flatMap((path) => { const found = [...at(path), ...[...manual.filter((section) => section.about.has(words(path))), ...manual.filter((section) => !section.about.has(words(path)) && section.text.includes(words(path)))].slice(0, 1).flatMap((section) => at(section.path))]; return found.length ? [`\`${words(path)}\` ${found.join(', ')}`] : []; });
 }
-/** The files an analyst searches: it has grep and no look-up tool. 13 of 41 analysts looked for the manual, and four never found it. */
-async function lookUpFiles(cwd: ResolvedCwd, run: RunStructuredContext | null, commands: readonly string[]): Promise<string[]> {
+/** The files an analyst searches beside the manual: it has no look-up tool. */
+async function lookUpFiles(cwd: ResolvedCwd, run: RunStructuredContext | null, commands: readonly string[], manual: string | null): Promise<string[]> {
   if (!run) return [];
   const sized = async (path: string): Promise<string | null> => { const st = await lstat(path).catch(() => null); return st?.isFile() ? `${relative(cwd.canonical, path)} (${sizeWords(st.size)})` : null; };
-  const manual = await sized(join(run.directory, 'knowledge', 'manual.txt')), tree = await sized(join(run.directory, 'knowledge', 'commands.txt')), hosts = (await readdir(join(cwd.canonical, HOST_READS_DIRECTORY)).catch(() => [] as string[]));
-  const product = [run.runMeta.product, run.runMeta.version].filter(Boolean).join(' ');
-  return [...(run.runMeta.build ? [`The locked build is ${run.runMeta.build}${product ? ` (${product})` : ''}.`] : []), ...(manual ? [`Its manual, with examples: ${manual}. The line above a passage has its reference, tree:...`] : []), ...(tree ? [`Its command tree, with the parameters and the level of each command: ${tree}.`] : []),
-    ...((places) => (places.length ? [`The commands of this plan, by the lines of the command tree and of the manual that have them: ${places.join('; ')}.`] : []))(run.knowledge ? commandPlaces(run.knowledge, commands) : []),
+  const tree = await sized(join(run.directory, 'knowledge', 'commands.txt')), hosts = (await readdir(join(cwd.canonical, HOST_READS_DIRECTORY)).catch(() => [] as string[]));
+  const product = [run.runMeta.product, run.runMeta.version].filter(Boolean).join(' '), folder = manual !== null && !isManualFile(manual);
+  return [...(run.runMeta.build ? [`The locked build is ${run.runMeta.build}${product ? ` (${product})` : ''}.`] : []), ...(tree ? [`Its command tree, with the parameters and the level of each command: ${tree}.`] : []),
+    ...((places) => (places.length ? [`The commands of this plan, by the lines of the command tree that have them${folder ? ` and the files of the manual, beneath ${manual}/` : ''}: ${places.join('; ')}.`] : []))(run.knowledge ? commandPlaces(run.knowledge, commands, folder) : []),
     // Of a read that brought nothing there is only a note on why (whyFile). An earlier pack left what a host has under env-.
     ...((kinds) => (kinds.length ? [`Of the test hosts: ${kinds.map(([name, what]) => `${HOST_READS_DIRECTORY}/${name}-<host>.txt, ${what}`).join('; ')}.`] : []))(([['host', 'its programs, ports and routes'], ['env', 'its programs and ports'], ['python', 'the packages of its python3']] as const).filter(([name]) => hosts.some((one) => one.startsWith(`${name}-`) && one.endsWith('.txt'))))];
 }
@@ -746,6 +749,8 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   let brief = '', packet: FailurePacketBuilt | null = null, texts: TextFile[] = [];
   const add = (lines: readonly string[]): void => { if (lines.length) brief += '\n\n' + lines.join('\n'); };
   const record = recompositionRecordOf(siblingItem, runCtx?.late ?? null), branch = saidOfLines(branchNotesOf(siblingFields), record);
+  // A locator takes a short reference, and what an analysis cites is read by one too (recordNote in pipeline.ts).
+  const documents = role.key === 'plan' || aboutRun(role.key) ? runCtx : null, specifications = documents ? await specificationsOf(cwd.canonical, documents.directory) : [], folder = documents ? await manualFolder(documents.directory, shortReference) : null, manual = folder && relative(cwd.canonical, folder);
   if (role.key === 'plan') {
     const itemId = compileBrief?.identity.item_id ?? (isRecord(siblingItem) && typeof siblingItem.id === 'string' ? siblingItem.id : caseRef), latest = priorRounds?.at(-1);
     const runArg = options.runDir === undefined ? runCtx?.directory : resolveRunDirectory(options.runDir, cwd).relative;
@@ -758,7 +763,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       autoid: compileBrief?.identity.autoid || caseRef, item: itemId, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), branchNotes: branchNoteLines(siblingFields, shortReference), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem), round, out: outPath,
       held: await heldPlan(cwd.canonical, outPath, options.held), passes, ...(passed ? { passed: passed.section } : {}), ...(options.refusedPass ? { refusedPass: JSON.parse(options.refusedPass) as RefusedPass } : {}), ...(options.note?.trim() ? { note: options.note.trim() } : {}), rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling),
       brief: compileBrief ?? null, knowledge, carried: carriedOver(record), seen: seenBy(record), branch, rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), sessions: await sessionsOf(cwd.canonical, latest?.deviceEvidence), unrecorded: unrecordedAttribution,
-      specifications: runCtx ? await specificationsOf(cwd.canonical, runCtx.directory) : [], reads: await hostReads(cwd.canonical, devices, hostShellOf({ allowed: calls })), calls, executorFacts, destructive: runCtx?.destructive, checks: runCtx ? await checksOfRun(runCtx.directory) : null, references: (options.given ?? '').split('\n').map((line) => line.trim()).filter(Boolean),
+      specifications, manual, reads: await hostReads(cwd.canonical, devices, hostShellOf({ allowed: calls })), calls, executorFacts, globalOnly: (path) => runCtx !== null && runCtx !== undefined && isGlobalOnlyInBrief(runCtx.policy, runCtx.knowledge, path), destructive: runCtx?.destructive, checks: runCtx ? await checksOfRun(runCtx.directory) : null, references: (options.given ?? '').split('\n').map((line) => line.trim()).filter(Boolean),
       tools: writerTools({ skillDir: packReal, run: runArg ?? '<run dir>', out: outPath, host: hostRead }),
       workDir: cwd.canonical, scope: scopeText, lines: [...sent, ...await askedCommands(cwd.canonical, options.priorNotes, outPath)],
     }, (line) => (knowledge === null || line.trim() === '' ? null : commandPath(knowledge, line)));
@@ -778,9 +783,11 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       autoid: compileBrief?.identity.autoid || caseRef, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), branchNotes: branchNoteLines(siblingFields, shortReference), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem),
       rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling), round, limit: compileBrief?.identity.attempt_limit ?? streak?.attemptLimit ?? 0, brief: compileBrief ?? null, branch, run: packet?.run ?? null, ...('skipped' in made ? { skipped: `${made.skipped}. The task was asked for ${briefPath}. In the index.json of device returns the row of a case names its \`log\` and its \`sessions\`, and has what the device did not take in \`syntax_rejected\` and \`execution_refused\`, with the measured length of a long name in \`names[].chars\`` } : {}), ...(options.note?.trim() ? { note: options.note.trim() } : {}),
       rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), texts: join(dirname(outPath), `${basename(outPath, '.json')}.texts`), said: [...others, ...(others.length && listed ? [''] : []), ...(listed?.said ?? [])], ofPlan: packet ? await runsOfThisPlan(cwd.canonical, runs, caseIds, briefPath) : [], tried: runCtx && packet ? await triedOnOutputs(cwd, runCtx, packet.run, packet.packet.case.autoid) : [], workDir: cwd.canonical, scope: scopeText,
-      specifications: runCtx ? await specificationSection({ root: cwd.canonical, planRun: runCtx.directory, commands, asked: (packet?.run.asked ?? []).map((one) => one.path), knowledge: runCtx.knowledge }) : [], before,
+      documents: documentLines(specifications.map((one) => specificationLine(one)), manual, { text: specifications.some((one) => one.text !== null), parts: runCtx?.knowledge ? manualParts(runCtx.knowledge) : [] }),
+      specifications: runCtx ? specificationSection({ specifications, commands, asked: (packet?.run.asked ?? []).map((one) => one.path), knowledge: runCtx.knowledge }) : [], before,
+      elsewhere: runCtx?.knowledge ? elsewhereLines(runCtx.knowledge, commands) : [],
       left: runCtx ? leftForModels(keptLeft(await readFile(join(cwd.canonical, HOST_READS_DIRECTORY, HOSTS_LEFT_FILE), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null), runCtx.runMeta.run)) : [],
-      executorFacts, files: await lookUpFiles(cwd, runCtx, (packet?.packet.commands ?? []).map((command) => command.path)),
+      executorFacts, files: await lookUpFiles(cwd, runCtx, (packet?.packet.commands ?? []).map((command) => command.path), manual),
     }, told = role.key === 'fault' ? renderPlanFaultTask(input, await planRunsTold(cwd.canonical, runs, caseIds, briefPath)) : renderAnalystTask(input);
     brief = told.text; texts = told.files;
   } else {

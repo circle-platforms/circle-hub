@@ -1,0 +1,22 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "每条类型化判据要有唯一复核判断": "Each typed criterion needs exactly one review decision",
+    "复核必须指向原声明、明确接受/拒绝并有理由": "The review must point to the original declaration (location), say accept or reject (code) and give a reason (data.reason)",
+    "复核必须逐字引用原判据所引的作者预期结果": "The review must quote word for word the expected result of the author that the original criterion quotes",
+    "缺作者预期结果的可读原件；下一步：绑定 evidence，或由有读权的非作者账号复核": "There is no original of the author's expected result that can be read. Next: bind evidence, or have the review done by an account that is not the author's and has the right to read the original",
+    "作者预期结果引文尚未可读": "The quotation of the author's expected result cannot be read yet",
+    "复核的引文不在实际读取的作者原件中": "The quotation in the review does not stand in the original of the author that was actually read",
+    "类型化判据复核的身份、引文与判断形状已检查；语义接受属于复核判断": "The identity, the quotation and the form of the decision are checked for this review of a typed criterion. Whether the meaning is accepted is the judgment of the reviewer",
+    "绑定原 case-compile 提交的 rec:，以原声明运行为 predecessor；不上传副本": "Bind the rec: of the original case-compile submission, and name the run of the original declaration as predecessor. Do not upload a copy",
+    "缺真实 Hub 提交记录": "A real submission record of the Hub is missing",
+    "原提交的类型化判据缺结构字段": "A typed criterion of the original submission lacks fields of its structure",
+    "原提交没有类型化判据声明": "The original submission declares no typed criterion",
+    "由非作者账号复核类型化判据，机械核原声明与逐字引文": "An account other than the author's reviews the typed criteria. The program checks the original declaration and the word-for-word quotations",
+    "原 case-compile 提交的完整 Hub rec:，不是上传副本": "The complete Hub rec: of the original case-compile submission, not an uploaded copy",
+    "原判据逐字引用的作者原件，按当前账号读权绑定": "The author's original, which the original criterion quotes word for word. It is bound with the read right of the current account",
+    "类型化判据独立复核": "Independent review of typed criteria",
+    "判断判据是否忠实覆盖作者预期结果；代码只检查结构、引文和账号独立性": "Judges whether a criterion covers the expected result of the author faithfully. The program checks only the structure, the quotation and the independence of the account",
+    "原判据及预期结果引文检查": "Check of the original criterion and of the quotation of the expected result"
+  }
+}

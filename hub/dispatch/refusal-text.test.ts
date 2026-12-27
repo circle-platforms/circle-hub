@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { releaseField, type ReleaseCheck } from './release-diagnostics.ts';
-import { formatReleaseRefusal, releaseNextStep, releaseRefusalDiagnosed } from './refusal-text.ts';
+import { formatReleaseRefusal, releaseNextStep } from './refusal-text.ts';
 
 const RUN = 'run_01syntheticrefusal00000000001';
 const EXEC = 'exe_01syntheticrefusal0000000001';
@@ -65,7 +65,6 @@ test('identity mismatch: admin sees declaration values and explain-release; memb
   assert.match(member, /先确认预订的是哪个测试环境/);
   assert.doesNotMatch(member, /执行器声明的是：|circle-hub|已记下|原样重新提交|提交/);
   assert.doesNotMatch(admin + member, /脚本合并|脚本编写|自动化用例/);
-  assert.equal(releaseRefusalDiagnosed(`测试执行没有发出：${admin}`), true);
 });
 
 test('result errors alone: names the condition and next step, no unchecked line', () => {
@@ -132,7 +131,6 @@ test('a workflow version the executor was not updated to: the administrator gets
   assert.match(member, /请管理员把这个测试环境的执行器更新到这次核验所用的版本；更新后再发起测试执行，自动化用例不用改/);
   assert.doesNotMatch(member, /circle-hub|3\.20\.4|exe_/);
   assert.doesNotMatch(admin + member, /程序已判定为错误|摘要|已记下|原因还没查清|原样重新提交/);
-  assert.equal(releaseRefusalDiagnosed(`测试执行没有发出：${member}`), true);
 });
 
 test('a run verified by an earlier version than the executor names: start again, and if that changes nothing the executor is ahead', () => {

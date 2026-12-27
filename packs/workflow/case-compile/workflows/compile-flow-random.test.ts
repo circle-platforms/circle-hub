@@ -1,7 +1,7 @@
 // Random compiles in which the user adds and takes back, at any moment, a line of scope.md: that the failure of a case is a defect of the device, or a decision on the case in any other words. Several steps read them, each
 // at a time of its own, and the stories that are written out hold only a few of the orders these can come in. The devices fail or come to no conclusion, the Hub judges plans wrong and loses sight of a run, the executor
 // turns a workbook down, audits send plans back, subagents bring no answer, writes are cut, a launch ends while the Hub has records, the booking runs out and the user books again, the rules of the
-// executor are registered anew, and so is the pack, under a compile.
+// executor are registered anew, and so is the pack, under a compile. In some the devices refuse a command each time, and finished plans that send it go to a writer first.
 // Each compile is drawn from its number: RANDOM_COMPILES="<number or first-last> ..." runs others than those that stand here.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -14,8 +14,10 @@ import { assemble, CLOSING, CONFLICT_CLOSINGS_BEFORE, leftAsUnsupported, leftFor
 import { WAITS, type StopKind } from '../functions/stop-words.ts';
 import { MAX_WHOLE_RUNS, type WholeRun } from '../functions/whole-run.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
+/** A compile whose booking runs out every 25 commands got on a little with each of 49 launches. One that goes round in circles is still found. */
+const LAUNCHES = 100;
 
-interface Case { k: string; autoid: string; stage: string; excluded?: string; stop_kind?: string; hub_refused?: true; told?: string[]; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; defect_ruled?: string[]; ready_sha256?: string; batch?: number; part?: number; after_record?: { waits?: string }; record_accepted?: boolean; plan: { index: string } }
+interface Case { told_refused?: string[]; finished?: object; again?: object; review?: string[]; k: string; autoid: string; stage: string; excluded?: string; stop_kind?: string; hub_refused?: true; told?: string[]; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; defect_ruled?: string[]; ready_sha256?: string; batch?: number; part?: number; after_record?: { waits?: string }; record_accepted?: boolean; plan: { index: string } }
 interface Kept { cases?: Case[]; plan_run?: string; plan_dir?: string; open?: string; renewed?: number; volume?: { n: number; result?: string }; whole?: WholeRun; whole_aside?: string[] }
 const readJson = (path: string): any => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const kept = (): Kept => readJson('pipeline.json') ?? {};
@@ -81,6 +83,11 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const out = new Set<string>(), away = new Set<string>(), waitsFor = new Map<string, string>(), unanswered = new Set<string>();
   function look(): void {
     for (const c of kept().cases ?? []) {
+      // A finished plan goes back to a writer only for a command that its case has not been told of.
+      const told = c.told_refused?.length ?? 0;
+      if (!c.finished) wentFor.delete(c.k); else if (!wentFor.has(c.k)) { wentFor.set(c.k, told); met.add('a finished plan goes to a writer first for what came back'); if (told <= (toldOf.get(c.k) ?? 0)) wrong.push(`${c.k} goes to a writer again for what it had been told: ${c.told_refused?.join(', ')}`); }
+      toldOf.set(c.k, told);
+      for (const [words, what] of [['原来写好的那一份照样测试执行', 'its writer hands it in as it was'], ['改用原来写好的那一份测试执行', 'no writer leaves another, and it runs as it was']] as const) if (c.review?.some((line) => line.endsWith(words))) met.add(`such a plan: ${what}`);
       if (c.stage === 'excluded' && WAITS.has(c.stop_kind as StopKind)) unanswered.add(c.k);
       if (c.record_accepted) atHub.delete(c.k);
       // The record of a case that is out goes along to a new recomposition run. It is out all the while.
@@ -115,6 +122,12 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const planOf = (k: string, plan: string): string => `${version}.${kept().renewed ?? 0} ${k} ${writerOf(plan)}`;
   /** What the last run of each plan said of it, by the case and its writer. */
   const saidOf = new Map<string, string>();
+  // In some compiles the devices refuse one command or more each time. The cases that came back with each of them, and how often a case was sent back for it while its plan waited.
+  const refuses = of([0, 0, 0.5, 0.9], 'refuses a command'), COMMANDS = ['one', 'two', 'three'], cameWith = new Map(COMMANDS.map((one) => [one, new Set<string>()])), wentFor = new Map<string, number>(), toldOf = new Map<string, number>(), reads = new Map<string, Set<string>>();
+  const refusedOf = (k: string, writer: number): string[] => (writer < 5 ? COMMANDS.filter((one) => drawn('sends', k, writer, one) < 0.5 && drawn('refuses', one) < refuses) : []);
+  /** Those of them that the pack says of a plan: two other cases have come back with the command. */
+  const refusedSo = (k: string, one: string): boolean => [...cameWith.get(one)!].filter((other) => other !== k).length > 1;
+  const saidBefore = (k: string, plan: string): string[] => refusedOf(k, writerOf(plan)).filter((one) => refusedSo(k, one));
 
   // The runs of all cases in one workbook: in some compiles cases fail there that pass alone, with every plan of theirs or by chance, in some the executor ends such a run at its limit, and in some the Hub gives no judgement of a hand-in.
   const wholes = new Set<string>(), begun = new Map<string, { from: number; run: string }>(), casesOf = new Map<string, readonly string[]>(), plansOf = new Map<string, Record<string, string>>(), together = of([0, 0.15, 0.4, 0.8], 'fails together'), byChance = of([0, 0.1], 'by chance'), cutShort = of([0, 0, 0.25], 'cut short'), blind = of([0, 0, 0.08], 'blind');
@@ -131,7 +144,11 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     release++; met.add('the rules of the executor are registered anew');
     if (drawn('a fact', release) < 0.4) facts.push(`Fact ${release}.`);
   }
+  // In some the launch before had handed a subagent's work in, and was stopped before it had the answer.
+  const lostAnswers = of([0, 0, 0.1, 0.4], 'answers lost');
+  let steps = 0;
   const w = await makeWorld({
+    twice: ([command]) => { if (command !== 'next' || drawn('answer lost', ++steps) >= lostAnswers) return false; met.add('a step is handed in twice'); return true; },
     cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true, over, documents: () => ({ contract: rules(), profile: { schema: 'runtime-profile@1' } }),
     // What a renewal took along goes on in several commands: a hand-in takes the time of one.
     takes: (tool) => (tool === 'open-compile.ts' ? 30_000 : tool === 'submit-records.ts' ? 25_000 : tool === 'check-plan.ts' ? 5_000 : 0),
@@ -144,7 +161,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     cutAfter: (_run, merge) => (wholes.has(merge) && drawn('cut short', merge) < cutShort ? (met.add('the executor ends a run of all cases'), Math.floor(drawn('after', merge) * casesOf.get(merge)!.length)) : undefined),
     unjudged: ({ cases, stage }) => (launch < 9 && drawn('blind', cases.join(), stage, version) < blind ? cases : undefined), pack: () => `x@${version}`, quoted: { author: AUTHOR, root: ROOT, entries: [entryOf(NOT_SUPPORTED), entryOf(RANGE)], specification: SPECIFIED },
     // From the fifth writer of a case on every plan holds, so that each compile comes to its end.
-    verdict: (_run, autoid, plan, merge) => { const k = caseOf(autoid), writer = writerOf(plan); if (wholes.has(merge) && (writer < 5 && drawn('fails together', k, writer) < together || drawn('by chance', merge, k) < byChance)) return 'fail'; return writer < 5 && drawn('no conclusion', merge, k) < silentRuns ? 'none' : writer < 5 && drawn('fails', k, writer) < (every ? 1 : askedOf(k) ? 0.85 : fails) ? 'fail' : 'pass'; },
+    verdict: (_run, autoid, plan, merge) => { const k = caseOf(autoid), writer = writerOf(plan); if (wholes.has(merge) && (writer < 5 && drawn('fails together', k, writer) < together || drawn('by chance', merge, k) < byChance)) return 'fail'; return writer < 5 && drawn('no conclusion', merge, k) < silentRuns ? 'none' : refusedOf(k, writer).length || writer < 5 && drawn('fails', k, writer) < (every ? 1 : askedOf(k) ? 0.85 : fails) ? 'fail' : 'pass'; },
     refuse: (_n, { cases, stage, plans }) => {
       const found = cases.filter((autoid) => {
         const k = caseOf(autoid), plan = plans[autoid]!, writer = writerOf(plan), id = planOf(k, plan);
@@ -172,6 +189,12 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     },
     says: (autoid) => (askedOf(caseOf(autoid)) === 'refused' ? REFUSED : undefined),
     handedIn: (cases, run) => { newRelease('hand-in', run); look(); plansOf.set(run, handed); casesOf.set(run, [...cases]); if (kept().whole && kept().whole!.result === undefined) wholes.add(run); for (const c of kept().cases ?? []) if (cases.includes(c.autoid) && c.stage !== 'ready') wrong.push(`${c.k} is ${c.stage}${c.excluded ? ` (${c.excluded})` : ''} and goes to the devices`);
+      // It goes there with the plan that it has now, and has been told of what the devices refused each time in the others that are back, unless nobody writes for it.
+      for (const c of kept().cases ?? []) if (cases.includes(c.autoid) && c.stage === 'ready') {
+        const plan = handed[c.autoid]!, now = readFileSync(join('cases', c.k, 'ready', c.plan.index + '.json'), 'utf8'), untold = c.again || kept().volume ? [] : saidBefore(c.k, plan).filter((one) => !reads.get(c.k)?.has(one));
+        if (writerOf(plan) !== writerOf(now)) wrong.push(`${c.k} goes to the devices with the plan of writer ${writerOf(plan)}, and has that of writer ${writerOf(now)}`);
+        if (untold.length) wrong.push(`${c.k} goes to the devices with ${untold.join(', ')}, and nobody was told that these were refused each time`);
+      }
       // Where the devices have run all cases together and that was given up, it is not begun anew with the same cases and plans.
       const series = kept().whole;
       if (series?.n === 1 && series.result === undefined) {
@@ -189,6 +212,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       const again = readBefore.has(run); readBefore.add(run);
       for (const row of rows) {
         const k = caseOf(row.item), plan = planIn.get(row.item)!;
+        if (row.verdict !== 'none') for (const one of refusedOf(k, Number(plan.split(' ')[2]))) cameWith.get(one)!.add(k);
         last.set(k, row.verdict); unanswered.delete(k); runsOf.set(k, [...(runsOf.get(k) ?? []), { run, verdict: row.verdict }]); saidOf.set(plan.slice(plan.indexOf(' ') + 1), row.verdict);
         if (row.verdict !== 'none' || kept().volume) { noVerdict.delete(plan); continue; }
         if (again) continue;
@@ -206,8 +230,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (brief) { const writer = writerOf(readFileSync(join('cases', k, 'plan', brief.split('.')[0]! + '.json'), 'utf8')); writeFileSync(join(at, brief.replace('.brief.', '.verdict.')), JSON.stringify({ back: writer < 5 && drawn('sent back', k, writer) < sentBack })); }
       return true;
     },
-    // Now and then a writer says that it has written the plan, and the file is as it was.
-    writes: (label, start) => !(start > 1 && start < 5 && drawn('left as it was', label, start) < leaves), writerResult: () => ({ outcome: 'written', reason: '' }),
+    // Now and then a writer says that it has written the plan, and the file is as it was. One that gets a finished plan for what came back may well leave it so.
+    writes: (label, start) => !(start > 1 && start < 5 && drawn('left as it was', label, start) < (kept().cases?.some((c) => c.k === label.split(' ')[1] && c.finished) ? 0.4 : leaves)), writerResult: () => ({ outcome: 'written', reason: '' }),
     attributor: ({ autoid, prompt, run }) => {
       const k = caseOf(autoid), asked = askedOf(k), { statement, reference } = asked === 'a specification' ? { statement: SPECIFIED, reference: specificationOf(SPECIFIED) } : entryOf(asked === 'conflict' ? RANGE : NOT_SUPPORTED);
       user('analysis', often / 2);
@@ -219,9 +243,13 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
         const k = caseOf(flagOf(args, '--case')), returns = args.includes('--prior-returns') ? flagOf(args, '--prior-returns').split(',') : [], file = flagOf(args, '--out'), verdict = existsSync(file) ? saidOf.get(`${k} ${writerOf(readFileSync(file, 'utf8'))}`) : undefined;
         const held = args.includes('--held') ? flagOf(args, '--held') : undefined, is = verdict === undefined ? 'new' : verdict === 'pass' ? 'passed' : verdict === 'none' ? 'silent' : 'ran';
         if (new Set(returns).size !== returns.length) wrong.push(`the writer of ${k} is given one run as two rounds: ${returns.join(', ')}`);
-        if (held !== undefined && held !== is) wrong.push(`the writer of ${k} is told that the plan it has is ${held}, and by its runs it is ${is}`);
+        // Settled: it ran, and does not run again as it is.
+        if (held !== undefined && (held === 'settled' ? 'ran' : held) !== is) wrong.push(`the writer of ${k} is told that the plan it has is ${held}, and by its runs it is ${is}`);
         if (held !== undefined) met.add(`a writer has a plan that is ${held}`);
         const told = readJson(join(flagOf(args, '--run'), 'sources', 'contract.json')).runtime.block_model.facts.length;
+        // What a writer of the case has read: his task, and what the check of his own says of whatever he sends, as things stand when he is sent. The state may not hold for told what none of them could read.
+        const read = reads.get(k) ?? new Set<string>(), note = args.includes('--note') ? flagOf(args, '--note') : ''; reads.set(k, read);
+        for (const one of COMMANDS) if (refusedSo(k, one) || note.includes(`The plan sends ${one}.`)) read.add(one);
         if (told < factsAtStart) wrong.push(`the writer of ${k} is sent with ${told} of the ${factsAtStart} facts that the rules of the executor had when launch ${launch} began`);
       }
       if (tool === 'fidelity-brief.ts') { const plans = flagOf(args, '--plans'); for (const name of readdirSync(plans)) if (name.endsWith('.json') && !readJson(join(plans, name))?.fidelity) writeFileSync(join(flagOf(args, '--out'), name.replace('.json', '.12345678.brief.json')), '{}'); return done({ ok: true }); }
@@ -229,7 +257,9 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
         const plans = flagOf(args, '--plans'), briefs = flagOf(args, '--briefs'), verdict = readdirSync(briefs).find((name) => name.endsWith('.verdict.json')), name = verdict?.replace(/\..*$/, '.json');
         if (name === undefined) return done({ ok: true });
         if (readJson(join(briefs, verdict!)).back) return done({ ready: false, attention: [{ file: name, state: '未确认', message: '合成', english: 'synthetic finding' }], rows: [{ n: 'a1', verdict: 'changed', step_indices: [1], rationale: '合成' }] });
-        writeFileSync(join(plans, name), JSON.stringify({ ...readJson(join(plans, name)), fidelity: { by: `x@${version}` } }));
+        // As functions/fidelity-apply.ts writes it: the judgment stands in the plan as it is sent, which is no draft any more.
+        const { schema: _draft, ...sent } = readJson(join(plans, name));
+        writeFileSync(join(plans, name), JSON.stringify({ ...sent, fidelity: { by: `x@${version}` } }));
         return done({ ok: true });
       }
       if (tool === 'submit-records.ts' && !power.off && launch < 5 && drawn('cut at the Hub', launch, counted.get('hand-in') ?? 0) < cutAtHub) {
@@ -240,6 +270,9 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
         met.add('a launch ends while records are with the Hub'); power.off = true;
         return { code: 1, stdout: '', stderr: '' };
       }
+      // What the pack says of a plan that sends what the devices refused each time, to its writer and in the look at the finished plans that wait.
+      if (tool === 'refused-in-plans.ts') return done((JSON.parse(flagOf(args, '--plans')) as Array<{ file: string; own: string }>).map(({ file, own }) => ({ own, facts: saidBefore(caseOf(own), readFileSync(file, 'utf8')).map((place) => ({ place, each: true, at: [place], heads: [`The plan sends ${place}`], said: 'It was refused each time.', lines: [] })) })));
+      if (tool === 'check-plan.ts') { const file = flagOf(args, '--file'), places = saidBefore(/cases[\\/](\d+)/.exec(file)![1]!, readFileSync(file, 'utf8')); return places.length ? done({ ok: true, refused_before: places.map((place) => `The plan sends ${place}. It was refused each time.`), refused_places: places }) : undefined; }
       if (tool !== 'carry-plans.ts') return undefined;
       // A carried plan is the plan it was.
       const from = flagOf(args, '--source-plans'), into = flagOf(args, '--plans'), again = (args.includes('--rework') ? flagOf(args, '--rework') : args.includes('--exclude') ? flagOf(args, '--exclude') : '').split(',');
@@ -304,7 +337,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
 
   const folder = process.cwd();
   let ended = '';
-  for (let more = int(0, 2, 'launches after the end'); launch < 40;) {
+  for (let more = int(0, 2, 'launches after the end'); launch < LAUNCHES;) {
     if (launch) { user('between', 0.5); newRelease('between', launch); }
     launch++; stoodAtStart.clear(); decidedAtStart.clear(); for (const { k, plain } of card) if (plain) decidedAtStart.set(k, decisionsOn(k)); else stoodAtStart.add(k);
     if (over.has(booking) && drawn('books again', launch) < 0.8) booking = 'run_01bookingbookingbooki' + String(++bookings).padStart(2, '0');
@@ -342,7 +375,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     } else if (!cut && ended === 'done' && !answered && more-- <= 0) break;
   }
   for (const c of kept().cases ?? []) {
-    if (c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect && !lineFor(c.k) && kept().volume?.result !== 'failed') { if (launch < 40) continue; wrong.push(`${c.k} is still out for a ruling whose line is gone`); }
+    if (c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect && !lineFor(c.k) && kept().volume?.result !== 'failed') { if (launch < LAUNCHES) continue; wrong.push(`${c.k} is still out for a ruling whose line is gone`); }
     if (c.stage === 'excluded' && leftForConflict(c.excluded) && askedOf(c.k) === 'refused' && version > 1) wrong.push(`${c.k} waits for a ruling, and the manual and the device both say that it is not supported`);
     if (c.excluded) met.add(`out: ${c.excluded}`);
   }
@@ -353,8 +386,9 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   return { wrong, met };
 }
 
-// The last ones meet what the first seldom do: a compile in which every case waits, a user who answers, and a plan whose runs came to no conclusion.
-const numbers = (process.env.RANDOM_COMPILES ?? '1-24 57 106 113 119 124 194 318').split(' ').flatMap((range) => { const [from, to = from] = range.split('-').map(Number) as [number, number?]; return Array.from({ length: to! - from + 1 }, (_, n) => from + n); });
+// The last ones meet what the first seldom do: a compile in which every case waits, a user who answers, a plan whose runs came to no conclusion, and what becomes of a finished plan that goes to a writer for what came back. In 105 and 128 a batch once
+// went to the devices with such a plan: its position was read while the plan was on its way back to a writer.
+const numbers = (process.env.RANDOM_COMPILES ?? '1-24 45 57 76 97 105 106 113 119 124 128 194 223 318 3019').split(' ').flatMap((range) => { const [from, to = from] = range.split('-').map(Number) as [number, number?]; return Array.from({ length: to! - from + 1 }, (_, n) => from + n); });
 test('whatever the user writes in scope.md of the failure of a case, and whenever, a compile ends with every case delivered or left out for a reason, and no case that is out goes to the devices', { timeout: 60_000 * Math.max(5, numbers.length / 10) }, async () => {
   const wrong: string[] = [], met = new Set<string>();
   for (const seed of numbers) {
@@ -364,5 +398,5 @@ test('whatever the user writes in scope.md of the failure of a case, and wheneve
   }
   assert.deepEqual(wrong, []);
   // Of numbers that someone asks for nothing is asked but that nothing is wrong.
-  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'all cases pass in one workbook', 'the run of all cases is given up', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case is out for a conflict', 'the user decides on cases that are out', 'a writer has a plan that is silent', 'a case is out although the user has decided on it', 'the pack is published anew', 'the manuals are published anew', 'what a renewal took along goes on beside the subagents', 'a booking runs out', 'a round goes on under a new booking', 'a launch ends while records are with the Hub', 'the rules of the executor are registered anew', 'a compile goes on under newer rules', 'a release that says nothing new', 'a workbook that is bound to earlier rules is not sent']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
+  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a step is handed in twice', 'a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'all cases pass in one workbook', 'the run of all cases is given up', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case is out for a conflict', 'the user decides on cases that are out', 'a writer has a plan that is silent', 'a case is out although the user has decided on it', 'the pack is published anew', 'the manuals are published anew', 'what a renewal took along goes on beside the subagents', 'a booking runs out', 'a round goes on under a new booking', 'a launch ends while records are with the Hub', 'the rules of the executor are registered anew', 'a compile goes on under newer rules', 'a release that says nothing new', 'a workbook that is bound to earlier rules is not sent', 'a finished plan goes to a writer first for what came back', 'such a plan: its writer hands it in as it was', 'such a plan: no writer leaves another, and it runs as it was']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
 });

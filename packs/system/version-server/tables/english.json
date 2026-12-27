@@ -1,0 +1,25 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "版本目录 XML 内容为空": "The XML of the version catalog is empty",
+    "版本目录 XML 不允许包含 DOCTYPE 或实体声明": "The XML of the version catalog must not contain a DOCTYPE or an entity declaration",
+    "版本目录 XML 解析失败：{0}": "The XML of the version catalog could not be parsed. Reason: {0}",
+    "版本条目 {0} 缺少有效的 build/version/artifact_url/sha256/size_bytes/estimated_install_seconds 属性": "The version entry {0} lacks a valid value for at least one of these attributes: build/version/artifact_url/sha256/size_bytes/estimated_install_seconds",
+    "(未命名)": "(unnamed)",
+    "版本目录 XML 缺少 <versions> 根节点": "The XML of the version catalog has no root node <versions>",
+    "版本目录 XML 响应不可读": "The answer with the XML of the version catalog cannot be read",
+    "版本服务器不存在构建 {0} 的元数据": "The version server has no metadata of build {0}",
+    "构建 {0} 的元数据格式不符合 version-server 契约": "The format of the metadata of build {0} does not fit the version-server contract",
+    "未能读取构建 {0} 的构件内容": "The content of the artifact of build {0} could not be read",
+    "构建 {0} 的构件校验未通过（期望 {1} / {2} 字节，实测 {3} / {4} 字节）": "The artifact of build {0} did not pass the check (expected: digest {1}, {2} bytes; measured: digest {3}, {4} bytes)",
+    "通用只读版本服务器与构件下载系统包：XML 版本索引清单、构建元数据及 SHA-256 校验下载，不硬编码产品或命令": "General read-only system pack for a version server and the download of artifacts: the version catalog in XML, the metadata of builds, and downloads that are checked by SHA-256. No product and no command is hard-coded",
+    "通用只读版本服务器系统包：提供 XML 版本索引目录（versionserver:catalog:<index|line:线名>）与带 SHA-256 校验的构建构件下载读取（versionserver:artifact:<构建>）。所有路由均仅允许 GET 只读请求。": "General read-only system pack for a version server. It gives the version catalog in XML (versionserver:catalog:index or versionserver:catalog:line:<version line>) and downloads the artifact of a build with a SHA-256 check (versionserver:artifact:<build>). All routes allow only read-only GET requests.",
+    "通用版本服务器基地址：承载版本目录 XML、构建元信息与只读构件下载接口": "Base address of the general version server. It serves the version catalog in XML, the metadata of builds and the read-only interface for the download of artifacts",
+    "版本服务器全局 XML 版本索引目录（无参只读探活路由）": "The global version catalog of the version server, in XML (a read-only route without parameters, which serves to probe whether the server answers)",
+    "指定版本线的 XML 版本索引目录": "The version catalog of the given version line, in XML",
+    "单个构建的元数据与校验摘要（build、version、xml、artifact_url、size_bytes、sha256、estimated_install_seconds）": "The metadata of one build, with the digest for the check (build, version, xml, artifact_url, size_bytes, sha256, estimated_install_seconds)",
+    "只读下载构件镜像或版本包字节内容，投射按 sha256 与 size_bytes 核验": "Downloads the bytes of an artifact image or of a version package, read-only. The projection checks them against sha256 and size_bytes",
+    "读取版本目录 XML（key 写 index/all 或 line:<版本线>），解析为规范条目清单": "Reads the version catalog in XML and parses it into a normalized list of entries. The key is index, all or line:<version line>",
+    "读取单个构建元数据并按需拉取构件字节核验 size_bytes 与 sha256（key 写构建名）": "Reads the metadata of one build, downloads the bytes of the artifact when needed, and checks size_bytes and sha256. The key is the build name"
+  }
+}

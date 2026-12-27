@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "mindmap-format",
-  "version": "1.0.33",
+  "version": "1.0.34",
   "kind": "skill",
   "title": "脑图格式",
   "description": "按原件结构读取 KityMinder，不承担工作角色判断",
@@ -82,6 +82,11 @@
       "size": 670
     },
     {
+      "path": "tables/english.json",
+      "sha256": "6f74d71869f85e479a285ee23483bd34374ab6940e502bbce9cbbeb06dcd42f9",
+      "size": 1287
+    },
+    {
       "path": "tables/mindmap-search-report.schema.json",
       "sha256": "974e6f208a3dd6cba16d615855efeccd34d245e4285502ee6aff2a6bffcf4760",
       "size": 1800
@@ -128,8 +133,8 @@
     },
     {
       "path": "tools/read-mindmap.ts",
-      "sha256": "0af5ffc60a60f3cc16436253647de63caabcbc9e49592ee49fcb02eb42457733",
-      "size": 15284
+      "sha256": "bef48b9dee0cac305d4ac50ee76e1a89c83be0a868db0809773c86f61409fda3",
+      "size": 15507
     },
     {
       "path": "tools/workspace-scan.ts",

@@ -1,3 +1,4 @@
+import '../../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';

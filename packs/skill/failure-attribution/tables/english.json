@@ -1,0 +1,6 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "从设备终端会话、返回索引和日志提取语法拒绝、执行拒绝与超长标识证据，并按生成词表检查模型失败分析结论与逐字引文": "Extracts evidence from the terminal sessions of a device, the index of the returned files and the logs: syntax rejections, execution refusals and names that are too long. It also checks the conclusions of a model's failure analysis against the generated vocabulary, and checks their word-for-word quotations"
+  }
+}

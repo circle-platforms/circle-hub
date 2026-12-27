@@ -272,6 +272,7 @@ export function findSubschema(rootSchema: Record<string, unknown> | undefined, p
   return isObject(curr) ? (curr as Record<string, unknown>) : null;
 }
 
+/** The shape of a value in one line, such as {"command": "<string>", "present"?: <boolean>}. */
 export function renderShape(schema: Record<string, unknown>): string {
   if (Array.isArray(schema.enum)) {
     return schema.enum.map((v) => JSON.stringify(v)).join(' | ');
@@ -282,7 +283,9 @@ export function renderShape(schema: Record<string, unknown>): string {
   if (Array.isArray(schema.oneOf)) {
     return schema.oneOf.filter(isObject).map((s) => renderShape(s as Record<string, unknown>)).join(' | ');
   }
+  if (Object.hasOwn(schema, 'const')) return JSON.stringify(schema.const);
   const type = schema.type;
+  if (type === 'null') return 'null';
   if (type === 'string') return '"<string>"';
   if (type === 'boolean') return '<boolean>';
   if (type === 'number' || type === 'integer') return '<number>';
@@ -302,7 +305,7 @@ export function renderShape(schema: Record<string, unknown>): string {
       });
       return `{${entries.join(', ')}}`;
     }
-    return '{}';
+    return isObject(schema.additionalProperties) ? `{"<name>": ${renderShape(schema.additionalProperties)}}` : '{}';
   }
   return '<any>';
 }

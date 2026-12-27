@@ -1,76 +1,32 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { test } from 'node:test';
+import { ListTaskPacksOutput } from '../../contracts/src/tools.ts';
 import { packIdAbsenceError } from './tools.ts';
 import { toolText } from './text.ts';
-import { absentPackRefusal, uninstalledPackRefusal, withdrawnPackRefusal } from './pack-words.ts';
-import { ListTaskPacksOutput } from '../../contracts/src/tools.ts';
 
-const TRACE = 'a'.repeat(32);
+const textOf = (error: ReturnType<typeof packIdAbsenceError>): string =>
+  toolText('list_task_packs', ListTaskPacksOutput.parse({ call_result: 'error', errors: [error], packs: [], trace: 'a'.repeat(32) }));
 
-describe('list_task_packs exact pack_id absence errors', () => {
-  test('unassigned matches start_run SOURCE_NOT_PERMITTED', () => {
-    assert.deepEqual(packIdAbsenceError('local-review', 'unassigned'), {
-      code: 'SOURCE_NOT_PERMITTED',
-      message: '当前账户未获授权使用工作流“local-review”',
-      fix: '请联系管理员为该账户或所在团队分配此工作流。当前账户可用的工作流和 skill 用 list_task_packs 查看',
-      path: '/pack_id',
-    });
-    const text = toolText(
-      'list_task_packs',
-      ListTaskPacksOutput.parse({
-        call_result: 'error',
-        errors: [packIdAbsenceError('local-review', 'unassigned')],
-        packs: [],
-        trace: TRACE,
-      }),
-    );
-    assert.equal(
-      text,
-      '无权限：当前账户未获授权使用工作流“local-review”。请联系管理员为该账户或所在团队分配此工作流。当前账户可用的工作流和 skill 用 list_task_packs 查看。',
-    );
-  });
+test('a pack_id that lists nothing says why: not assigned is a missing right, everything else is absent, and each names the pack and where the usable ones are', () => {
+  for (const [absence, code, head, why] of [
+    ['unassigned', 'SOURCE_NOT_PERMITTED', 'Permission denied: ', /not assigned to this account/],
+    ['unknown', 'SOURCE_ABSENT', 'Not found: ', /no workflow or skill named/],
+    ['withdrawn', 'SOURCE_ABSENT', 'Not found: ', /was retired/],
+    ['uninstalled', 'SOURCE_ABSENT', 'Not found: ', /not installed/],
+    // An account that was disabled learns nothing about the pack.
+    ['disabled', 'SOURCE_ABSENT', 'Not found: ', /no workflow or skill named/],
+  ] as const) {
+    const error = packIdAbsenceError('local-review', absence);
+    assert.deepEqual([error.code, error.path], [code, '/pack_id'], absence);
+    assert.match(error.message, why, absence);
+    assert.match(error.message, /“local-review”/, absence);
+    assert.match(error.fix!, /list_task_packs/, absence);
+    const text = textOf(error);
+    assert.ok(text.startsWith(head) && text.includes(error.message) && text.includes(error.fix!), text);
+  }
+});
 
-  test('unknown matches absent 工作流或技能 wording', () => {
-    assert.deepEqual(packIdAbsenceError('not-a-pack', 'unknown'), {
-      code: 'SOURCE_ABSENT',
-      message: 'Hub 里没有名为“not-a-pack”的工作流或 skill',
-      fix: '请检查名称；当前账户可用的工作流和 skill 用 list_task_packs 查看',
-      path: '/pack_id',
-    });
-    const text = toolText(
-      'list_task_packs',
-      ListTaskPacksOutput.parse({
-        call_result: 'error',
-        errors: [packIdAbsenceError('not-a-pack', 'unknown')],
-        packs: [],
-        trace: TRACE,
-      }),
-    );
-    assert.equal(text, '不存在：Hub 里没有名为“not-a-pack”的工作流或 skill。请检查名称；当前账户可用的工作流和 skill 用 list_task_packs 查看。');
-  });
-
-  test('withdrawn and uninstalled stay SOURCE_ABSENT', () => {
-    assert.equal(packIdAbsenceError('x', 'withdrawn').code, 'SOURCE_ABSENT');
-    assert.match(packIdAbsenceError('x', 'withdrawn').message, /已退役/);
-    assert.doesNotMatch(packIdAbsenceError('x', 'withdrawn').message, /任务包|你/);
-    assert.equal(packIdAbsenceError('skill-a', 'uninstalled').code, 'SOURCE_ABSENT');
-    assert.match(packIdAbsenceError('skill-a', 'uninstalled').message, /没有安装 skill/);
-    assert.doesNotMatch(packIdAbsenceError('skill-a', 'uninstalled').message, /任务包|你/);
-    // Every next step says where the usable ones are listed, as start_run does; a retired version has no name to check.
-    assert.equal(packIdAbsenceError('x', 'withdrawn').fix, '当前账户可用的工作流和 skill 用 list_task_packs 查看');
-    assert.equal(packIdAbsenceError('skill-a', 'uninstalled').fix, '请联系管理员安装此 skill；当前账户可用的工作流和 skill 用 list_task_packs 查看');
-  });
-
-  test('each absence reads the same here as in the answer of the local-tools download', () => {
-    for (const [absence, refusal] of [['unknown', absentPackRefusal], ['withdrawn', withdrawnPackRefusal], ['uninstalled', uninstalledPackRefusal]] as const) {
-      const text = toolText('list_task_packs', ListTaskPacksOutput.parse({ call_result: 'error', errors: [packIdAbsenceError('skill-a', absence)], packs: [], trace: TRACE }));
-      assert.equal(text, refusal('skill-a'), absence);
-    }
-  });
-
-  test('skill kind uses skill in the unassigned fact', () => {
-    const error = packIdAbsenceError('toy-skill', 'unassigned', 'skill');
-    assert.equal(error.message, '当前账户未获授权使用 skill“toy-skill”');
-    assert.match(error.fix!, /分配此 skill/);
-  });
+test('the refusal of a skill calls it a skill', () => {
+  assert.match(packIdAbsenceError('toy-skill', 'unassigned', 'skill').message, /^The skill “toy-skill”/);
+  assert.match(packIdAbsenceError('toy', 'unassigned').message, /^The workflow “toy”/);
 });

@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 // Synthetic independent category declarations, formatted through the real Hub text renderer.
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -5,11 +6,12 @@ import { tmpdir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, test } from 'node:test';
-import { StartRunInput, StartRunOutput, UploadFileOutput, GetNodesOutput } from '../../../contracts/src/tools.ts';
-import { toolText, type TextContext } from '../../../hub/server/text.ts';
+import { StartRunInput, StartRunOutput, UploadFileOutput } from '../../../contracts/src/tools.ts';
+import { modelReferencesText, toolText } from '../../../hub/server/text.ts';
+import { NO_FIELDS, type Row } from '../lib/answer.ts';
 import type { Turn } from '../scripted-model.ts';
 import { caseNodesOf, parseMindMap } from '../gold/cases.ts';
-import { parseItemLine, parseSummary, sha256Of, summaryOfGetNodes, truncationReference, uploadIdOf, default as build } from './template-gap-metamorphic-circle.ts';
+import { countedOf, sha256Of, uploadIdOf, default as build } from './template-gap-metamorphic-circle.ts';
 import { readCategories, type MindTree } from '../gold/gap-metamorphic.ts';
 
 const CATEGORIES = readCategories(JSON.parse(readFileSync(join(import.meta.dirname, '../../../packs/workflow/template-gap/tables/template-v3.json'), 'utf8')));
@@ -29,38 +31,41 @@ function goldOf(): { gold: any; dir: string } {
 }
 interface CopyInfo { name: string; tree: MindTree; sha: string; document: number; kind: string; category?: string; ordinal?: number }
 interface Answer { count: number; missing: Set<string> }
-interface FakeOptions { clipSummaries?: boolean; mutate?: (info: CopyInfo, answer: Answer) => Answer; hide?: string; badUpload?: boolean; refuseStart?: boolean; dropRows?: boolean; dropSingleRow?: boolean; prelude?: string; corruptSummaryLength?: boolean }
+interface FakeOptions { mutate?: (info: CopyInfo, answer: Answer) => Answer; hide?: string; badUpload?: boolean; refuseStart?: boolean; dropRows?: boolean; dropSingleRow?: boolean; prelude?: string; keptInFile?: boolean }
 function truth(tree: MindTree): Answer {
   const map = parseMindMap(tree); const raw: any[] = []; const walk = (node: any) => { raw.push(node); (node.children ?? []).forEach(walk); }; walk(tree.root);
   const cases = caseNodesOf(map); const present = new Set<string>();
   for (const node of cases) for (let at: number | null = node.index; at !== null; at = map.nodes[at]!.parent) for (const id of raw[at]?.data?.__present ?? []) present.add(id);
   return { count: cases.length, missing: new Set(CATEGORIES.map(c => c.id).filter(id => !present.has(id))) };
 }
-function summaryOf(answer: Answer): string {
-  const missing = CATEGORIES.filter(c => answer.missing.has(c.id));
-  const compose = (named: boolean) => `用例 ${answer.count} 个；${missing.length ? `缺 ${missing.length} 个模板类别${named ? '' : '（只列编号）'}：${missing.map(c => named ? `${c.label}（${c.id}）` : c.id).join('、')}` : '24 个模板类别都已覆盖'}；模板类别出现 ${24 - missing.length}/24 个；用例规则：标签或标记；其中 0 个只靠标记识别（没有标签）`;
-  const named = compose(true); return named.length <= 480 ? named : compose(false);
+/** The fields of an item that judges every category of the template. */
+function fieldsOf(answer: Answer): Row {
+  return {
+    caseCount: answer.count, untagged: 0, marked_only: 0, classification_status: 'classified', scope_complete: true,
+    missing: CATEGORIES.map(c => c.id).filter(id => answer.missing.has(id)),
+    categories: CATEGORIES.map(c => ({ id: c.id, label: c.label, group: c.group, required: true, present: !answer.missing.has(c.id), count: answer.missing.has(c.id) ? 0 : 1, evidence: [] })),
+  };
 }
-function resultText(name: 'upload_file' | 'start_run' | 'get_nodes', value: Record<string, unknown>, context: TextContext = {}): string {
-  return toolText(name, value, context) + '\n供模型引用\n' + JSON.stringify(value);
+function resultText(name: 'upload_file' | 'start_run', value: Record<string, unknown>): string {
+  return `${toolText(name, value)}\n\n${modelReferencesText(value)}`;
 }
 function uploadText(sha: string): string {
   return resultText('upload_file', UploadFileOutput.parse({ call_result: 'ok', trace: '1'.repeat(32), errors: [], acceptance: 'accepted', reference: `src:${sha}`, sha256: sha, size: 0 }));
 }
-function startText(items: Array<{ id: string; label: string; summary: string; location: string; fields: Record<string, unknown> }>, run: number, record: string, token = '1'.repeat(32)): string {
-  const value = StartRunOutput.parse({ call_result: 'ok', trace: token, errors: [], record, run: { run: `run_${run.toString(36).padStart(26, '0')}`, pack: 'template-gap@1.0.0', pack_digest: sha256Of('synthetic-pack'), target_basis: [], sources: [], requirements: [], items, instructions: '合成规程', instructions_digest: sha256Of('synthetic-instructions'), started_at: '2026-01-01T00:00:00.000Z' }, result: { reference: `rec:${sha256Of(`synthetic-result-${run}`)}`, counts: { accepted: items.length, rejected: 0, quarantined: 0, pending: 0, unknown: 0 } } });
-  return resultText('start_run', value, { paging: true, record });
+function startText(items: Array<{ id: string; label: string; location: string; fields: Row }>, run: number, record: string, token: string): string {
+  const value = StartRunOutput.parse({ call_result: 'ok', trace: token, errors: [], record, run: { run: `run_${run.toString(36).padStart(26, '0')}`, pack: 'template-gap@1.0.0', pack_digest: sha256Of('synthetic-pack'), target_basis: [], sources: [], requirements: [], items: items.map(item => ({ ...item, summary: '合成摘要' })), instructions: '合成规程', instructions_digest: sha256Of('synthetic-instructions'), started_at: '2026-01-01T00:00:00.000Z' } });
+  return resultText('start_run', value);
 }
-function drive(scenario: ReturnType<typeof build>, answerText?: (file: string) => string, options: FakeOptions = {}) {
+function drive(scenario: ReturnType<typeof build>, answerFor?: (file: string) => Answer, options: FakeOptions = {}) {
   const dir = dirs[dirs.length - 1]!; const work = join(dir, 'work'); scenario.prepare?.(work);
-  const calls: { tool: string; input: Record<string, unknown> }[][] = []; const infos: CopyInfo[] = []; const accepted = new Map<string, CopyInfo>(); const full = new Map<string, string>();
-  let results: Turn['toolResults'] = []; let seq = 0; let run = 0; let rawSummaryReads = 0;
+  const calls: { tool: string; input: Record<string, unknown> }[][] = []; const infos: CopyInfo[] = []; const accepted = new Map<string, CopyInfo>();
+  let results: Turn['toolResults'] = []; let seq = 0; let run = 0;
   const trace = () => (++seq).toString(16).padStart(32, '0');
   for (let index = 0; index < 1000; index++) {
     const reply = scenario.respond(turn(index, results)) as any[];
-    if (reply.length === 1 && reply[0]?.text === '检查完成。') return { calls, rawSummaryReads, done: reply[0].text as string, names: infos.map(info => info.name), infos, checks: scenario.check([]) };
+    if (reply.length === 1 && reply[0]?.text === '检查完成。') return { calls, done: reply[0].text as string, names: infos.map(info => info.name), infos, checks: scenario.check([]) };
     const tools = reply.filter(call => typeof call.tool === 'string') as { tool: string; input: Record<string, unknown> }[];
-    if (!tools.length) return { calls, rawSummaryReads, done: String(reply[0]?.text ?? ''), names: infos.map(info => info.name), infos, checks: scenario.check([]) };
+    if (!tools.length) return { calls, done: String(reply[0]?.text ?? ''), names: infos.map(info => info.name), infos, checks: scenario.check([]) };
     calls.push(tools); results = [];
     for (const call of tools) {
       const token = trace(); let text: string; let isError = false;
@@ -80,22 +85,14 @@ function drive(scenario: ReturnType<typeof build>, answerText?: (file: string) =
           isError = true; text = resultText('start_run', { call_result: 'error', trace: token, errors: [{ code: 'SUBMISSION_SCHEMA_VIOLATION', message: '合成拒绝', fix: '核对输入' }] });
         } else {
           const record = `rec:${sha256Of(`synthetic-run-${++run}`)}`;
-          const items = copies.filter((copy): copy is CopyInfo => !!copy).reverse().map((info, at) => {
-            let answer = truth(info.tree); if (options.hide) answer.missing.add(options.hide); if (options.mutate) answer = options.mutate(info, answer);
-            const summary = answerText?.(info.name) ?? summaryOf(answer); full.set(`${record}#/items/${at}/summary`, summary);
-            return { id: uploadIdOf(info.sha), label: String(info.tree.root.data.text), summary: options.clipSummaries ? `${summary.slice(0, 30)}…（共 ${summary.length} 个字符，全文 ${record}#/items/${at}）` : summary, location: `src:${info.sha}`, fields: {} };
+          const items = copies.filter((copy): copy is CopyInfo => !!copy).reverse().map((info) => {
+            let answer = answerFor?.(info.name) ?? truth(info.tree); if (options.hide) answer.missing.add(options.hide); if (options.mutate) answer = options.mutate(info, answer);
+            return { id: uploadIdOf(info.sha), label: String(info.tree.root.data.text), location: `src:${info.sha}`, fields: fieldsOf(answer) };
           });
           text = startText(options.dropRows ? [] : options.dropSingleRow && copies.some(c=>c?.kind==='c') ? items.filter(item=>item.id!==uploadIdOf(copies.find(c=>c?.kind==='c' && c.document===0)!.sha)) : items, run, record, token);
         }
-      } else {
-        assert.equal(call.tool, 'mcp__hub__get_nodes'); const reference = String(call.input.reference); const summary = full.get(reference);
-        if (summary === undefined) { isError = true; text = resultText('get_nodes', { call_result: 'error', trace: token, errors: [{ code: 'SOURCE_UNAVAILABLE', message: '对你不可用' }] }); }
-        else {
-          text = resultText('get_nodes', GetNodesOutput.parse({ call_result: 'ok', trace: token, errors: [], content: { reference, read_tier: 'model_readable', readable: true, text: JSON.stringify(summary) } }), { paging: true });
-          if (options.corruptSummaryLength) text = `内容 ${reference}：模型可读\n原文（1 个字符）：\n${summary}\n追踪 ${token}`;
-        }
-      }
-      if (call.tool === 'mcp__hub__get_nodes' && !isError && text.split('\n').some(line=>line.startsWith('用例 '))) rawSummaryReads++;
+        if (options.keptInFile) text = 'The output is in /large/output.txt';
+      } else assert.fail(`${call.tool} is no part of this scenario`);
       results.push({ id: `tool-${seq}`, text: (options.prelude ?? '') + text, isError });
     }
     if (tools.every(call => call.tool === 'mcp__hub__upload_file')) results.reverse();
@@ -103,50 +100,17 @@ function drive(scenario: ReturnType<typeof build>, answerText?: (file: string) =
   throw new Error('synthetic scenario did not finish');
 }
 
-test('parseItemLine splits on the last non-position part; a title may contain the separator', () => {
-  const plain = parseItemLine('upload-0123456789ab | 甲用例 | 位置 /组 | 用例 1 个；缺 2 个模板类别（只列编号）：functional、negative');
-  assert.equal(plain?.item, 'upload-0123456789ab');
-  assert.equal(plain?.summary, '用例 1 个；缺 2 个模板类别（只列编号）：functional、negative');
-  const withBar = parseItemLine('upload-0123456789ab | 标题 | 里 | 位置 /x | 用例 1 个；24 个模板类别都已覆盖');
-  assert.ok(withBar !== null && withBar.summary.startsWith('用例 1 个'));
-  assert.equal(parseItemLine('run_1 | 不是条目 | 位置 /x | y'), null);
-});
-
-test('parseSummary reads the count, the id-only list and the covered form', () => {
-  const list = parseSummary('用例 3 个；缺 2 个模板类别（只列编号）：functional、negative；模板类别出现 22/24', CATEGORIES);
-  assert.equal(list.caseCount, 3);
-  assert.deepEqual([...list.missing].sort(), ['functional', 'negative']);
-  const named = parseSummary('用例 2 个；缺 1 个模板类别：Functional（functional）；模板类别出现 23/24', CATEGORIES);
-  assert.deepEqual([...named.missing], ['functional']);
-  const covered = parseSummary('用例 2 个；24 个模板类别都已覆盖；用例规则：标签或标记', CATEGORIES);
-  assert.equal(covered.missing.size, 0);
-  assert.equal(parseSummary('用例 2 个；模板类别没有缺失（3 个声明跳过）', CATEGORIES).missing.size, 0);
-});
-
-test('truncationReference and summaryOfGetNodes', () => {
-  const ref = `rec:${'a'.repeat(64)}#/items/0`;
-  assert.equal(truncationReference(`用例 2 个…（共 480 个字符，全文 ${ref}）`), ref);
-  assert.equal(truncationReference('用例 2 个；24 个模板类别都已覆盖'), null);
-  const summary = '用例 2 个；24 个模板类别都已覆盖';
-  const text = `内容 ${ref}/summary：模型可读\n原文（1 行）：\n${summary}\n追踪 synthetic`;
-  assert.equal(summaryOfGetNodes(text, `${ref}/summary`), summary);
-  assert.equal(summaryOfGetNodes(JSON.stringify(text), `${ref}/summary`), summary);
-  assert.equal(summaryOfGetNodes('别的形状'), null);
-});
-
-test('full summary accepts only recognized client preludes and checks declared UTF-16 character counts', () => {
-  const reference = `rec:${'a'.repeat(64)}#/items/0/summary`;
-  const summary = '用例 2 个；24 个模板类别都已覆盖；合成😀';
-  for (const prefix of ['', '\n', 'Hook allowed this call.\n\n']) {
-    const text = `${prefix}内容 ${reference}：模型可读\n原文（${summary.length} 个字符）：\n${summary}\n追踪 ${'1'.repeat(32)}`;
-    assert.equal(summaryOfGetNodes(text, reference), summary);
-    assert.equal(summaryOfGetNodes(JSON.stringify(text), reference), summary);
-    assert.equal(summaryOfGetNodes(text.replace(`（${summary.length} 个字符）`, `（${summary.length + 1} 个字符）`), reference), null);
-    assert.equal(summaryOfGetNodes(text.replace('模型可读', '只保留')), null);
-  }
-  for (const prefix of ['Unrecognized prelude\n', 'Hook allowed this call.\nUnrecognized prelude\n', 'Hook allowed this call. extra\n']) {
-    assert.equal(summaryOfGetNodes(`${prefix}内容 ${reference}：模型可读\n原文（${summary.length} 个字符）：\n${summary}\n追踪 synthetic`, reference), null);
-  }
+test('an item is counted only when it judges every category, once and without contradiction', () => {
+  const missing = new Set(['security', 'negative']), fields = fieldsOf({ count: 3, missing });
+  const counted = (changes: Row = {}) => countedOf({ fields: { ...fields, ...changes } }, CATEGORIES);
+  assert.deepEqual([counted()?.caseCount, counted()?.missing], [3, missing]);
+  assert.equal(counted({ untagged: 1 })?.counts === counted()?.counts, false, 'a node that is no case counts too');
+  const rows = fields.categories as Row[];
+  for (const changes of [
+    { caseCount: '3' }, { caseCount: undefined }, { classification_status: 'unclassified', missing: [] }, { scope_complete: false }, { missing: ['security'] }, { missing: ['security', 'negative', 'not_in_table'] },
+    { categories: rows.slice(1) }, { categories: [...rows.slice(1), { ...rows[1], id: 'not_in_table' }] }, { categories: undefined },
+  ]) assert.equal(counted(changes), null, JSON.stringify(changes).slice(0, 200));
+  assert.equal(countedOf(undefined, CATEGORIES), null);
 });
 
 test('the scenario walks the three phases with batch-bounded replies', () => {
@@ -157,23 +121,12 @@ test('the scenario walks the three phases with batch-bounded replies', () => {
   assert.deepEqual(counts, { a: 2, b: 2, c: 4, d: 6, e: 6, f: 4 });
 });
 
-test('hook-prefixed real-shaped results complete all phases and full-summary reads', () => {
+test('what the client writes before an answer does not matter, and an answer it kept in a file is unknown with that reason', () => {
   const { gold } = goldOf(); gold.batch = 4;
-  const result = drive(build(gold), undefined, { clipSummaries: true, prelude: 'Hook allowed this call.\n\n' });
-  assert.ok(result.rawSummaryReads >= 4);
-  assert.equal(result.done, '检查完成。');
-  assert.ok(result.checks.every(check => check.ok), JSON.stringify(result.checks.filter(check => !check.ok)));
-});
-
-test('a wrong summary character count names the missing full text and reference-based recovery', () => {
-  const { gold } = goldOf(); gold.batch = 4;
-  const scenario = build(gold);
-  const result = drive(scenario, undefined, { clipSummaries: true, prelude: 'Hook allowed this call.\n\n', corruptSummaryLength: true });
-  assert.ok(result.rawSummaryReads >= 4);
-  assert.ok(result.checks.some(check => !check.ok));
-  const report = JSON.stringify(scenario.sections);
-  assert.match(report, /缺少与原文声明 1 个字符一致的完整摘要（实际 \d+ 个字符）/);
-  assert.match(report, /下一步.*rec:[a-f0-9]{64}#\/items\/\d+\/summary.*mcp__hub__get_nodes 重读/);
+  assert.deepEqual(drive(build(gold), undefined, { prelude: 'Hook allowed this call.\n\n' }).checks.filter(check => !check.ok), []);
+  const kept = build(goldOf().gold), result = drive(kept, undefined, { keptInFile: true });
+  assert.equal(result.checks.find(check => check.name.endsWith('副本回答完整'))?.ok, false);
+  assert.ok(JSON.stringify(kept.sections).includes(NO_FIELDS));
 });
 test('a refused start records the batch as unknown, and the scenario still finishes', () => {
   const { gold } = goldOf(); const scenario = build(gold); const result = drive(scenario, undefined, { refuseStart: true });
@@ -268,15 +221,11 @@ test('review 1: start_run uses the actual strict reference binding contract', as
   assert.fail('no start_run call');
 });
 
-test('review 2: real Hub item rows include a dash, title separators and a final location column', () => {
-  assert.deepEqual(parseItemLine('- upload-0123456789ab | 合成 | 标题 | 用例 2 个；24 个模板类别都已覆盖 | 位置 src:synthetic'), { item: 'upload-0123456789ab', summary: '用例 2 个；24 个模板类别都已覆盖' });
-});
-
 test('review 3: every mixed-document run has distinct root ids with a batch of four', async () => {
   const { outerCaseNodes } = await import('../gold/gap-metamorphic.ts');
   const { gold, dir } = goldOf(); (gold as { batch: number }).batch = 4;
   const scenario = build(gold as never);
-  const result = drive(scenario, file => `用例 ${outerCaseNodes(JSON.parse(readFileSync(join(dir, 'work', file), 'utf8'))).length} 个；24 个模板类别都已覆盖`);
+  const result = drive(scenario, file => ({ count: outerCaseNodes(JSON.parse(readFileSync(join(dir, 'work', file), 'utf8'))).length, missing: new Set() }));
   const shas = new Map<string, string>();
   for (const batch of result.calls) {
     for (const call of batch) if (call.tool === 'mcp__hub__upload_file') { const bytes = readFileSync(join(dir, 'work', String(call.input.file_path)), 'utf8'); shas.set(sha256Of(bytes), String(JSON.parse(bytes).root.data.id)); }
@@ -287,43 +236,6 @@ test('review 3: every mixed-document run has distinct root ids with a batch of f
   }
 });
 
-test('review 5: clip references exclude the closing full-width parenthesis', () => {
-  const reference = `rec:${'a'.repeat(64)}#/items/12`;
-  assert.equal(truncationReference(`用例 1 个；缺 21 个模板类别：功能…（共 480 个字符，全文 ${reference}）`), reference);
-});
-
-test('review 6: every clipped answer is consumed before the next full-summary read', () => {
-  const { gold, dir } = goldOf(); (gold as { batch: number }).batch = 4;
-  const scenario = build(gold as never); scenario.prepare?.(join(dir, 'work'));
-  const uploads = scenario.respond(turn(0)) as Array<{ tool: string; input: Record<string, unknown> }>;
-  const shas = uploads.map(call => sha256Of(readFileSync(join(dir, 'work', String(call.input.file_path)))));
-  const full = new Map<string, string>();
-  const start = scenario.respond(turn(1, shas.map((sha, i) => ({ id: `u${i}`, text: uploadText(sha), isError: false })))) as any[];
-  assert.equal(start[0].tool, 'mcp__hub__start_run');
-  const rows = shas.map((sha, i) => {
-    const reference = `rec:${'a'.repeat(64)}#/items/${i}`;
-    full.set(`${reference}/summary`, `用例 ${2} 个；24 个模板类别都已覆盖`);
-    return { id: uploadIdOf(sha), label: '合成', summary: `用例 99 个；缺…（共 480 个字符，全文 ${reference}）`, location: `src:${sha}`, fields: {} };
-  });
-  let reply = scenario.respond(turn(2, [{ id: 'run', text: startText(rows, 1, `rec:${'a'.repeat(64)}`), isError: false }])) as any[];
-  let index = 3; let reads = 0;
-  while (reply[0]?.tool === 'mcp__hub__get_nodes') {
-    const reference = String(reply[0].input.reference); reads++;
-    reply = scenario.respond(turn(index++, [{ id: 'full', text: resultText('get_nodes', GetNodesOutput.parse({ call_result: 'ok', trace: String(index).padStart(32, '0'), errors: [], content: { reference, read_tier: 'model_readable', readable: true, text: JSON.stringify(full.get(reference)) } })), isError: false }])) as any[];
-  }
-  assert.equal(reads, 4);
-  assert.equal(scenario.check([]).find(check => check.name.endsWith('原件用例数'))?.ok, true);
-});
-
-test('review 7: full-summary reads match their reference and exclude tier, page metadata and trace', () => {
-  const reference = `rec:${'b'.repeat(64)}#/items/0/summary`;
-  const summary = '用例 2 个；24 个模板类别都已覆盖';
-  const reply = (trace: string) => `内容 ${reference}：模型可读\n原文（1 行）：\n${JSON.stringify(summary)}\n追踪 ${trace}`;
-  assert.equal(summaryOfGetNodes(reply('first'), reference), summary);
-  assert.equal(summaryOfGetNodes(reply('second'), reference), summary);
-  assert.equal(summaryOfGetNodes(reply('first'), reference.replace('/0/', '/1/')), null);
-});
-
 test('review 8: a promoted tagged group makes the deletion copy not done instead of uploading it', async () => {
   const { outerCaseNodes } = await import('../gold/gap-metamorphic.ts');
   const { gold, dir } = goldOf();
@@ -331,8 +243,7 @@ test('review 8: a promoted tagged group makes the deletion copy not done instead
   const scenario = build(gold as never);
   const result = drive(scenario, file => {
     const tree = JSON.parse(readFileSync(join(dir, 'work', file), 'utf8'));
-    const missing = tree.root.data.id === 'gap-doc1-c2' ? '缺 1 个模板类别：功能测试（functional）' : '24 个模板类别都已覆盖';
-    return `用例 ${outerCaseNodes(tree).length} 个；${missing}`;
+    return { count: outerCaseNodes(tree).length, missing: new Set(tree.root.data.id === 'gap-doc1-c2' ? ['functional'] : []) };
   });
   const roots = result.names.map(file => String(JSON.parse(readFileSync(join(dir, 'work', file), 'utf8')).root.data.id));
   assert.ok(!roots.includes('gap-doc1-d-functional'));
@@ -379,12 +290,6 @@ test('review 9: absent Hub outputs cannot pass any result-dependent check', () =
   assert.ok(!checks.some(check => check.ok && !['上传字节', '对话没有被压缩'].some(name => check.name.endsWith(name))));
   assert.equal(checks.find(check => check.name.endsWith('副本回答完整'))?.ok, false);
 });
-test('review 9: missing or malformed category output is not interpreted as complete coverage', () => {
-  assert.equal(parseSummary('用例 1 个；没有类别结果', CATEGORIES).valid, false);
-  assert.equal(parseSummary('用例 1 个；缺 2 个模板类别：功能测试（functional）', CATEGORIES).valid, false);
-  assert.equal(parseSummary('用例 1 个；缺 1 个模板类别：不存在（not_in_table）', CATEGORIES).valid, false);
-});
-
 test('review 11: reports identify a failed case by ordinal and copy hash, never node text or ids', () => {
   const { gold } = goldOf(); const scenario = build(gold);
   const result = drive(scenario, undefined, { mutate: (info, answer) => ({ ...answer, count: info.document === 0 && info.kind === 'c' && info.ordinal === 1 ? 9 : answer.count }) });
@@ -427,15 +332,6 @@ test('review 17: words and protocol code names inside a document label do not re
   const { gold } = goldOf();
   for (const document of gold.documents) { const tree = JSON.parse(readFileSync(document.file, 'utf8')); tree.root.data.text = '合成出错处理 no_case CREDENTIAL_IN_UPLOAD'; writeFileSync(document.file, JSON.stringify(tree)); }
   const result = drive(build(gold)); assert.ok(result.checks.every(check => check.ok), JSON.stringify(result.checks.filter(check => !check.ok)));
-});
-
-test('review 18: a complete id-only form is not a clip and an unrecognized clip ends with a recorded failure', () => {
-  assert.equal(truncationReference('用例 1 个；缺 1 个模板类别（只列编号）：security'), null);
-  const { gold } = goldOf(); const scenario = build(gold);
-  const result = drive(scenario, () => '用例 2 个；缺 12 个模板类别：集成测试（integration）、兼容性…（共 353 个字符）');
-  assert.match(result.done, /停止|不符/); assert.ok(result.checks.some(check => !check.ok && check.name.includes('读取格式')));
-  assert.ok(result.infos.every(info => ['a','b'].includes(info.kind)));
-  assert.match(JSON.stringify(scenario.sections), /下一步|修复/);
 });
 
 test('review 19: only documents with matching original counts enter the single-case phase', () => {
@@ -497,11 +393,6 @@ test('closure every anonymous unknown count names its own executable next action
   const text=scenario.sections?.flatMap(s=>s.lines).join('\n') ?? '';
   if('badUpload' in options)assert.match(text,/上传被拒[\s\S]*下一步[\s\S]*上传应答/);
  }
-});
-
-test('closure honest three-phase driver exercises raw summary string records', () => {
- const {gold}=goldOf();const run=drive(build(gold),undefined,{clipSummaries:true});assert.ok(run.checks.every(check=>check.ok));
- assert.ok(run.rawSummaryReads>0,'at least one complete summary uses the real raw-string record layout');
 });
 
 test('c3 every per-category not-done line names a cause-specific recovery',()=>{

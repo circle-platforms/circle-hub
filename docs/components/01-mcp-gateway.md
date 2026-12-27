@@ -27,12 +27,12 @@ Hub 的主交互面是一个标准 **Streamable HTTP MCP 服务器**（默认路
 
 | 工具名 | 读写性质 | 核心职责 | 关键入参 / 返回字段 |
 |---|---|---|---|
-| **`list_task_packs`** | 只读 | 发现当前账号有权使用的全部任务包（含 `workflow`、`skill`、已启用的 `product`、`system` 及 `member_capabilities`），以及本机需安装的 `local_tools` | 可选 `pack_id` 筛选；返回各包 `pack: "<id>@<ver>"`、`digest`、`inputs`、参数模式与公开租约占用 |
-| **`upload_file`** | 写原件 | 把本地原始字节或文件传入 Hub 内容寻址存储，仅计算并绑定 `src:<sha256>`，绝不修改原件字节；默认扫凭据与可解析性 | `filename` / `content_base64` / `media_type` 等；返回 `reference: "src:<sha256>"`、`read_tier`、解析预览 |
-| **`start_run`** | 写运行 | 锁定当前知识树根与冻结合约/输入快照，发起一次新的任务包运行（如果是无提交型的纯事实工作流，开运行即计算结果） | `pack`、`inputs`（绑定槽位 `src:`/`external`）、可选 `parameters`、`predecessor`；返回 `run_id`、冻结范围、简报、`client_token` |
-| **`get_nodes`** | 只读 | 读取锁定知识树节点（`tree:`）、运行已存结果与提交记录（`rec:`）、原文片段（`src:`）或任务包规程 `SKILL.md`；条目过多时支持分页续读 | `reference` / `pack` / 分页游标；返回节点内容与下一跳路径 |
-| **`resolve_reference`** | 只读预览 | 在提交前对某一条 `src:` / `tree:` / `rec:` 引用做**预览级**定位与原句逐字比对（附诊断标注“这是预览，不是证据”） | `run` / `text` / `expect`；返回 `resolution: resolved | ambiguous | unresolved` |
-| **`submit_result`** | 写提交 | 客户端按条目提交结构化声明；Hub 在服务端边界对全部引用和规则函数**重新计算**，给出受理回执、交付分区与终态 | `run`、`model_identity`、`items`；返回 `acceptance`、`receipt`（`rec:<sha256>`）、`partitions`、`rounds` |
+| **`list_task_packs`** | 只读 | 发现当前账号有权使用的全部工作流和 skill（`workflow`、`skill`），连同 `member_capabilities`（这个账号能用的工作流、skill、业务系统和测试环境），以及本机需安装的 `local_tools` | 可选 `pack_id` 筛选；返回各包 `pack: "<id>@<ver>"`、`digest`、`inputs`、参数模式与公开租约占用 |
+| **`upload_file`** | 写原件 | 把本地文件的原始字节传入 Hub 内容寻址存储，仅计算并绑定 `src:<sha256>`，绝不修改原件字节；能识别的格式附结构摘要 | `file_path`（文件内容的 base64；会自己发送文件的客户端在这里收本地路径，由客户端换成内容）、`name`、`media_type` 等；返回 `reference: "src:<sha256>"`、`sha256`、`size`、`media_type`、`structure` |
+| **`start_run`** | 写运行 | 锁定当前知识树根与冻结合约/输入快照，发起一次新的任务包运行（如果是无提交型的纯事实工作流，开运行即计算结果） | `pack`、`inputs`（每个槽位写 `{ "reference": "src:…" }`、`{ "external": "系统:类型:编号" }` 或 `{ "run": "run_…" }`）、可选 `parameters`、`predecessor`；返回 `run`（`run.run` 是运行编号）、冻结范围、简报、`client_token` |
+| **`get_nodes`** | 只读 | 读取锁定知识树节点（`tree:`）、运行已存结果与提交记录（`rec:`）、原文片段（`src:`）或任务包规程 `SKILL.md`；不带运行时还能按词搜索知识；条目过多时支持分页续读 | `reference` / `pack` / `paths`（可以一次写多条）/ `search`（和 `paths` 一起用时只搜这些路径）/ 分页游标；返回节点内容与下一跳路径，没有读到的路径和没有搜到的范围写在 `warnings` 里 |
+| **`resolve_reference`** | 只读预览 | 在提交前**预览**一条命令、一句引文或一条引用解析到哪里；引文逐字比对（附诊断标注“这是预览，不是证据”） | `run` 或 `root`（只给一个）、`text`（要检查的原话）、可选 `expect`（`text` 是哪一种：`command`、`quotation` 或 `reference`）；返回 `resolution`（`resolved`、`ambiguous` 或 `unresolved`）和 `references` |
+| **`submit_result`** | 写提交 | 客户端按条目提交结构化声明；Hub 在服务端边界对全部引用和规则函数**重新计算**，给出受理回执、交付分区与终态 | `run`、`model_identity`、`items`；返回 `acceptance`、`record`（`rec:<sha256>`）、`result`（其中有 `partitions`、`rounds`） |
 
 > **关键设计约束**：`resolve_reference` 返回的只是给模型参考的预览，不能拿来伪装为已校验结果；只有 `submit_result` 在 Hub 边界完整重算全部确定性函数并通过之后，才会签发不可篡改的 `rec:` 回执。
 
@@ -51,15 +51,15 @@ sequenceDiagram
 
   A->>H: list_task_packs()
   H-->>A: spec-normalize@1.2.0, runbook-compile@2.1.0, local_tools 摘要
-  A->>H: upload_file(change-spec.json)
+  A->>H: upload_file(name="change-spec.json", file_path=文件内容的 base64)
   H-->>A: src:1111...1111
-  A->>H: start_run(pack="spec-normalize", inputs={subject: "src:1111...1111"})
+  A->>H: start_run(pack="spec-normalize", inputs={subject: {reference: "src:1111...1111"}})
   H-->>A: run="run_norm_demo", items=[spec-1]
-  A->>H: resolve_reference(text="src:1111...1111/json@1/steps/0", expect="添加 HTTPS 监听")
-  H-->>A: resolved (preview)
+  A->>H: resolve_reference(run="run_norm_demo", text="添加 HTTPS 监听", expect="quotation")
+  H-->>A: resolved (preview), src:1111...1111/json@1/steps/0
   A->>H: submit_result(run="run_norm_demo", items=[...])
   H->>S: 重算规则 + 校验 quote@1
-  H-->>A: acceptance="accepted", receipt="rec:2222...2222"
+  H-->>A: acceptance="accepted", record="rec:2222...2222"
 
   A->>H: start_run(pack="runbook-compile", predecessor="run_norm_demo", ...)
   H-->>A: run="run_compile_demo", locked tree root
@@ -67,7 +67,7 @@ sequenceDiagram
   H-->>A: 命令语法、参数约束与 TLS 前置手册节点
   A->>H: submit_result(run="run_compile_demo", model_identity=..., items=[...])
   H->>S: 重算命令树、地址重绑、因果边与独立审校约束
-  H-->>A: acceptance="accepted", validation record="rec:4444...4444"
+  H-->>A: acceptance="accepted", record="rec:4444...4444"
 ```
 
 ---

@@ -19,6 +19,7 @@ import { createRequestService } from '../../requests/api.ts';
 import { extname } from 'node:path';
 import { labelOf, type PackKind } from '../../../contracts/generated/vocabulary.ts';
 import type { ProductDeclaration } from '../../../contracts/src/product.ts';
+import { PACK_ENGLISH, PackEnglish, type Catalogue } from '../../../contracts/src/sentences.ts';
 import {
   AccessError,
   ConflictError,
@@ -76,6 +77,8 @@ export interface PackRegistryOptions {
   now?: () => Date;
   /** Sandbox options for samples that exercise pack functions (requireOsIsolation). */
   sandbox?: SandboxOptions;
+  /** Runs the samples of a pack at its publication: runPublishCheck, which the test Hub wraps to run those of an unchanged pack once for all test files (hub/testing/pack-reports.ts). */
+  publishCheck?: typeof runPublishCheck;
   limits?: Partial<PackLimits>;
   /** Import policy of the static scan; default the sandbox's. */
   policy?: ImportPolicy;
@@ -86,6 +89,8 @@ export interface PackRegistryOptions {
   onError?: (error: unknown, context: string) => void;
   /** An extracted tree that did not match its digests (it was moved aside and rebuilt), for the admin log. */
   onTamper?: (event: TamperEvent) => void;
+  /** Given the English that a pack has for what its functions say (tables/english.json), when the declarations of a version are read. */
+  onEnglish?: (pack: string, sentences: Catalogue) => void;
   /** Whether a booking a compile was started under still stands; without it a booked compile counts as going on until its deadline. */
   heldLeases?: HeldLeases;
 }
@@ -119,7 +124,13 @@ export interface PackRegistry {
   activate(by: Principal, packId: string, note?: string | null): Promise<AuthorizationRecord>;
   install(by: Principal, ref: string, note?: string | null): Promise<AuthorizationRecord>;
   uninstall(by: Principal, packId: string, note?: string | null): Promise<AuthorizationRecord>;
+  /** Every installed skill, opened: its files are checked, and the handle is one to use them by. */
   installedSkills(): Promise<OpenedPack[]>;
+  /**
+   * The version each installed skill is pinned to, or that of the installed ones among `packIds`, from the installation and the publication records
+   * alone. No file of a skill is opened, so this says what is installed and nothing of its files: whoever uses a skill opens it.
+   */
+  installedVersions(packIds?: readonly string[]): Promise<PackVersionInfo[]>;
   embeddedSkill(packId: string, version: string): Promise<EmbeddedSkill | null>;
   deactivate(by: Principal, packId: string, note?: string | null): Promise<AuthorizationRecord>;
   isActive(packId: string): Promise<boolean>;
@@ -143,8 +154,14 @@ export interface PackRegistry {
   assignments(by: Principal): Promise<AssignmentInfo[]>;
   usersOf(packId: string): Promise<string[]>;
   usersOfMany?(packIds:readonly string[]):Promise<Map<string,string[]>>;
-  packsFor(userId: string): Promise<string[]>;
+  /** The packs assigned to a user, and for an administrator every workflow in use; with `packIds`, those among them, and nothing of another pack is read. */
+  packsFor(userId: string, packIds?: readonly string[]): Promise<string[]>;
+  /** Whether the user may use the pack now: a workflow by its assignment or as an administrator, a skill by its own installation. */
   canUse(userId: string, packId: string): Promise<boolean>;
+  /** Those of these packs that `canUse` answers yes for, read together. */
+  usable(userId: string, packIds: readonly string[]): Promise<Set<string>>;
+  /** The ids of the workflows in use that the user may not use. They are for a count: no version is read. */
+  unassignedWorkflows(userId: string): Promise<string[]>;
   /** Every active product pack in the version it is used in (the highest that is not withdrawn). */
   activeProducts(): Promise<ActiveProduct[]>;
   /** Permanent declarations, including withdrawn versions; only committed publications claim names. */
@@ -295,9 +312,20 @@ class Registry implements PackRegistry {
     return record;
   }
 
-  async #packIds(): Promise<string[]> {
-    const records = await allPages((cursor) => this.#records.store.list<PackVersionBody>({ kind: 'pack_version', limit: 500, cursor }));
-    return [...new Set(records.map((r) => r.body.pack))].sort();
+  /** Every id that a version, or a version of this kind, was ever stored under. The index has it: the record of a version holds its whole manifest and report. */
+  async #packIds(kind?: PackKind): Promise<string[]> {
+    return [...await this.#records.store.indexValues({ kind: 'pack_version', key: 'pack.id', ...(kind === undefined ? {} : { beside: { key: 'pack.kind', value: kind } }) })].sort();
+  }
+
+  /** The workflows that have a version in use, of these ids or of all: from the index and the decisions that publish them. No version is read. */
+  #workflowsInUse(packIds?: readonly string[]): Promise<string[]> {
+    return withReadScope(async () => {
+      const published = await Promise.all((packIds ?? await this.#packIds('workflow')).map(async (id) => [...(await this.#publications(id)).values()].map((publication) => ({ id, digest: publication.digest }))));
+      const inUse = published.flat();
+      // The kind of the version in use decides: an id whose workflow was withdrawn may name a pack of another kind since.
+      const workflows = new Set(await this.#records.store.indexValues({ kind: 'pack_version', key: 'pack.digest', values: inUse.map((version) => version.digest), beside: { key: 'pack.kind', value: 'workflow' } }));
+      return inUse.filter((version) => workflows.has(version.digest)).map((version) => version.id);
+    });
   }
 
   /** The active decision for a pack id. Selecting a version for use checks isPublished again. */
@@ -488,18 +516,20 @@ class Registry implements PackRegistry {
     return out;
   }
 
-  // Each listing has its own read scope. Parallel indexed lookups share database round trips,
-  // while the authorization service still resolves each assignment and publication.
-  async #assignedVersions(resolve: (id: string) => Promise<PackVersionInfo | null>): Promise<PackVersionInfo[]> {
+  // Each listing has its own read scope; what is asked of some ids joins the reads of its caller. Parallel indexed lookups share
+  // database round trips, while the authorization service still resolves each assignment and publication.
+  async #assignedVersions(resolve: (id: string) => Promise<PackVersionInfo | null>, packIds?: readonly string[]): Promise<PackVersionInfo[]> {
     return withReadScope(async () => {
-      const ids = await this.#records.authorizations.packsFor(WHOLE_HUB);
+      const authorizations = this.#records.authorizations;
+      const active = async (id: string): Promise<string[]> => ((await authorizations.isActive('assign', WHOLE_HUB, id)) ? [id] : []);
+      const ids = packIds === undefined ? await authorizations.packsFor(WHOLE_HUB) : (await Promise.all([...new Set(packIds)].map(active))).flat();
       const out: PackVersionInfo[] = [];
       for (let i = 0; i < ids.length; i += LIST_BATCH) {
         const infos = await Promise.all(ids.slice(i, i + LIST_BATCH).map(resolve));
         for (const info of infos) if (info) out.push(info);
       }
       return out;
-    }, { isolated: true });
+    }, { isolated: packIds === undefined });
   }
 
   async activeProducts(): Promise<ActiveProduct[]> {
@@ -625,17 +655,18 @@ class Registry implements PackRegistry {
     return this.#records.authorizations.revoke(by,{permission:'assign',subject:WHOLE_HUB,object:packId,note});
   }
 
-  async installedSkills(): Promise<OpenedPack[]> {
+  async installedVersions(packIds?: readonly string[]): Promise<PackVersionInfo[]> {
     const versions = await this.#assignedVersions(async id => {
       const decision = await this.#records.authorizations.latest('assign', WHOLE_HUB, id);
       if (!decision || decision.body.revoked || !decision.body.bound) return null;
       return this.byDigest(decision.body.bound);
-    });
+    }, packIds);
+    return versions.filter((info) => info.kind === 'skill' && !info.withdrawn);
+  }
+
+  async installedSkills(): Promise<OpenedPack[]> {
     const out: OpenedPack[] = [];
-    for (const info of versions) {
-      if (info.kind !== 'skill' || info.withdrawn) continue;
-      out.push(await this.#openVersion(info));
-    }
+    for (const info of await this.installedVersions()) out.push(await this.#openVersion(info));
     return out;
   }
 
@@ -686,23 +717,41 @@ class Registry implements PackRegistry {
     return new Map([...rows].map(([id,users])=>[id,users.filter(user=>user!==WHOLE_HUB)]));
   }
 
-  async packsFor(userId: string): Promise<string[]> {
-    const assigned = await this.#records.authorizations.packsFor(userId);
-    if (userId === WHOLE_HUB) return assigned;
+  /** An enabled administrator may use every workflow in use without an assignment (R01 R[1]). */
+  async #usesEveryWorkflow(userId: string): Promise<boolean> {
     const account = await this.#records.principals.get(userId);
-    if (account === null || account.disabled || account.deleted_at || account.role !== 'admin') return assigned;
-    const workflows = (await this.listPacks()).filter((pack) => pack.kind === 'workflow' && pack.latest !== null).map((pack) => pack.id);
-    return [...new Set([...assigned, ...workflows])].sort();
+    return account !== null && !account.disabled && !account.deleted_at && account.role === 'admin';
+  }
+
+  async packsFor(userId: string, packIds?: readonly string[]): Promise<string[]> {
+    const assigned = (await this.#records.authorizations.packsFor(userId)).filter((id) => packIds === undefined || packIds.includes(id));
+    if (userId === WHOLE_HUB || !(await this.#usesEveryWorkflow(userId))) return assigned;
+    return [...new Set([...assigned, ...(await this.#workflowsInUse(packIds))])].sort();
   }
 
   async canUse(userId: string, packId: string): Promise<boolean> {
-    const account = await this.#records.principals.get(userId);
-    if (account === null || account.disabled || account.deleted_at) return false;
-    const versions = await this.#versions(packId);
-    const kind = versions[0]?.kind ?? null;
-    if (kind === 'skill') return (await this.installedSkills()).some((p) => p.info.id === packId);
-    if (kind === 'workflow' && account.role === 'admin') return versions.some((v) => !v.withdrawn);
-    return this.#records.authorizations.canUse(userId, packId);
+    return (await this.usable(userId, [packId])).has(packId);
+  }
+
+  async usable(userId: string, packIds: readonly string[]): Promise<Set<string>> {
+    return withReadScope(async () => {
+      const account = await this.#records.principals.get(userId);
+      if (account === null || account.disabled || account.deleted_at) return new Set<string>();
+      const ids = [...new Set(packIds)];
+      const kinds = new Map(await Promise.all(ids.map(async (id) => [id, (await this.latestVersion(id))?.kind ?? null] as const)));
+      const everyWorkflow = await this.#usesEveryWorkflow(userId), assigned = new Set(await this.#records.authorizations.packsFor(userId));
+      // A skill is installed for the whole Hub and assigned to nobody: an assignment of one gives nothing.
+      const installed = new Set((await this.installedVersions(ids.filter((id) => kinds.get(id) === 'skill'))).map((info) => info.id));
+      return new Set(ids.filter((id) => (kinds.get(id) === 'skill' ? installed.has(id) : assigned.has(id) || everyWorkflow && kinds.get(id) === 'workflow')));
+    });
+  }
+
+  async unassignedWorkflows(userId: string): Promise<string[]> {
+    return withReadScope(async () => {
+      if (await this.#usesEveryWorkflow(userId)) return [];
+      const assigned = new Set(await this.#records.authorizations.packsFor(userId));
+      return (await this.#workflowsInUse()).filter((id) => !assigned.has(id));
+    });
   }
 
   // ---------------------------------------------------------------- reading published versions
@@ -732,8 +781,22 @@ class Registry implements PackRegistry {
       try { this.#options.onError?.(refusal, 'packs.out_of_date'); } catch { /* the log must not change the answer */ }
       throw refusal;
     }
+    // The English first: a call that finds the declarations in the cache has their sentences in English too.
+    await this.#readEnglish(record.body);
     this.#declarationCache.set(digest, declarations);
     return declarations;
+  }
+
+  /** The English of a version's sentences is for showing: a version whose table cannot be read is used as it is, and its sentences stay Chinese. */
+  async #readEnglish(version: PackVersionBody): Promise<void> {
+    const entry = this.#options.onEnglish === undefined ? undefined : version.manifest.files.find((file) => file.path === PACK_ENGLISH);
+    if (entry === undefined) return;
+    try {
+      const bytes = await this.#records.objects.get(entry.sha256);
+      if (bytes !== null) this.#options.onEnglish!(version.pack, PackEnglish.parse(JSON.parse(new TextDecoder().decode(bytes))).sentences);
+    } catch (error) {
+      try { this.#options.onError?.(error, 'packs.english'); } catch { /* the log must not change the answer */ }
+    }
   }
 
   async #extraction(record: StoredRecord<PackVersionBody>): Promise<Extraction> {
@@ -846,7 +909,7 @@ class Registry implements PackRegistry {
       let staged: StagedTree | null = null;
       try {
         if (needsSandbox(pack)) staged = await this.#extractor.stage(digest, read.pack.manifestBytes, read.pack.files.map((f) => ({ path: f.path, bytes: f.bytes })));
-        const report = await runPublishCheck({ pack, packDir: staged?.directory ?? null, sandbox: this.#options.sandbox, onError: this.#options.onError });
+        const report = await (this.#options.publishCheck ?? runPublishCheck)({ pack, packDir: staged?.directory ?? null, sandbox: this.#options.sandbox, onError: this.#options.onError });
         report.warnings.unshift(...pack.warnings);
         const refusals = refusalsOf(report, pack);
         if (refusals.length > 0) return refuse(refusals, report);

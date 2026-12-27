@@ -14,13 +14,12 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { activeScope, type Schedule } from '../../../packs/workflow/case-compile/functions/compile-schedule.ts';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { sha256Hex } from '../../../hub/records/api.ts';
 import { goodData } from '../../../packs/workflow/case-compile/functions/test-support.ts';
 import { attachRecompositionFields } from '../../../packs/workflow/case-compile/testing/recompose-hub-helper.ts';
 import { assertStepName, commandOf, stageOf, taskOf } from '../../../packs/workflow/case-compile/testing/step-names.ts';
-import { GOOD_EXPECTED, GOOD_STEP, SPEC_PAGE, mindmapOf, waitUntil, type CaseSpec, type CompileBed, type Submission } from './compile.ts';
+import { GOOD_EXPECTED, GOOD_STEP, SPEC_PAGE, mindmapOf, sleep, waitUntil, type CaseSpec, type CompileBed, type Submission } from './compile.ts';
 
 /** A case that the devices fail: the one at `at` (from 0) of batch `batch` (from 1), the first `rounds` times it runs in this launch, or after it passed `passes` times. */
 export interface CasePlace { scope?: number; batch: number; at: number }
@@ -51,6 +50,12 @@ export interface FlowOptions {
   /** With refuseLoginAtMerge: that device takes logins again before the plans go in for this time after the refusal. */
   loginBackAtResubmission?: number;
   judge?: 'plumb' | 'model';
+  /** The user names no specification, and the workflow looks for them: what the subagent picks from the list. */
+  picks?: string[];
+  /** The user names this specification, whose requirement the mind map does not name. */
+  names?: string;
+  /** The user wants to begin anew, in the words of the argument. */
+  previous?: string;
   /** Omit to exercise the client's default. Legacy batch stories name their own width. */
   width?: number;
   /** Start with the records that an earlier version's scheduled opener would have created. */
@@ -123,18 +128,15 @@ export interface FlowRun {
   cited: string[];
 }
 
-/**
- * Every command of the flow starts a Node process, most of them one that starts others, and each loads the pack's tools afresh: the
- * story's whole flow runs 148 commands. Node's compile cache keeps what it made of a module for the next process (215 ms for a start
- * without it, 133 ms with it, measured 2026-12-19). One folder for every story of the machine: a module is cached by its content.
- */
-const COMPILE_CACHE = process.env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'circle-hub-story-compile-cache');
 /** `STORY_TIMINGS=<file>`: one JSON line per command of the flow (its label, its tool, its milliseconds) and one for the flow with the cases of each run, less those that failed, to see where a slow story spends its time. */
 const TIMINGS = process.env.STORY_TIMINGS;
 const WITHOUT_INTERVAL = 'no widget health interval pool-a';
 const SAID = (id: string): string => 'synthetic interval was not applied on pool-a ' + id;
-/** What the devices say where the component runs and the interval does not take effect, in the form of the logs of 2026-12-25: the words of a step name what is to be seen, and what a check searched stands under it. */
-const FAILS_IN_FORCE = (id: string, step: string, expected: string): string => ['#######   step2: 配置间隔，组件应在运行：synthetic component is running', `widget-seat - sends command in config: ${step}`, `#### Fail Num 1: fail to find ${expected} in : `, step, 'synthetic component is running', SAID(id), 'DEMO(config)#',
+/**
+ * What the devices say where the component runs and the interval does not take effect, in the form of the logs of 2026-12-25: the words of a step name what is to be seen, and what a check searched stands under it. That the component runs stands in another output than the one that the
+ * failed check read, for what failed does not show the function at work.
+ */
+const RUNS = 'synthetic component is running', FAILS_IN_FORCE = (id: string, step: string, expected: string): string => [`#######   step2: 配置间隔，组件应在运行：${RUNS}`, `widget-seat - sends command in config: ${step}`, RUNS, `#### Fail Num 1: fail to find ${expected} in : `, step, SAID(id), 'DEMO(config)#',
   '################# The failed check point num:   1   ####', `#### Fail Num 1: fail to find: ${expected}`].map((line) => `2026-12-25 08:00:01 ${line}`).join('\n');
 /** The sentence of the synthetic specification that a recomposer cites for a case the specification excludes. */
 const SPEC_UNSUPPORTED = '不支持 telnet 协议。';
@@ -242,6 +244,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     return id;
   };
   if (specified) writeFileSync(join(folder, 'spec.json'), JSON.stringify([{ file: SPEC_PAGE.file, requirement: SPEC_PAGE.requirement, spec_quote: SPEC_PAGE.header, subject_quote: '合成需求 ' + SPEC_PAGE.requirement }]));
+  if (options.names !== undefined) writeFileSync(join(folder, 'spec.json'), JSON.stringify([{ file: options.names }]));
   /** The cases the specification says are unsupported: the devices refuse them in every round. */
   const refusedByDevice = (): Set<string> => new Set((options.unsupported ?? []).flatMap(place => idOf(place) ?? []));
   const chooseFailing = (): void => {
@@ -288,13 +291,23 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     table.delete(label);
   }
   const failures = new Map<AgentFailure, number>();
-  const env: NodeJS.ProcessEnv = { ...process.env, TZ: 'UTC', NODE_COMPILE_CACHE: COMPILE_CACHE };
+  const env: NodeJS.ProcessEnv = { ...process.env, TZ: 'UTC' };
   delete env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS;
   if (options.width !== undefined) env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = String(options.width);
   let analysing = 0, mostAnalysing = 0, resubmissions = 0, drafts = 0;
   let roots: FlowRun['roots'], revising: Promise<NonNullable<FlowRun['roots']>> | undefined;
   // The pause before the flow hands plans in again is minutes long; a story waits a second of it.
   const expand = (command: string): string => command.replace(/ --after-sec \d+/, ' --after-sec 1').replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token);
+  /**
+   * The tool that waits for the devices reads the jobs of the run, pauses a second where none has ended, and reads them again. The devices of a story have ended after a fraction of that, so the tool is started when they
+   * have: a compile of four rounds paused five seconds for nothing. A job that does not come, or does not end, is left to the tool after the second it would have paused. step-12-flow-on-devices has devices that are still at work.
+   */
+  const endsSoon = async (run: string): Promise<void> => {
+    for (const until = Date.now() + 1_000; Date.now() < until; await sleep(25)) {
+      const jobs = await bed.jobs(run).catch(() => []);
+      if (jobs.length > 0 && jobs.every((job) => job.ended !== null)) return;
+    }
+  };
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<{ code: number; output: string }> => {
     chooseFailing();
     const label = opts.label ?? '', ran = commandOf(command);
@@ -315,7 +328,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       commands.push({ label, ran, code: 70 });
       return { code: 70, output: 'Synthetic client interruption' };
     }
-    const began = Date.now();
+    const began = Date.now(), awaited = /\/tools\/download-returns\.ts['"]? .*--run ['"]?(run_\w+)/.exec(command)?.[1];
+    if (awaited !== undefined && !bed.gateway.behaviour.working) await endsSoon(awaited);
     return new Promise((done) => {
       // a process group of its own: at its limit the command ends with the tools it started
       const child = spawn('/bin/sh', ['-c', 'exec 2>&1\n' + expand(command) + '\n'], { cwd: folder, stdio: ['ignore', 'pipe', 'ignore'], env, detached: true });
@@ -472,7 +486,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       }
       if (options.defect?.[autoid] !== undefined) {
         const line = (n: number) => ({ excerpt: 'log', from_line: n, to_line: n }), spec = options.cases.find((one) => one.autoid === autoid);
-        return { judged: '设备没有让间隔生效（模型的判断，未经确认）', cause: '间隔写进去以后没有生效', root_cause: '设备收下了合成的间隔，但没有生效。', remedy: '按作者写的步骤再执行一次', attribution: 'target_side', evidence: line(at + 1), defect_candidate: { repro: '配置合成的间隔后查看组件。', expected: spec?.expected ?? GOOD_EXPECTED, actual: line(at + 1), in_force: line(at) } };
+        return { judged: '设备没有让间隔生效（模型的判断，未经确认）', cause: '间隔写进去以后没有生效', root_cause: '设备收下了合成的间隔，但没有生效。', remedy: '按作者写的步骤再执行一次', attribution: 'target_side', evidence: line(at + 1), defect_candidate: { repro: '配置合成的间隔后查看组件。', expected: spec?.expected ?? GOOD_EXPECTED, actual: line(at + 1), in_force: line(readFileSync(newest, 'utf8').split('\n').findIndex((one) => one.slice(20) === RUNS) + 1) } };
       }
       const refused = refusedByDevice().has(autoid);
       if (options.fail?.some(one => one.rejected !== undefined && idOf(one) === autoid)) return {
@@ -492,6 +506,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   };
 
   const agent = async (prompt: string, opts: { agentType?: string; label?: string; model?: string; maxDurationMs?: number } = {}): Promise<unknown> => {
+    if (opts.agentType === 'case-compile:specification-finder') return { paths: options.picks ?? [] };
     const label = taskOf(opts.label ?? '');
     agents.push(label);
     agentCalls.push({ label, ...(opts.model === undefined ? {} : { model: opts.model }), ...(opts.maxDurationMs === undefined ? {} : { maxDurationMs: opts.maxDurationMs }) });
@@ -504,7 +519,9 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', readFileSync(join(skill, 'workflows', 'compile-flow.js'), 'utf8').replace(/^export const meta = /, 'const meta = '));
   const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true,
     judge: options.judge ?? 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}),
-    ...(specified ? { spec: 'spec.json' } : {}),
+    // A story that is not about specifications does not look for them.
+    ...(options.previous === undefined ? {} : { previous: options.previous }),
+    ...(specified || options.names !== undefined ? { spec: 'spec.json' } : options.picks === undefined ? { spec: 'none' } : {}),
     ...(options.keepBooking ? { keep_booking: true } : {}), ...(options.stop ? { stop: true } : {}),
   };
   if (options.legacyScopes) {

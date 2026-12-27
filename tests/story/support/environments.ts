@@ -114,9 +114,9 @@ export function toldOf(answer: Answer<Outputs['start_run']>): Told {
 /** What a refusal must say to a member who has no right to use a test environment: no permission, ask the administrator to assign it. */
 export const asksTheAdministrator = (told: Told): Record<string, boolean> => ({
   '回答是拒绝': told.isError,
-  '回答以「无权限」开头': told.text.startsWith('无权限'),
-  '写明要找管理员': told.said.includes('管理员'),
-  '写明要的是分配': told.said.includes('分配'),
+  '回答以「无权限」开头': told.text.startsWith('Permission denied'),
+  '写明要找管理员': told.said.includes('administrator'),
+  '写明要的是分配': told.said.includes('assign'),
 });
 
 /**
@@ -126,7 +126,7 @@ export const asksTheAdministrator = (told: Told): Record<string, boolean> => ({
 export function namesOwnCompile(told: Told, compile: Booked): Record<string, boolean> {
   return {
     [`写明占用它的是他自己的哪一次编译（${compile.booking}）`]: compile.booking !== null && told.said.includes(compile.booking),
-    '写明那是他自己的': /自己|你的|你已|你正在/.test(told.said),
+    '写明那是他自己的': /your own|you already/.test(told.said),
   };
 }
 
@@ -153,11 +153,11 @@ export function statesHoldingTime(text: string, started: Date, now: Date): boole
   const days = Math.floor(hours / 24);
   // The whole length in each unit, and the part left over after the larger unit: 26 小时 45 分钟 is also 1 天 2 小时 45 分钟.
   const lengths: Array<[number, string]> = [];
-  if (days > 0) lengths.push([days, '天']);
-  if (hours > 0) lengths.push([hours, '小时']);
-  if (days > 0 && hours % 24 > 0) lengths.push([hours % 24, '小时']);
-  if (minutes > 0) lengths.push([minutes, '分钟|分']);
-  if (hours > 0 && minutes % 60 > 0) lengths.push([minutes % 60, '分钟|分']);
+  if (days > 0) lengths.push([days, '天|days?']);
+  if (hours > 0) lengths.push([hours, '小时|hours?']);
+  if (days > 0 && hours % 24 > 0) lengths.push([hours % 24, '小时|hours?']);
+  if (minutes > 0) lengths.push([minutes, '分钟|分|minutes?']);
+  if (hours > 0 && minutes % 60 > 0) lengths.push([minutes % 60, '分钟|分|minutes?']);
   return lengths.some(([count, unit]) => new RegExp('(?<!\\d)' + count + '\\s*(?:' + unit + ')').test(text));
 }
 

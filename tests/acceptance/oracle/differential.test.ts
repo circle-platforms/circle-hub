@@ -557,7 +557,10 @@ test('random submissions and the revised fixed branches agree with the independe
   const run = await start(ITEMS);
   const judge = { session: 'sess-judge', model: 'beta@2', model_identity: { model_id: 'synthetic-oracle-beta', model_family_id: 'synthetic-oracle-family-beta' } };
   // Each randomized comparison starts from its own frozen run and explicitly zero charged counters.
-  const plans = Array.from({ length: 48 }, (_, index) => randomPlan(SEED + index, 0, ITEMS, judge, null));
+  // A hand-in starts one child for each check, however many cases it has: ten hand-ins of sixteen cases compare as many cases as forty
+  // of four. Hardly any of those has another overall verdict than error, so eight more have a single case each.
+  const many = Array.from({ length: 16 }, (_, index) => ({ id: `i${index + 1}`, negative: index % 2 === 1 }));
+  const plans = Array.from({ length: 18 }, (_, index) => randomPlan(SEED + index, 0, index < 10 ? many : many.slice(index % 2, index % 2 + 1), judge, null));
   for (const plan of plans) await agree(plan,await start(plan.items));
 
   // Independence against a predecessor whose accepted submission names the author.

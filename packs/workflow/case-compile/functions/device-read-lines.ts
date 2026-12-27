@@ -1,5 +1,4 @@
 import { dirname, relative, resolve } from 'node:path';
-import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
 
 export const READS_DIRECTORY = 'device-reads';
 export const HOST_READS_DIRECTORY = 'host-reads';
@@ -13,7 +12,7 @@ export const HOST_LINE = 'uname -sr; ss -tlnp | tr -s " " ; ip route; ip -6 rout
 /**
  * The Python of a host: what python3 is, and the packages beside the standard library that a script of a plan may import, one line of names with their
  * versions for each folder (77 packages in 1,336 characters on one host, where their paths take 4,388). Python can change a host and is not run: the link of
- * python3 names its version. The Hub takes no backslash inside quotes and wants a blank behind a closing quote, and an executor may stop at 400 characters.
+ * python3 names its version. The Hub wants a blank behind a closing quote, and an executor may stop at 400 characters.
  */
 export const HOST_PACKAGES_LINE = [
   'find /usr/bin /usr/local/bin -name python3 -ls; find /usr/lib /usr/lib64 /usr/local/lib -maxdepth 3 -path "*/python3*" -name "*-info" | sort |',
@@ -46,26 +45,23 @@ export function readableLines(brief: string, prefixes: readonly string[], limit 
   return found;
 }
 
-/**
- * What keeps the Hub from reading a line as words: null for a line it takes, by the function it takes a line with (hub/dispatch/read-line.ts). Its own refusal lists the ways a line
- * can fail and not a backslash inside quotes, to which one writer lost 4 of 23 reads, the same line twice.
- */
+/** Mirror the whole words accepted by hub/dispatch/read-line.ts, after the read-only shell check. */
 export function wordsProblem(line: string): string | null {
-  if (commandTokens(line) !== null) return null;
+  let words = 0;
   const at = (index: number): string => `character ${index + 1}, in ${JSON.stringify(line.slice(Math.max(0, index - 12), index + 8))},`;
   for (let i = 0; i < line.length;) {
     if (line[i] === ' ') { i++; continue; }
+    words++;
     const quote = line[i] === '"' || line[i] === "'" ? line[i]! : null, from = i;
     if (quote === null) { while (i < line.length && line[i] !== ' ') i++; continue; }
     for (i++; i < line.length && line[i] !== quote; i++) {
-      if (line[i] !== '\\') continue;
-      if (line[i + 1] !== quote && line[i + 1] !== '\\') return `${at(i)} is a backslash inside quotes, where the Hub takes one only before ${quote} or another backslash. grep -E "a|b" needs none, and neither does [.] for a plain dot`;
-      i++;
+      if (quote === '"' && line[i] === '\\') i++;
     }
     if (i >= line.length) return `${at(from)} opens a quote that is not closed. To the Hub a quote opens at the start of a word only: -d " " is read as it is meant, and -d" " is not`;
     if (++i < line.length && line[i] !== ' ') return `${at(i)} stands right behind a closing quote, where the Hub wants a blank`;
   }
-  return `the Hub takes at most 2000 characters and 320 words, and this line has ${line.length} characters and ${line.trim().split(/ +/).length} words`;
+  if (words > 0 && words <= 320 && line.length <= 2000) return null;
+  return `the Hub takes at most 2000 characters and 320 words, and this line has ${line.length} characters and ${words} words`;
 }
 
 export function readFileName(line: string): string {

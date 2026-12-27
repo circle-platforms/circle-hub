@@ -6,6 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { after, before, describe, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { sharedValidator } from '../testing/shared-validator.ts';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
@@ -263,7 +264,7 @@ describe('the MCP standard authorization', () => {
   test('the SDK client registers, the browser signs in and approves, and the client calls tools with the token it got', async () => {
     const user = await member();
     const provider = new ScriptedProvider();
-    const first = new Client({ name: 'scripted-circle', version: '1.0.0' });
+    const first = new Client({ name: 'scripted-circle', version: '1.0.0' }, sharedValidator);
     await assert.rejects(first.connect(new StreamableHTTPClientTransport(new URL(server.mcpUrl), { authProvider: provider })), UnauthorizedError);
     assert.ok(provider.information?.client_id.startsWith('cli_'), 'the SDK registered dynamically');
     const authorization = provider.authorization!;
@@ -280,7 +281,7 @@ describe('the MCP standard authorization', () => {
     await transport.finishAuth(code);
     assert.equal(provider.saved?.token_type, 'Bearer');
     assert.equal(provider.saved?.refresh_token, undefined, 'no refresh token: the access token is revocable instead');
-    const client = new Client({ name: 'scripted-circle', version: '1.0.0' });
+    const client = new Client({ name: 'scripted-circle', version: '1.0.0' }, sharedValidator);
     await client.connect(new StreamableHTTPClientTransport(new URL(server.mcpUrl), { authProvider: provider }));
     const tools = await client.listTools();
     assert.equal(tools.tools.length, 6);

@@ -1,6 +1,7 @@
 // Helpers for the platform tests. Nothing here may reach the login keychain, ~/Library, the user's launchd domain or the
 // network: launchctl and systemctl are always faked, security is never run (the Hub no longer uses the keychain, decision
 // 137), data roots and their key files are temporary.
+import '../testing/own-folder.ts';
 import { access, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';

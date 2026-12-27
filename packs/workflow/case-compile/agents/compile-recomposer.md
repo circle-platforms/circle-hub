@@ -1,7 +1,7 @@
 ---
 name: compile-recomposer
 description: Recompose one test case of a mind map into the JSON record that its automated plan is written from. Dispatched per case by compile-flow (workflows/compile-flow.js).
-tools: read_file, write_file, edit_file, grep, execute
+tools: read_file, write_file, edit_file, ls, grep, execute
 maxTurns: 80
 sessionPrompt: false
 omitInstructions: true

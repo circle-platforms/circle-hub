@@ -122,14 +122,14 @@ test('a booking made before bookings were runs is let go by its lease rows, with
 
 test('a run the engine refuses leaves the environment free and out of what was done, and the member is told in the words of the refusal\'s kind', async (t) => {
   for (const [code, category, lead] of [
-    ['LEASE_UNAVAILABLE', 'occupied', '已被占用：'],
-    ['SOURCE_NOT_PERMITTED', 'permission_denied', '无权限：'],
-    ['SOURCE_ABSENT', 'not_found', '不存在：'],
-    ['SUBMISSION_SCHEMA_VIOLATION', 'invalid_parameters', '参数无效：'],
-    ['SOMETHING_ELSE', 'temporarily_unavailable', '暂时不可用：'],
+    ['LEASE_UNAVAILABLE', 'occupied', 'Occupied: '],
+    ['SOURCE_NOT_PERMITTED', 'permission_denied', 'Permission denied: '],
+    ['SOURCE_ABSENT', 'not_found', 'Not found: '],
+    ['SUBMISSION_SCHEMA_VIOLATION', 'invalid_parameters', 'Invalid parameters: '],
+    ['SOMETHING_ELSE', 'temporarily_unavailable', 'Temporarily unavailable: '],
   ] as const) {
     const w = await world(t, () => ({
-      startRun: async () => ({ call_result: 'error', errors: [{ code, message: '合成的拒绝理由', fix: '合成的改法' }] }) as never,
+      startRun: async () => ({ call_result: 'error', errors: [{ code, message: 'A synthetic reason', fix: 'A synthetic step' }] }) as never,
       getRun: async () => null,
     }));
     const owner = w.caller(w.member);
@@ -139,7 +139,7 @@ test('a run the engine refuses leaves the environment free and out of what was d
     assert.ok(!refused.ok, code);
     assert.equal(refused.code, category, code);
     assert.ok(refused.text.startsWith(lead), refused.text);
-    assert.match(refused.text, /合成的拒绝理由。合成的改法/);
+    assert.match(refused.text, /A synthetic reason\. A synthetic step\./);
     assert.equal(w.store.getRaw('bed-x')?.occupancy, null);
     assert.deepEqual(w.store.auditLog.map((entry) => entry.action), ['register'], 'the refused booking is not in what was done');
   }
@@ -178,7 +178,7 @@ test('an environment no enabled executor covers is taken and forced free by its 
 
 test('a refusal because somebody holds it says who and since when', async (t) => {
   const w = await world(t, () => ({
-    startRun: async () => ({ call_result: 'error', errors: [{ code: 'LEASE_UNAVAILABLE', message: '键 bed/bed-x/lb0 上有未到期的占用' }] }) as never,
+    startRun: async () => ({ call_result: 'error', errors: [{ code: 'LEASE_UNAVAILABLE', message: 'The lease key bed/bed-x/lb0 is held' }] }) as never,
     getRun: async () => null,
   }));
   w.bound('bed-x');
@@ -187,11 +187,11 @@ test('a refusal because somebody holds it says who and since when', async (t) =>
   assert.ok((await w.leases.acquire({ keys: ['bed/bed-x/lb0'], prefix: 'bed/', holder: { user: w.member.id, run: newId('run') } })).ok);
   const refused = await w.store.acquireAsync(w.caller(w.member), { bed_id: 'bed-x' });
   assert.ok(!refused.ok);
-  assert.match(refused.text, new RegExp('^已被占用：环境 bed-x .*' + w.member.name + ' 自 .* 起'));
+  assert.match(refused.text, new RegExp('^Occupied: .* bed-x .*“' + w.member.name + '” since '));
   // Since when is written as people read it: the local time to the minute, and not the instant in UTC with milliseconds.
   const since = new Date((await w.leases.view('bed/', true)).entries.find((row) => row.key === 'bed/bed-x/lb0')!.since), two = (value: number): string => String(value).padStart(2, '0');
   const minute = `${since.getFullYear()}-${two(since.getMonth() + 1)}-${two(since.getDate())} ${two(since.getHours())}:${two(since.getMinutes())}`;
-  assert.ok(refused.text.includes('已由 ' + w.member.name + ' 自 ' + minute + ' 起占用'), refused.text);
+  assert.ok(refused.text.includes('in use by “' + w.member.name + '” since ' + minute), refused.text);
   assert.doesNotMatch(refused.text, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/, 'no instant in UTC');
 });
 
@@ -208,7 +208,7 @@ test('an instance with no Hub to run anything books by lease rows and says plain
   const owner: CallerIdentity = { user_id: member.id, display_name: member.name, teams: [], is_admin: false };
   const registered = await store.registerAsync(owner, { inventory: inventory('bed-x') });
   assert.ok(registered.ok, registered.text);
-  assert.match(registered.text, /现在还不能测试执行/);
+  assert.match(registered.text, /No test execution on it yet/);
   assert.equal((registered.data as { on_device_verification: { bound: boolean } }).on_device_verification.bound, false);
   const taken = await store.acquireAsync(owner, { bed_id: 'bed-x' });
   assert.ok(taken.ok, taken.text);

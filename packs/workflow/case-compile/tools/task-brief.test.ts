@@ -287,7 +287,7 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
     });
     assert.match(r2Brief, /^# The plan of test case 990000000000000301, round 2\n/);
     assert.ok(r2Brief.includes('1  dut0.exec: widget init-alpha'));
-    assert.ok(r2Brief.includes('No output is here for 1: device output for this step stands before the part of the session that was returned.'));
+    assert.ok(r2Brief.includes('The reply to step 1 is not in the record: dut0.txt came back without its beginning. Whether it was carried out is not known.'));
     assert.ok(r2Brief.includes('Error: object missing'));
     assert.ok(r2Brief.includes('SOME_GATE'));
     assert.ok(!r2Brief.includes('forbidden other cmd') && !r2Brief.includes('OTHER_CODE'));
@@ -1105,7 +1105,7 @@ test('the writer is taught the command lookup: its task file prints the command 
     const check = `node ${shellQuote(join(packDir, 'tools', 'check-plan.ts'))} --file ${shellQuote('plans/01.json')} --run ${shellQuote('plan-run')}`;
     for (const line of [lookup, contractLookup, check]) assert.equal(withRun.split(`\`${line}\``).length, 2, `once and ready to run: ${line}`);
     assert.ok(withRun.includes(`They run with execute, from ${workDir}, where every relative path of this file begins.`));
-    for (const option of ["--heads '<prefix>'", "--check '<command line>'", "--text '<words>'", "--node '<path or reference>'", '--block <kind>', '--field <name>']) assert.ok(withRun.includes(`\`${option}\``), option);
+    for (const option of ["--heads '<prefix>'", "--check '<command line>'", "--text '<words>'", '--block <kind>', '--field <name>']) assert.ok(withRun.includes(`\`${option}\``), option);
     assert.ok(withRun.indexOf(lookup) < withRun.indexOf(check), 'the lookup is told before the check');
 
     const bare = await buildTaskBrief({ ...given, role: 'write' });
@@ -1117,7 +1117,7 @@ test('the writer is taught the command lookup: its task file prints the command 
     // How to look up stands in the task alone, with the paths of the run.
     assert.ok(!renderAgentDefinition(SUBAGENT_ROLES.find((role) => role.key === 'plan')!).includes('lookup.ts'));
 
-    for (const [key, turns] of [['recompose', 80], ['plan', 100], ['fidelity', 25]] as const) {
+    for (const [key, turns] of [['recompose', 80], ['plan', 150], ['fidelity', 25]] as const) {
       const spec = SUBAGENT_ROLES.find((role) => role.key === key)!;
       assert.match(renderAgentDefinition(spec), new RegExp(`^---\\nname: ${spec.agentName}\\ndescription: [^\\n]+\\ntools: [^\\n]+\\nmaxTurns: ${turns}\\nsessionPrompt: false\\nomitInstructions: true\\n---\\n`));
       if (key !== 'plan') assert.ok(renderTaskBrief({ role: spec, caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'out.json', skillDir: packDir, scopeText: '范围' }).includes(`- Model turn cap: ${turns} turns; when reached, end with the file written so far.`), key);
@@ -1126,7 +1126,7 @@ test('the writer is taught the command lookup: its task file prints the command 
     const recomposerRole = renderAgentDefinition(recomposer);
     const recomposerTask = renderTaskBrief({ role: recomposer, caseRef: 'case-101', briefPath: 'recompose-run/items/01.json', outPath: 'records/01.json', skillDir: packDir, scopeText: '范围', frozenRunDir: join(workDir, 'recompose-run') });
     assert.ok(recomposerTask.includes(`\`node ${shellQuote(join(commandToolsDir, 'tools', 'cmd-lookup.ts'))} --run ${shellQuote(join(workDir, 'recompose-run'))} --param '<command words, optional args>'\``), recomposerTask);
-    for (const form of ["`--heads '<first words>'`", "`--text '<words>'`", "`--node '<path or reference>'`", "`--check '<whole line>'`"]) assert.ok(recomposerTask.includes(form), form);
+    for (const form of ["`--heads '<first words>'`", "`--text '<words>'`", "`--check '<whole line>'`"]) assert.ok(recomposerTask.includes(form), form);
     for (const word of ['--method', '--block', 'contract.json', 'contract-lookup']) assert.ok(!recomposerTask.includes(word) && !recomposerRole.includes(word), `the recomposer is told nothing of ${word}`);
     assert.ok(recomposerTask.includes(`\`node ${shellQuote(join(realpathSync(root), 'recompose', 'tools', 'check-record.ts'))} --file ${shellQuote('records/01.json')} --run ${shellQuote(join(workDir, 'recompose-run'))} --new yes\``), recomposerTask);
     for (const role of SUBAGENT_ROLES.filter((candidate) => candidate.key !== 'plan' && candidate.key !== 'recompose')) {

@@ -1,27 +1,27 @@
-// Story step 12, the whole flow (support/flow-bed.ts says what these stories run and why): nine cases fail their first round: no more failure analyses at once than the pipeline has places, three never pass and are set down after the last round.
+// Story step 12, the whole flow (support/flow-bed.ts says what these stories run and why): seven cases fail their first round: no more failure analyses at once than the pipeline has places, three never pass and are set down after the last round.
 //
 // Run: TZ=UTC node --test tests/story/step-12-flow-analysis-width.test.ts
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
-import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
-import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
+import { COMPILE_SKIP, SMALL_BATCH, autoids, standardCases } from './support/compile.ts';
 import { bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
 import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts';
 
 const skip = COMPILE_SKIP;
 
-test('S12 整条流程：九条第一轮没有通过，同时在做的失败分析不超过流水线的并发数；其中三条每一轮都没有通过，最后一轮之后放下，其余的重新上机验证后交付', { skip, timeout: 1_500_000 }, async () => {
-  const size = DISPATCH.batch_items, count = size + 2, never = 9;
-  const fail = [...Array.from({ length: 8 }, (_, at) => ({ batch: 1, at, rounds: at < 2 ? never : 1 })), { batch: 2, at: 0, rounds: never }];
-  // The size of a scope is frozen when it is opened. An interrupted client is restarted with six subagents.
-  // This preserves the original scenario of more failed cases than the available places.
+test('S12 整条流程：七条第一轮没有通过，同时在做的失败分析不超过流水线的并发数；其中三条每一轮都没有通过，最后一轮之后放下，其余的重新上机验证后交付', { skip, timeout: 1_500_000 }, async () => {
+  const size = SMALL_BATCH, count = size + 2, never = 9;
+  const fail = [...Array.from({ length: size }, (_, at) => ({ batch: 1, at, rounds: at < 2 ? never : 1 })), { batch: 2, at: 0, rounds: never }];
+  // The size of a scope is frozen when it is opened. An interrupted client is restarted with three subagents.
+  // This preserves the original scenario of more failed cases than the available places. The first batch can go to the devices in two parts, the first of them of four cases at least: all its cases fail, so that more
+  // than three wait for their analysis at once in whatever parts it goes.
   const ids = autoids(count), cases = standardCases(ids);
   const opened = await runCompileFlow(bed, { cases, width: count, interrupt: { scope: 1, tool: 'download-run.ts' } });
   assert.deepEqual([opened.result.status, opened.agents, opened.submissions], ['stopped', [], []]);
-  const ran = await runCompileFlow(bed, { cases, width: 6, folder: opened.folder, booking: opened.booking, fail });
+  const ran = await runCompileFlow(bed, { cases, width: 3, folder: opened.folder, booking: opened.booking, fail });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result.totals, failedCommands]).slice(0, 2000));
   const width = json(join(ran.folder, 'pipeline.json')).width as number;

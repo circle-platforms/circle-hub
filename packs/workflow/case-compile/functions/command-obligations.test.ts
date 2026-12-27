@@ -20,6 +20,11 @@ function gapsOf(lines:readonly Line[],raw:unknown=catalog,more:{texts?:string[];
  return commandObligations(operations,{bucket:'b',blocks:[],expects:[],replacements:[],steps} as PlanSlots,raw,more.texts??[],more.runner as never,undefined,more.undone,undefined,undefined,undefined,more.undos);
 }
 const POOL='demo pool add a 1',UNDO='no demo pool add a';
+/** The refusals of a plan on several devices. */
+function gapsIn(raw:unknown,...lines:Array<[object:string,line:string,cleanup?:true]>){
+ const steps=lines.map(([object,line,cleanup])=>({object,method:'m',args:[line],keywords:{},...(cleanup?{cleanup}:{})}));
+ return commandObligations(steps.map((step,i)=>({line:step.args[0]!,pointer:`/steps/${i}/args/0`,object:step.object,cleanup:step.cleanup===true})),{bucket:'b',blocks:[],expects:[],replacements:[],steps} as PlanSlots,raw,[]);
+}
 
 test('a command of the author that the plan leaves out is said to both readers',()=>{
  saidToBoth(gapsOf([],null,{texts:[POOL]}),['缺锁定目录，无法检查作者命令义务']);
@@ -87,6 +92,44 @@ test('a closer rule of the product gives a thing its undo: that one takes back a
  }
 });
 
+// Written as steps, a plan that took its own link away and then looked for its name was refused: the removal owed no undo, and was no ground for the check that the name is gone.
+test('a removal that is known to take back what the plan made is a ground for looking for the name in vain, until the plan makes the thing again',()=>{
+ const one=[[native('string')]],s=()=>native('string'),n=()=>native('int'),rules={inverse_rules:[{source_prefix:'/commands',inverse_prefix:'/commands/no'},{source_prefix:'/commands/no',inverse_prefix:'/commands'},{source_prefix:'/commands/demo/host/make',inverse_prefix:'/commands/wipe/demo/host',leading_parameters:1}]};
+ const raw=catalogWith({'demo host make':[[s(),s()]],'no demo host make':[[s()],[s(),s()]],'wipe demo host':one,'demo key import':[[s(),n()]],'demo key activate':[[s(),n()]],'no demo key':[[s(),n()]],'demo import root':[[s(),s()]],'no demo root':[[s(),{...n(),optional:true}]]},rules),wipe=cleanup('wipe demo host h');
+ const grounds=(...lines:Line[])=>{const undone:UndoneConfiguration[]=[];assert.deepEqual(gapsOf(lines,raw,{undone}),[],lines.join(' | '));return undone.filter(row=>!steps(lines)[row.inverse]!.cleanup).map(({configured,inverse,until,literals,direction_known})=>[configured,inverse,until,literals,direction_known]);};
+ const steps=(lines:Line[])=>lines.map(line=>({cleanup:typeof line!=='string'})),make='demo host make h v';
+ assert.deepEqual(grounds(make,'no demo host make h v',wipe),[[0,1,undefined,['h'],true],[0,1,undefined,['v'],true]]);
+ assert.deepEqual(grounds(make,'no demo host make h',wipe),[[0,1,undefined,['h'],true]],'only what the removal names');
+ assert.deepEqual(grounds(make,'no demo host make h v',make,wipe,wipe),[[0,1,2,['h'],true],[0,1,2,['v'],true]],'made again, it is there');
+ assert.deepEqual(grounds(make,'no demo host make h v',make,'no demo host make h v',wipe,wipe).map(row=>row.slice(1,3)),[[1,2],[1,2],[3,undefined],[3,undefined]]);
+ // Another one of the same kind has the name too: the host with another link, and the key at another index, before the removal or behind it.
+ assert.deepEqual(grounds(make,'no demo host make h v','demo host make h w',wipe,wipe),[[0,1,2,['h'],true],[0,1,undefined,['v'],true]]);
+ assert.deepEqual(grounds(make,'demo host make h w','no demo host make h v',wipe,wipe),[[0,2,undefined,['v'],true]]);
+ assert.deepEqual(grounds('demo key import k 1','demo key import k 2','no demo key k 1','no demo key k 2').map(row=>row[1]),[3]);
+ assert.deepEqual(grounds('demo key import k 1','no demo key k 1','demo key import k 2','no demo key k 2').map(row=>row.slice(1,3)),[[1,2],[3,undefined]]);
+ assert.deepEqual(grounds('demo key import k 1','demo key activate k 1','no demo key k 1'),[[0,2,undefined,['k'],true],[1,2,undefined,['k'],true]],'under another name than that of the commands that made it');
+ assert.deepEqual(grounds('demo key import k 1','no demo key k 1','demo key activate k 1','no demo key k 1').map(row=>row.slice(1,3)),[[1,2],[3,undefined]]);
+ // By its number a removal takes one of two away, and the name may be there still.
+ // What still has the name can be a thing of another kind: the key of a host is gone, and the host is there.
+ assert.deepEqual(grounds(make,'demo key import h 1','no demo key h 1',wipe),[]);
+ assert.deepEqual(grounds('demo key import h 1','no demo key h 1',make,wipe).map(row=>row.slice(1,3)),[[1,2]]);
+ assert.deepEqual(grounds('demo import root a x','demo import root a y','no demo root a 2','no demo root a 1').map(row=>row[1]),[3]);
+ // What the environment had, and the plan took away and put back, has the name still.
+ const kept=(...lines:Line[])=>grounds(...lines).some(row=>row[0]===lines.length-2&&row[1]===lines.length-1);
+ assert.deepEqual([kept('no demo host make h v',make,'demo key import h 1','no demo key h 1'),kept('no demo host make g v','demo host make g v','demo key import h 1','no demo key h 1'),kept('no demo host make h v',make,'no demo host make h v',make,'demo key import h 1','no demo key h 1')],[false,true,false]);
+ // On another device it says from which step on a command of the plan has the name there: before the removal, or behind it.
+ const elsewhere=(...lines:Array<[object:string,line:string]>)=>{
+  const steps=lines.map(([object,line])=>({object,method:'m',args:[line],keywords:{}})),undone:UndoneConfiguration[]=[];
+  commandObligations(steps.map((step,i)=>({line:step.args[0]!,pointer:`/steps/${i}/args/0`,object:step.object,cleanup:false})),{bucket:'b',blocks:[],expects:[],replacements:[],steps} as PlanSlots,raw,[],undefined,undefined,undone);
+  return undone.filter(({object})=>object==='A').map(({inverse,until,until_on})=>[inverse,until,until_on]);
+ };
+ const key='demo key import k 1',unkey='no demo key k 1';
+ assert.deepEqual(elsewhere(['A',key],['A',unkey]),[[1,undefined,{}]]);
+ assert.deepEqual(elsewhere(['A',key],['B','demo host make k v'],['A',unkey]),[[2,undefined,{B:2}]]);
+ assert.deepEqual(elsewhere(['A',key],['A',unkey],['B',key]),[[1,undefined,{B:2}]]);
+ assert.deepEqual(elsewhere(['A',key],['B',key],['B',unkey],['A',unkey]),[[3,undefined,{}]],'what the plan took away there again is no hindrance');
+});
+
 /** Commands of every kind that a removal could be taken for the undo of. "wipe demo host" takes a host away, by a rule of its own and in another name; the other undos are "no" before the name, or the other member of a pair. */
 const mixed=()=>{
  // A bare number is no text here, as on a device that tells the two apart.
@@ -140,12 +183,31 @@ test('a removal and an undo by hand are about the thing itself, and not about wh
  for(const undo of ['demo log host a 5 b','demo log host a 5','demo log host a'])assert.deepEqual(refused(['no demo log host a 5 b',cleanup(undo)]),[],undo);
 });
 
+test('one handwritten restoration can take consecutive commands for the same object only', () => {
+ const check=mixed(), restore=cleanup('demo host make h v');
+ const lines=['wipe demo host h',restore];
+ assert.deepEqual(check([...lines,cleanup('demo proto h a')]).gaps,[]);
+ assert.ok(check([...lines,cleanup('demo proto other a')]).gaps.length);
+});
+
 test('an undo by hand goes to the command that has to have one, and else to the one that is most like it',()=>{
  const check=mixed();
  // The plan made the host, so what it takes from it needs no undo, and the setting does; and of a command that the plan repeats, the last one.
  for(const lines of [['demo proto h a','no demo cert h 1'],['no demo cert h 1','demo proto h a']])assert.deepEqual(check(['demo host make h v',...lines,cleanup('demo proto h c'),cleanup('wipe demo host h')]),{gaps:[],told:[['demo proto h a','demo proto h c']]},lines.join(' | '));
  assert.deepEqual(check(['demo proto e a','demo proto e a','demo cipher e x',cleanup('demo cipher e y'),cleanup('demo proto e z')]),{gaps:[],told:[['demo cipher e x','demo cipher e y'],['demo proto e a','demo proto e z']]});
  assert.deepEqual(check(['demo proto e a','demo cipher e b',cleanup('demo proto e c')]).gaps.length,1,'one undo stands for one command');
+});
+
+test('of two commands of one name an undo by hand is told for the one that it has the arguments of, in whatever order the undos stand',()=>{
+ const check=mixed(),certs=['demo import cert v 1','demo import cert v 2'],[one,two]=[cleanup('no demo cert v 1'),cleanup('no demo cert v 2')],both=[['demo import cert v 1','no demo cert v 1'],['demo import cert v 2','no demo cert v 2']];
+ for(const undos of [[two,one],[one,two]])for(const lines of [certs,certs.toReversed()]){const {gaps,told}=check([...lines,...undos]);assert.deepEqual([gaps,told.toSorted()],[[],both],JSON.stringify([lines,undos]));}
+ // With one undo alone it is the other certificate that is left.
+ for(const [undo,told] of [[one,both[0]],[two,both[1]]] as const)assert.deepEqual([check([...certs,undo]).told,check([...certs,undo]).gaps.length],[[told],1],undo.line);
+ // Only those are named that lack one: an undo that is kept for an earlier command is not lost at one between the two, and none is kept for a command that needs none.
+ const lacks=(...lines:Line[])=>check(lines).gaps.length;
+ assert.deepEqual([lacks('demo import cert v 1','demo least k 1','demo import cert v 2',one,cleanup('no demo least k')),lacks('demo import cert v 1','demo proto k b','demo import cert v 2',one),lacks('demo import root r x','demo proto e a','demo cipher e c','demo proto e a',cleanup('demo proto e b'),cleanup('demo proto e z'))],[1,2,1]);
+ // The name of the command goes before its arguments: this one has both arguments of the other command.
+ assert.deepEqual(check(['demo proto e a','demo cipher e x',cleanup('demo proto e x')]).told,[['demo proto e a','demo proto e x']]);
 });
 
 test('an undo by hand of what the executor clears is taken, and stands for no other command',()=>{
@@ -182,10 +244,55 @@ test('an undo that belongs to a command of its own as well stands in the plan on
  assert.equal(gapsOf(['demo sync to a','demo sync more a',back],raw).length,1);
 });
 
+test('an undo on a device that the plan gave nothing is that of a command on another one, by its name, and stands for none that is owed',()=>{
+ const raw=catalogWith({'demo key import':[[native('string'),native('int')]],'no demo key':[[native('string'),native('int')]],'demo note':[[native('string'),native('string')]]},{inverse_alternatives:[['on','off']],inverse_rules:[{source_prefix:'/commands',inverse_prefix:'/commands/no'},{source_prefix:'/commands/no',inverse_prefix:'/commands'}]});
+ const checkWith=(runner:unknown,...lines:Array<[object:string,line:string,cleanup?:true]>)=>{
+  const steps=lines.map(([object,line,cleanup])=>({object,method:'m',args:[line],keywords:{},...(cleanup?{cleanup}:{})})),undos:UndoOfPlan[]=[];
+  const gaps=commandObligations(steps.map((step,i)=>({line:step.args[0]!,pointer:`/steps/${i}/args/0`,object:step.object,cleanup:step.cleanup===true})),{bucket:'b',blocks:[],expects:[],replacements:[],steps} as PlanSlots,raw,[],runner as never,undefined,undefined,undefined,undefined,undefined,undos);
+  return {gaps:gaps.map(({pointer,english})=>[pointer,/^[^:]*/.exec(english)![0]]),peers:undos.filter(row=>row.made_on!==undefined).map(({object,line,undo,made_on})=>[object,undo,made_on,line])};
+ },check=(...lines:Array<[object:string,line:string,cleanup?:true]>)=>checkWith(undefined,...lines);
+ assert.deepEqual(check(['A',POOL],['A',UNDO,true],['B',UNDO,true]),{gaps:[],peers:[['B',UNDO,'A',POOL]]});
+ assert.deepEqual(check(['A',POOL],['B',UNDO,true],['A',UNDO,true]),{gaps:[],peers:[['B',UNDO,'A',POOL]]});
+ assert.deepEqual(check(['A',POOL],['A',UNDO],['B',UNDO,true]),{gaps:[],peers:[['B',UNDO,'A',POOL]]},'also where the first device has undone it already');
+ assert.deepEqual(check(['A','demo key import k 1'],['A','no demo key k 1',true],['B','no demo key k 1',true]),{gaps:[],peers:[['B','no demo key k 1','A','demo key import k 1']]},'under another name than that of the command');
+ // The undo on the other device is not that of the first one, and one about another thing is still one too many.
+ assert.deepEqual(check(['A',POOL],['B',UNDO,true]).gaps,[['/steps/0/args/0','the configuring command /commands/demo/pool/add has no cleanup /commands/no/demo/pool/add on the same device in reverse order (the locked tree has to read a cleanup command as a complete command)']]);
+ for(const undo of ['no demo pool add b','demo feature off'])assert.deepEqual(check(['A',POOL],['A',UNDO,true],['B',undo,true]),{gaps:[['/steps/2/args/0','the cleanup has a further configuring command that matches no command the plan runs']],peers:[]},undo);
+ // What the first device had taken away again is not made here, and neither is what it took from the environment: that would leave this device with it.
+ for(const [lines,undo] of [[[['A','demo feature on'],['A','demo feature off']],'demo feature on'],[[['A',POOL],['A',UNDO]],POOL],[[['A',UNDO],['A',POOL],['A',UNDO,true]],POOL]] as Array<[Array<[string,string,true?]>,string]>)assert.deepEqual(check(...lines,['B',undo,true]).gaps.map(([,why])=>why),['the cleanup has a further configuring command that matches no command the plan runs'],undo);
+ assert.deepEqual(check(['A','demo feature on'],['A','demo feature off'],['B','demo feature off',true]).peers.length,1);
+ // A command of this device that has the name as well keeps the undo that the plan gives it, and that of its own key.
+ assert.deepEqual(check(['A','demo key import k 1'],['B','demo note k a'],['B','demo note k b',true],['B','no demo key k 1',true],['A','no demo key k 1',true]),{gaps:[],peers:[['B','no demo key k 1','A','demo key import k 1']]});
+ for(const undos of [['no demo key k 2','no demo key k 1'],['no demo key k 1','no demo key k 2']])assert.deepEqual(check(['A','demo key import k 1'],['B','demo key import k 2'],...undos.map((undo):[string,string,true]=>['B',undo,true]),['A','no demo key k 1',true]),{gaps:[],peers:[['B','no demo key k 1','A','demo key import k 1']]},undos.join());
+ // A command that the product gives no undo for is set back by the same command with another value, on the other device as on the first. It is the undo of a command of the device itself where that one is about the same thing.
+ assert.deepEqual(check(['A','demo note k a'],['B','demo note k b',true],['A','demo note k b',true]),{gaps:[],peers:[['B','demo note k b','A','demo note k a']]});
+ assert.equal(check(['A','demo note k a'],['B','demo note z b',true],['A','demo note k b',true]).gaps.length,1);
+ assert.deepEqual(check(['A','demo note k a'],['B','demo note k a'],['B','demo note k b',true],['A','demo note k b',true]),{gaps:[],peers:[]});
+ // What the device itself had made and taken away again before the first one made it is there again then, and what it took away afterwards is not.
+ assert.deepEqual(check(['B',POOL],['B',UNDO],['A',POOL],['A',UNDO,true],['B',UNDO,true]),{gaps:[],peers:[['B',UNDO,'A',POOL]]});
+ assert.equal(check(['A',POOL],['B',POOL],['B',UNDO],['A',UNDO,true],['B',UNDO,true]).gaps.length,1);
+ // So many commands that the undo lines of the undos are not looked up: that is no reason to call one of them one too many.
+ const many=Array.from({length:30},(_,k)=>String(k)),undos=(device:string)=>many.toReversed().map((k):[string,string,true]=>[device,`no demo key k ${k}`,true]);
+ assert.deepEqual(check(...many.map((k):[string,string]=>['A',`demo key import k ${k}`]),...undos('A'),...undos('B')).gaps,[]);
+ // So many that the undo of what was made is not looked up either: whether the product gives it another undo is not known then, and is no reason to refuse this one.
+ const clears={source:'fixture',sha256:'a'.repeat(64),objects:['A'],rules:[{prefixes:['demo key'],line:null}]},lots=Array.from({length:70},(_,k):[string,string]=>['A',`demo key import k${k} 1`]);
+ assert.deepEqual(checkWith(clears,...lots,['B','no demo key k69 1',true]),{gaps:[],peers:[['B','no demo key k69 1','A','demo key import k69 1']]});
+ // "no X" takes back X there also where a closer rule of the product names another undo for it, and the same command that makes another thing sets nothing back.
+ const near=catalogWith({'demo host make':[[native('string'),native('string')]],'no demo host make':[[native('string')],[native('string'),native('string')]],'wipe demo host':[[native('string')]]},{inverse_rules:[{source_prefix:'/commands',inverse_prefix:'/commands/no'},{source_prefix:'/commands/no',inverse_prefix:'/commands'},{source_prefix:'/commands/demo/host/make',inverse_prefix:'/commands/wipe/demo/host',leading_parameters:1}]});
+ for(const undo of ['no demo host make h v','no demo host make h','wipe demo host h'])assert.deepEqual(gapsIn(near,['A','demo host make h v'],['A','wipe demo host h',true],['B',undo,true]),[],undo);
+ assert.equal(gapsIn(near,['A','demo host make h v'],['A','wipe demo host h',true],['B','no demo host make h w',true]).length,1);
+ assert.equal(check(['A','demo key import k 1'],['A','no demo key k 1',true],['B','demo key import k 2',true]).gaps.length,1);
+ // What the plan did on the device itself is held to its own order as ever.
+ assert.deepEqual(check(['A',POOL],['B','demo feature on'],['B',UNDO,true],['B','demo feature off',true],['A',UNDO,true]),{gaps:[],peers:[['B',UNDO,'A',POOL]]});
+});
+
 test('people read of an undo that the plan gives itself that nobody has checked it',()=>{
  const row=(line:string,undo:string):UndoOfPlan=>({pointer:'/steps/0/args/0',object:'D',line,undo,undo_pointer:'/steps/1/args/0'});
  assert.equal(undosOfPlanText([]),'');
  assert.equal(undosOfPlanText([row('u','v')]),'；产品没有给出 1 条配置命令的撤销命令，用的是自动化用例自己给出的，程序没有检查它是否真的撤销了这条配置：D 的“u”用“v”');
+ const peer={...row('u','v'),object:'E',made_on:'D'};
+ assert.equal(undosOfPlanText([peer]),'；1 条撤销命令收回的是自动化用例在另一台设备上建立或设置的，程序没有检查这台设备上有没有：E 的“v”（“u”是在 D 上执行的）');
+ assert.equal(undosOfPlanText([row('u','v'),peer]),undosOfPlanText([row('u','v')])+undosOfPlanText([peer]));
  const many=undosOfPlanText(Array.from({length:7},(_,n)=>row(`u${n}`,`v${n}`)));
  assert.deepEqual([(many.match(/”用“/g)??[]).length,many.endsWith(' 等 7 条')],[5,true],many);
 });

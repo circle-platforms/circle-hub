@@ -29,7 +29,7 @@ This workflow has one input: `subject`, a JSON document. The Hub registers it wh
 
 - Ask in Circle as with any other knowledge: `get_nodes` with `search` (by words) and `scope` finds the passages, in one's own knowledge bases and in the public ones, that contain those words. The content of an `mcp_platform` or `external_kb` knowledge base stays in that system. A word search does not read it, and the answer says it was not searched.
 - `resources/list` lists the knowledge bases that can be read (`circle-flow://<id>`). `resources/read` reads the definition.
-- The answer does not carry a source code. A passage's reference is in “供模型引用”. A quotation of the original words is verbatim. The Hub checks it against the original. What the manual does not write is said as not written. Do not invent it.
+- The answer does not carry a source code. A passage's reference is in the machine-readable part of the answer. A quotation of the original words is verbatim. The Hub checks it against the original. What the manual does not write is said as not written. Do not invent it.
 
 ## When a new version has no manual
 

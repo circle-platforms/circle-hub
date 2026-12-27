@@ -1,0 +1,15 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "HTML 结构过于混乱：重排节点的工作量超过节点数上限 {0} 的 {1} 倍": "The structure of the HTML is too disordered: the work to rearrange its nodes is more than {1} times the node limit of {0}",
+    "减少错位嵌套或表格外移的内容，或拆分 HTML 文件后重新上传": "Reduce the wrongly nested tags and the content that is moved out of tables, or split the HTML file. Then upload it again",
+    "重复 html/body 标签合并后的累计属性数超过上限 {0}": "After repeated html/body tags are merged, the tag has more attributes in all than the limit of {0}",
+    "合并重复 html/body 标签，使累计属性数不超过 {0} 后重新上传": "Merge the repeated html/body tags, so that they have at most {0} attributes in all. Then upload the file again",
+    "HTML 解析失败": "The HTML could not be parsed",
+    "HTML 的格式标签嵌套过深且文字过多：各段文字列出的格式标签总数超过节点数上限 {0} 的 {1} 倍": "The HTML has formatting tags that are nested too deeply, and too much text: the formatting tags listed for all pieces of text are more in all than {1} times the node limit of {0}",
+    "减少格式标签的嵌套，或拆分 HTML 文件后重新上传": "Nest the formatting tags less deeply, or split the HTML file. Then upload it again",
+    "locate 一次最多接受 256 个选择器": "One call of locate accepts at most 256 selectors",
+    "把选择器分成最多 256 个的一批后重试": "Split the selectors into batches of at most 256, then try again",
+    "按原件结构读取通用 HTML 块盒与链接，不承担工作角色判断": "Reads the block boxes and links of a general HTML document by the structure of the original. It does not judge what role the content has in the work"
+  }
+}

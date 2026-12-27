@@ -44,7 +44,7 @@ interface DeviceContext extends Pick<DispatchService, 'now' | 'options' | 'regis
   readings: RecentReadings | undefined;
   observeSeats(by: Principal, run: string, registered: RegisteredExecutor, seats: Probes['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<{ observed: DeviceObservation[]; failed: string[] }>;
   askDevice(by: Principal, run: string, target: DeviceHelpTarget): Promise<DeviceHelpResult>;
-  queued<T>(executor: string, work: () => Promise<T>): Promise<T>;
+  queued<T>(executor: Pick<RegisteredExecutor, 'definition'>, work: () => Promise<T>): Promise<T>;
   askSeat(by: Principal, run: string, registered: RegisteredExecutor, seat: Seat, target: DeviceHelpTarget, asked: AskedLine): Promise<DeviceHelpResult>;
   readDevice(by: Principal, run: string, target: DeviceReadTarget): Promise<DeviceReadResult>;
   readSeat(by: Principal, run: string, registered: RegisteredExecutor, seat: Seat, target: DeviceReadTarget, line: string): Promise<DeviceReadResult>;
@@ -107,7 +107,7 @@ async function whenIdle<R>(ctx: DeviceContext, run: string, registered: Register
   try { busy = await ctx.activeLeaseJobs(keys); }
   catch { return nothing(`读不到这台设备上作业的状态，所以不${asking.sending}`, `管理员检查作业登记后再${asking.verb}`); }
   if (busy.length) return nothing(`设备上还有作业没有结束（${[...new Set(busy.map((b) => b.job))].join('、')}），现在不${asking.sending}`, `等这些作业结束，或让管理员用 job status 检查、用 job dispose 处置后再${asking.verb}`);
-  try { return await ctx.queued(registered.id, work); }
+  try { return await ctx.queued(registered, work); }
   catch (error) {
     ctx.options.adminLog?.({ traceId: null, run, what: asking.what, detail: `executor ${registered.id}: ${describe(error)}`.slice(0, 1000) } as AdminLogEntry);
     return nothing('这次没能连上设备（原因在管理员记录里）', `稍后再${asking.verb}一次；连续出现时请管理员检查执行器的连接、凭据和租约`);
@@ -254,7 +254,7 @@ export async function observeSeats(this: DeviceContext, by: Principal, run: stri
         return { observed, failed: [] };
       }
     }
-    return withLease(this, probeBinding(by, registered), d, async (client, leased) => {
+    return this.queued(registered, () => withLease(this, probeBinding(by, registered), d, async (client, leased) => {
       const context = await leased();
       const observed: DeviceObservation[] = [];
       const failed: string[] = [];
@@ -270,7 +270,7 @@ export async function observeSeats(this: DeviceContext, by: Principal, run: stri
         }
       }
       return { observed, failed };
-    });
+    }));
   }
 
 /** What one probe seat showed: the one build its version probe extracted and the addresses its interface probe extracted, each null when it was not read, and the kept echoes they come from. */
@@ -294,7 +294,7 @@ export async function readTarget(this: DeviceContext, by: Principal, target: str
     if (busy.length) return unread(`not read while jobs run: ${[...new Set(busy.map((row) => row.job))].join(', ')}`);
     try {
       const seen = new Map<string, { values: string[]; reference: string; at: string }>();
-      const read = await this.queued(registered.id, () => withLease(this, probeBinding(by, registered), d, async (client, leased) => {
+      const read = await this.queued(registered, () => withLease(this, probeBinding(by, registered), d, async (client, leased) => {
         const context = await leased();
         const out: SeatReading[] = [];
         for (const seat of probes.seats) {
@@ -397,6 +397,15 @@ export async function readDevice(this: DeviceContext, by: Principal, run: string
     if ('covered' in found) return nothing(found.covered, '管理员用 executor update 给绑定这份清单的执行器加上按请求读设备的声明（probes.read）；做完以前这台设备读不了');
     const checked = checkReadLine(target.line, found.registered.definition.probes!.command_pattern);
     if (!checked.ok) return nothing(checked.fact, checked.next_action);
+    // A caller can use an older workflow without the current local checks. Resolve the
+    // registered seat against the inventory the executor is bound to, never a caller label.
+    if (this.options.readAllowed) {
+      const bytes = await this.options.records.objects.get(target.inventory);
+      const device = bytes && at(JSON.parse(Buffer.from(bytes).toString('utf8')), found.seat.manifest.device);
+      if (!device || !this.options.readAllowed(device, checked.line)) {
+        return nothing('测试环境的只读检查没有通过', '请检查设备清单和只读命令');
+      }
+    }
     return whenIdle(this, run, found.registered, target.keys, READ, nothing, () => this.readSeat(by, run, found.registered, found.seat, target, checked.line));
   }
 
@@ -482,7 +491,7 @@ export async function readTargetServices(this: DeviceContext, by: Principal, tar
   if (!names.length && (!scope || !runtime)) return null;
   const coverage = scope && runtime ? matchesTargetScope(d, scope) : undefined;
   if (coverage === false) return { rows: [], reference: null, coverage };
-  return this.queued(registered.id, async () => {
+  return this.queued(registered, async () => {
     if ((await this.activeLeaseJobs(d.resources)).length) return null;
     return withLease(this,probeBinding(by,registered),d,async (client,leased) => {
       const context = { ...await leased(), required_services: names };

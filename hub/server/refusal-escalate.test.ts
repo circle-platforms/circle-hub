@@ -9,26 +9,23 @@ import {
   UploadFileInput,
 } from '../../contracts/src/tools.ts';
 import { PUBLISHED } from './tools.ts';
+import { CALL_ERROR_CATEGORY } from '../../contracts/generated/vocabulary.ts';
 import { ProtocolError } from '../../contracts/src/common.ts';
 import {
   buildEscalation,
   categoryCloseOf,
-  categoryOfCallError,
   checkedExampleFromInputSchema,
   checkedPackDeclaredExample,
   countsTowardEscalation,
   escalateProtocolErrors,
   escalationIdentityOf,
   escalationTier,
-  factOfCallError,
-  formatCategoryCallError,
   isPackScopedCode,
   isEscalatedError,
   REFUSAL_ESCALATION_WARRANT,
   occurrenceOf,
   withEscalatedFix,
 } from './refusal-escalate.ts';
-import { fixByRole } from './fix-by-role.ts';
 
 const TOOL_INPUTS = {
   list_task_packs: ListTaskPacksInput,
@@ -38,8 +35,6 @@ const TOOL_INPUTS = {
   resolve_reference: ResolveReferenceInput,
   submit_result: SubmitResultInput,
 } as const;
-
-const FORBIDDEN_CALL_ERROR = /状态已确认|状态未知|判断错误|决定者程序|原因缺资料|原因还没查清|任务包|没有分配给你|替代路径|按工具的输入模式改正这个参数后再调用/;
 
 test('SOURCE_UNAVAILABLE, internal and cancel codes do not escalate; SOURCE_RETRYABLE is a category', () => {
   assert.equal(countsTowardEscalation('SOURCE_UNAVAILABLE'), false);
@@ -53,7 +48,7 @@ test('SOURCE_UNAVAILABLE, internal and cancel codes do not escalate; SOURCE_RETR
   assert.equal(countsTowardEscalation('SOURCE_NOT_PERMITTED'), true);
 });
 
-test('escalationIdentityOf: 参数无效 needs path; others need object or request digest', () => {
+test('escalationIdentityOf: invalid parameters need a path; the others an object or a request digest', () => {
   assert.equal(escalationIdentityOf('SUBMISSION_SCHEMA_VIOLATION', {}), null);
   assert.deepEqual(escalationIdentityOf('SUBMISSION_SCHEMA_VIOLATION', { path: '/pack' }), { path: '/pack' });
   assert.equal(escalationIdentityOf('SOURCE_RETRYABLE', {}), null);
@@ -97,7 +92,6 @@ test('without identity facts, occurrence is null and escalate appends nothing', 
     inputSchema: published.inputSchema,
   });
   assert.equal(out[0].fix, retryable.fix);
-  assert.doesNotMatch(out[0].fix!, /这是一小时内第/);
   assert.equal(called, 0);
 });
 
@@ -138,8 +132,7 @@ test('with synthetic identity facts, 2nd/3rd escalate; /items omits useless whol
     input: SubmitResultInput,
     inputSchema: published.inputSchema,
   });
-  assert.equal(second[0].fix, `${base.fix}。这是一小时内第 2 次同样的错误。`);
-  assert.doesNotMatch(second[0].fix!, /经输入格式核验的示例（需替换占位值）/);
+  assert.equal(second[0].fix, `${base.fix}. The same error has come 2 times within an hour.`, 'no example of the whole tool for one place deep in a submission');
 
   priors.set(key, 2);
   const third = await escalateProtocolErrors({
@@ -150,92 +143,35 @@ test('with synthetic identity facts, 2nd/3rd escalate; /items omits useless whol
     input: SubmitResultInput,
     inputSchema: published.inputSchema,
   });
-  assert.equal(third[0].fix, `${base.fix}。这是一小时内第 3 次同样的错误。`);
-  assert.doesNotMatch(third[0].fix!, /经输入格式核验的示例（需替换占位值）|照原样重试不会成功/);
+  assert.equal(third[0].fix, `${base.fix}. The same error has come 3 times within an hour.`);
 });
 
-test('tiers: 1 keeps disclosure, 2 adds example, 3+ adds category close (no 替代路径)', () => {
+test('tiers: 1 adds nothing, 2 the count and an example, 3 and more what ends the repeats', () => {
   assert.equal(escalationTier(1), 1);
   assert.equal(escalationTier(2), 2);
   assert.equal(escalationTier(3), 3);
   assert.equal(escalationTier(9), 3);
-  const first = buildEscalation({ occurrence: 1, exampleJson: '{"pack":"<工作流编号>","inputs":{}}' });
+  const exampleJson = '{"pack":"<value>","inputs":{}}';
+  const first = buildEscalation({ occurrence: 1, exampleJson });
   assert.equal(first.fixSuffix, null);
   assert.equal(first.exampleJson, null);
-  const second = buildEscalation({ occurrence: 2, exampleJson: '{"pack":"<工作流编号>","inputs":{}}', category: '参数无效' });
+  const second = buildEscalation({ occurrence: 2, exampleJson, category: 'invalid_parameters' });
   assert.equal(second.tier, 2);
-  assert.match(second.countLabel, /这是一小时内第 2 次同样的错误/);
-  assert.ok(second.fixSuffix?.includes(second.countLabel));
-  assert.ok(second.fixSuffix?.includes('经输入格式核验的示例（需替换占位值）：'));
-  assert.ok(second.fixSuffix?.includes(second.exampleJson!));
+  assert.match(second.countLabel, /2 times within an hour/);
+  for (const part of [second.countLabel, exampleJson]) assert.ok(second.fixSuffix?.includes(part), part);
   assert.equal(second.categoryClose, null);
-  assert.doesNotMatch(second.fixSuffix!, FORBIDDEN_CALL_ERROR);
-  assert.doesNotMatch(second.fixSuffix!, /"x"/);
-  const third = buildEscalation({ occurrence: 3, exampleJson: '{"pack":"<工作流编号>","inputs":{}}', category: '参数无效' });
+  const third = buildEscalation({ occurrence: 3, exampleJson, category: 'invalid_parameters' });
   assert.equal(third.tier, 3);
-  assert.match(third.countLabel, /这是一小时内第 3 次同样的错误/);
-  assert.ok(third.categoryClose?.includes('照原样重试不会成功'));
-  assert.ok(third.fixSuffix?.includes(third.countLabel));
-  assert.ok(third.fixSuffix?.includes('照原样重试不会成功'));
-  assert.doesNotMatch(third.fixSuffix!, /替代路径/);
-  assert.doesNotMatch(third.fixSuffix!, FORBIDDEN_CALL_ERROR);
+  for (const part of [third.countLabel, exampleJson, third.categoryClose!]) assert.ok(third.fixSuffix?.includes(part), part);
+  // Without an example there is nothing the call could be changed to, so the third time adds the count alone.
+  assert.equal(buildEscalation({ occurrence: 3, exampleJson: null, category: 'invalid_parameters' }).categoryClose, null);
 });
 
-test('1st / 2nd / 3rd composed prose uses D2 first sentence then escalation', () => {
-  const category = categoryOfCallError('SUBMISSION_SCHEMA_VIOLATION')!;
-  assert.equal(category, '参数无效');
-  const message = '/pack 是必填的字符串，这次没有给出';
-  const baseFix = '请在 /pack 写 list_task_packs 返回的编号。规则见 start_run 输入格式的 pack';
-  const example = checkedExampleFromInputSchema(PUBLISHED.get('start_run')!.inputSchema, StartRunInput)!;
-  assert.equal(StartRunInput.safeParse(JSON.parse(example)).success, true);
-  assert.doesNotMatch(example, /"x"/);
-
-  const first = formatCategoryCallError({ category, message, fix: baseFix });
-  assert.equal(
-    first,
-    '参数无效：/pack 是必填的字符串，这次没有给出。请在 /pack 写 list_task_packs 返回的编号。规则见 start_run 输入格式的 pack。',
-  );
-  assert.doesNotMatch(first, FORBIDDEN_CALL_ERROR);
-
-  const secondParts = buildEscalation({ occurrence: 2, exampleJson: example, category });
-  const secondFix = withEscalatedFix({ code: 'SUBMISSION_SCHEMA_VIOLATION', message, fix: baseFix }, secondParts).fix!;
-  const second = formatCategoryCallError({ category, message, fix: secondFix });
-  assert.match(second, /^参数无效：/);
-  assert.match(second, /这是一小时内第 2 次同样的错误/);
-  assert.match(second, /经输入格式核验的示例（需替换占位值）：/);
-  assert.ok(second.includes(example));
-  assert.doesNotMatch(second, FORBIDDEN_CALL_ERROR);
-
-  const thirdParts = buildEscalation({ occurrence: 3, exampleJson: example, category });
-  const thirdFix = withEscalatedFix({ code: 'SUBMISSION_SCHEMA_VIOLATION', message, fix: baseFix }, thirdParts).fix!;
-  const third = formatCategoryCallError({ category, message, fix: thirdFix });
-  assert.match(third, /这是一小时内第 3 次同样的错误/);
-  assert.match(third, /照原样重试不会成功/);
-  assert.doesNotMatch(third, /替代路径/);
-  assert.doesNotMatch(third, FORBIDDEN_CALL_ERROR);
-});
-
-test('categoryCloseOf covers the five categories', () => {
-  assert.match(categoryCloseOf('参数无效')!, /照原样重试不会成功/);
-  assert.match(categoryCloseOf('无权限')!, /未给出对象和授权方式时/);
-  assert.match(categoryCloseOf('不存在')!, /可读名称和列表覆盖范围/);
-  assert.match(categoryCloseOf('已被占用')!, /具体冲突对象和处置方式/);
-  assert.match(categoryCloseOf('暂时不可用', 30)!, /请等待 30 秒/);
-  assert.match(categoryCloseOf('暂时不可用')!, /未给出重试时刻/);
-  assert.doesNotMatch(categoryCloseOf('无权限')!, /pack assign|联系管理员分配/);
-  assert.doesNotMatch(categoryCloseOf('已被占用')!, /测试环境/);
-});
-
-test('factOfCallError preserves producer text even when it contains category words', () => {
-  assert.equal(factOfCallError('参数无效：/pack 是必填的字符串，这次没有给出', '参数无效'), '参数无效：/pack 是必填的字符串，这次没有给出');
-  assert.equal(
-    formatCategoryCallError({
-      category: '参数无效',
-      message: '参数无效：/pack 是必填的字符串，这次没有给出',
-      fix: '请在 /pack 写 list_task_packs 返回的编号',
-    }),
-    '参数无效：参数无效：/pack 是必填的字符串，这次没有给出。请在 /pack 写 list_task_packs 返回的编号。',
-  );
+test('every category ends the repeats; only a failure whose time is known asks for one more', () => {
+  for (const category of CALL_ERROR_CATEGORY) assert.match(categoryCloseOf(category)!, /report/i, category);
+  assert.match(categoryCloseOf('temporarily_unavailable', 30)!, /Wait 30 seconds and repeat the call once/);
+  assert.doesNotMatch(categoryCloseOf('temporarily_unavailable')!, /repeat the call/);
+  assert.equal(categoryCloseOf(null), null);
 });
 
 test('every emitted tool schema example passes that tool input safeParse and avoids "x"', () => {
@@ -248,6 +184,11 @@ test('every emitted tool schema example passes that tool input safeParse and avo
     assert.equal(input.safeParse(parsed).success, true, name);
     assert.doesNotMatch(json!, /"x"/);
   }
+});
+
+test('a refused upload gets no example: nothing stands for the content of a file, and the call of another action is none', () => {
+  const { inputSchema } = PUBLISHED.get('upload_file')!;
+  for (const given of [{ file_path: '/srv/cases/map.json' }, { memory: { title: 't' } }]) assert.equal(checkedExampleFromInputSchema(inputSchema, UploadFileInput, new Map(Object.entries(given))), null, JSON.stringify(given));
 });
 
 test('pack-scoped codes accept only pack-declared examples that pass the tool input', () => {
@@ -312,8 +253,8 @@ test('escalateProtocolErrors with path facts syncs 1st / 2nd / 3rd shapes', asyn
   const published = PUBLISHED.get('start_run')!;
   const base = {
     code: 'SUBMISSION_SCHEMA_VIOLATION',
-    message: '/pack 是必填的字符串，这次没有给出',
-    fix: '请在 /pack 写 list_task_packs 返回的编号。规则见 start_run 输入格式的 pack',
+    message: '/pack is missing. It has to be a string',
+    fix: 'Give at /pack a pack that list_task_packs returns',
     path: '/pack',
   };
   const first = await escalateProtocolErrors({
@@ -325,10 +266,6 @@ test('escalateProtocolErrors with path facts syncs 1st / 2nd / 3rd shapes', asyn
     inputSchema: published.inputSchema,
   });
   assert.equal(first[0].fix, base.fix);
-  assert.equal(
-    formatCategoryCallError({ category: '参数无效', message: first[0].message, fix: first[0].fix }),
-    '参数无效：/pack 是必填的字符串，这次没有给出。请在 /pack 写 list_task_packs 返回的编号。规则见 start_run 输入格式的 pack。',
-  );
 
   prior = 1;
   const second = await escalateProtocolErrors({
@@ -339,12 +276,11 @@ test('escalateProtocolErrors with path facts syncs 1st / 2nd / 3rd shapes', asyn
     input: StartRunInput,
     inputSchema: published.inputSchema,
   });
-  assert.match(second[0].fix!, /这是一小时内第 2 次同样的错误/);
-  assert.match(second[0].fix!, /经输入格式核验的示例（需替换占位值）：/);
-  const exampleMatch = /经输入格式核验的示例（需替换占位值）：(\{.*\})/.exec(second[0].fix!);
-  assert.ok(exampleMatch);
-  assert.equal(StartRunInput.safeParse(JSON.parse(exampleMatch![1])).success, true);
-  assert.doesNotMatch(second[0].fix!, FORBIDDEN_CALL_ERROR);
+  assert.ok(second[0].fix!.startsWith(`${base.fix}. `), 'the step of the refusal itself comes first');
+  assert.match(second[0].fix!, /2 times within an hour/);
+  const example = /with placeholders: (\{.*\})\.$/.exec(second[0].fix!);
+  assert.ok(example);
+  assert.equal(StartRunInput.safeParse(JSON.parse(example[1]!)).success, true);
 
   prior = 2;
   const third = await escalateProtocolErrors({
@@ -355,54 +291,45 @@ test('escalateProtocolErrors with path facts syncs 1st / 2nd / 3rd shapes', asyn
     input: StartRunInput,
     inputSchema: published.inputSchema,
   });
-  assert.match(third[0].fix!, /这是一小时内第 3 次同样的错误/);
-  assert.match(third[0].fix!, /照原样重试不会成功/);
-  assert.doesNotMatch(third[0].fix!, /替代路径/);
-  assert.doesNotMatch(third[0].fix!, FORBIDDEN_CALL_ERROR);
+  assert.match(third[0].fix!, /3 times within an hour/);
+  assert.ok(third[0].fix!.includes(categoryCloseOf('invalid_parameters')!));
 });
 
 test('withEscalatedFix preserves error facts and identifies the recommendation component', () => {
-  const parts = buildEscalation({ occurrence: 2, exampleJson: '{"pack":"<工作流编号>","inputs":{}}', category: '不存在' });
+  const parts = buildEscalation({ occurrence: 2, exampleJson: '{"pack":"<value>","inputs":{}}', category: 'not_found' });
   const error = withEscalatedFix(
-    { code: 'SOURCE_ABSENT', message: 'Hub 里没有名为「toy」的工作流或技能', fix: '请核对名称' },
+    { code: 'SOURCE_ABSENT', message: 'The Hub has no workflow or skill named “toy”', fix: 'Check the name' },
     parts,
   );
   assert.equal(error.recommendation_warrant, REFUSAL_ESCALATION_WARRANT);
   assert.equal(error.warrant, undefined);
   assert.equal(error.code, 'SOURCE_ABSENT');
-  assert.equal(error.message, 'Hub 里没有名为「toy」的工作流或技能');
-  assert.ok(error.fix?.startsWith('请核对名称。'));
+  assert.equal(error.message, 'The Hub has no workflow or skill named “toy”');
+  assert.ok(error.fix?.startsWith('Check the name. '));
   assert.ok(error.fix?.includes(parts.countLabel));
-  assert.doesNotMatch(error.fix!, FORBIDDEN_CALL_ERROR);
-});
-
-test('fixByRole keeps an admin fix that already carries the D5 escalation suffix', () => {
-  const mapped = fixByRole('SOURCE_NOT_PERMITTED', 'admin')!;
-  const parts = buildEscalation({ occurrence: 2, exampleJson: null, category: '无权限' });
-  const escalated = `${mapped}。${parts.fixSuffix}。`;
-  assert.ok(/这是一小时内第 2 次同样的错误/.test(escalated));
-  assert.equal(fixByRole('SOURCE_NOT_PERMITTED', 'admin', escalated), escalated);
+  // A refusal without a step of its own gets the count alone, not a sentence about the step that is missing.
+  assert.equal(withEscalatedFix({ code: 'SOURCE_ABSENT', message: 'a' }, parts).fix, parts.fixSuffix);
 });
 
 test('escalation recognition uses the independent recommendation warrant and survives protocol serialization', () => {
   const original = { code: 'SUBMISSION_SCHEMA_VIOLATION', message: '合成输入事实', fix: '合成修正步骤', path: '/pack' };
-  const first = withEscalatedFix(original, buildEscalation({ occurrence: 1, exampleJson: null, category: '参数无效' }));
+  const first = withEscalatedFix(original, buildEscalation({ occurrence: 1, exampleJson: null, category: 'invalid_parameters' }));
   assert.equal(first, original);
   assert.equal(isEscalatedError(first), false);
-  const second = withEscalatedFix(original, buildEscalation({ occurrence: 2, exampleJson: null, category: '参数无效' }));
+  const second = withEscalatedFix(original, buildEscalation({ occurrence: 2, exampleJson: null, category: 'invalid_parameters' }));
   assert.equal(second.recommendation_warrant, REFUSAL_ESCALATION_WARRANT);
   assert.equal(second.warrant, undefined);
   const parsed = ProtocolError.parse(JSON.parse(JSON.stringify(second)));
   assert.equal(isEscalatedError(parsed), true);
-  assert.equal(isEscalatedError({ ...original, message: '这是一小时内第 3 次同样的错误', fix: '这是一小时内第 9 次参数无效' }), false);
+  assert.equal(isEscalatedError({ ...original, message: 'The same error has come 3 times within an hour' }), false);
   assert.equal(isEscalatedError({ ...original, recommendation_warrant: REFUSAL_ESCALATION_WARRANT + '.other' }), false);
   assert.equal(isEscalatedError({ ...original, warrant: REFUSAL_ESCALATION_WARRANT }), false);
-  assert.equal(withEscalatedFix(parsed, buildEscalation({ occurrence: 3, exampleJson: null, category: '参数无效' })), parsed);
+  assert.equal(withEscalatedFix(parsed, buildEscalation({ occurrence: 3, exampleJson: null, category: 'invalid_parameters' })), parsed);
 });
 
 test('the source warrant is retained independently when its recommendation is escalated', () => {
   const original = { code: 'SUBMISSION_SCHEMA_VIOLATION', message: '合成输入事实', fix: '合成修正步骤', path: '/pack', warrant: 'synthetic-source@1' };
-  const answer = withEscalatedFix(original, buildEscalation({ occurrence: 2, exampleJson: null, category: '参数无效' }));
+  const answer = withEscalatedFix(original, buildEscalation({ occurrence: 2, exampleJson: null, category: 'invalid_parameters' }));
   assert.notEqual(answer, original);
   assert.equal(answer.recommendation_warrant, REFUSAL_ESCALATION_WARRANT);
   assert.equal(answer.warrant, 'synthetic-source@1');

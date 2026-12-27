@@ -1,0 +1,6 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "在客户端查 Plumb 推理网关的模型与就绪状态、唤醒后端或提交判别题时使用；工具受 TLS 与主机锁定约束，另有供工作流内嵌的客户端模块，不代 Hub 调用模型。": "Use it on the client to look up the models of the Plumb inference gateway and whether they are ready, to wake the backend, or to submit judgment questions. The tool is bound to TLS and to a locked host. There is also a client module that workflows embed. The pack does not call a model on behalf of the Hub."
+  }
+}

@@ -98,6 +98,13 @@ export interface RunsEngine extends RunsService {
   runsFor(user: Principal, pack: string, query?: { limit?: number; cursor?: string | null }): Promise<Page<RunRecord>>;
 }
 
+/**
+ * A pass over every run reads gigabytes and took 11 to 14 minutes on 2026-12-26, side by side with the hand-in and the dispatch of a workbook of 138 cases, which then was not sent in time. So a pass waits between two runs
+ * while a call that starts a run or hands one in is being answered, or a dispatch is at its checks. It waits so long in all and then goes on beside them: with many authors at work there is always such a call.
+ */
+const GIVES_WAY_MS = 10 * 60_000;
+const LOOKS_AGAIN_MS = 50;
+
 export function createRunsService(deps: RunsEngineDeps): RunsEngine {
   const ctx = createEngineContext(deps);
   // Only an operation-owned context may retain parsed inputs, including in future service methods.
@@ -106,7 +113,12 @@ export function createRunsService(deps: RunsEngineDeps): RunsEngine {
   let timer:ReturnType<typeof setInterval>|null=null;
   let aborted=false;
   const memory=newMaintenanceMemory();
-  const maintain=(options:{incremental?:boolean}={}):Promise<void>=>ongoing??=(background('maintain-runs',()=>withDocuments(ctx,undefined,current=>maintainRuns(current,()=>aborted,options.incremental===true?memory:undefined))).finally(()=>{ongoing=null;}));
+  let answering=0;
+  const answered=async<T>(work:()=>Promise<T>):Promise<T>=>{answering++;try{return await work();}finally{answering--;}};
+  const givesWay=(left=GIVES_WAY_MS)=>async():Promise<void>=>{
+    while(left>0&&!aborted&&(answering>0||deps.dispatch?.preparing?.()===true)){await new Promise(resolve=>setTimeout(resolve,LOOKS_AGAIN_MS));left-=LOOKS_AGAIN_MS;}
+  };
+  const maintain=(options:{incremental?:boolean}={}):Promise<void>=>ongoing??=(background('maintain-runs',()=>withDocuments(ctx,undefined,current=>maintainRuns(current,()=>aborted,options.incremental===true?memory:undefined,givesWay()))).finally(()=>{ongoing=null;}));
   // Submissions stored before citations were indexed get their index in the background: a pass at the start and at every
   // tick until one reaches its end (backfillCitations). Stopping aborts the pass under way; the next one resumes it.
   let indexing:Promise<void>|null=null;
@@ -140,17 +152,17 @@ export function createRunsService(deps: RunsEngineDeps): RunsEngine {
     async stopMaintenance(options={}){if(timer){clearInterval(timer);timer=null;}if(options.abort===true)aborted=true;stopIndexing.abort();try{await indexing;await summarizing;await ongoing;}finally{aborted=false;}},
     listRequests(user,run,options) { return withRequestPermissions(ctx.deps.records.artifacts,user,()=>withQueryReads(ctx,current=>requestsOf(current,user,run,options))); },
     async startRun(user, input, context) {
-      return withDocuments(ctx,context,async current=>(await startRun(current,user,input,context,{host:'local_circle'})).answer,user);
+      return answered(()=>withDocuments(ctx,context,async current=>(await startRun(current,user,input,context,{host:'local_circle'})).answer,user));
     },
     startRunDetailed(user, input, context) {
-      return withDocuments(ctx,context,current=>startRun(current,user,input,context,{host:'local_circle'}),user);
+      return answered(()=>withDocuments(ctx,context,current=>startRun(current,user,input,context,{host:'local_circle'}),user));
     },
     async startHubRun(configurer, input, context) {
       if (configurer.role !== 'admin') return refused([unavailableError('/pack')]);
       return withDocuments(ctx,context,current=>startRun(current,configurer,input,context,{host:'hub'}),configurer);
     },
     submitResult(user, args, context) {
-      return withDocuments(ctx,context,current=>submitResult(current,user,args,context),user);
+      return answered(()=>withDocuments(ctx,context,current=>submitResult(current,user,args,context),user));
     },
     resolveReference(user, input, context) {
       return withDocuments(ctx,context,current=>previewReference(current,user,input,context),user);

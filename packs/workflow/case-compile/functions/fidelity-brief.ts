@@ -3,7 +3,7 @@ import { planStateOf } from './plan-state.ts';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { auditHolds, isJudged, briefText, fidelityScope, fidelityBrief, unknownAuthorStepRefs, type FidelityBrief } from './fidelity.ts';
-import { expandValue } from './length-literals.ts';
+import { expandValue, hasCompactQuote } from './length-literals.ts';
 import { isPlanIr, placeholderRefused, PlanNotLowered, resolvePlanWithRunDir } from './plan-ir.ts';
 import { planDataOf } from './subject.ts';
 import { readLateFile, recompositionRecordOf } from './late.ts';
@@ -34,13 +34,13 @@ export async function planCases(runDirectory: string, plans: string): Promise<{ 
     if (!eligibility.process) { skipped.push({ file, reason: eligibility.reason! }); continue; }
     let value: Record<string, unknown> = raw;
     let wasIr = false;
-    if (isPlanIr(raw)) {
+    if (isPlanIr(raw) || hasCompactQuote(raw)) {
       let expandedIr: unknown = raw;
       try { expandedIr = expandValue(raw).value; } catch (error) { throw placeholderRefused(file, error); }
       const resolvedIr = await resolvePlanWithRunDir(expandedIr, resolved.directory.lexical, run, late);
       if (!resolvedIr.ok) throw new PlanNotLowered(file, resolvedIr.problems);
       value = resolvedIr.value;
-      wasIr = true;
+      wasIr = resolvedIr.wasIr;
     }
     const data = planDataOf(value);
     const { fidelity: _judged, ...plan } = isRecord(data) ? data : {};

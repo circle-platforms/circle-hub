@@ -1,6 +1,7 @@
 // Pack builder for tests: writes a pack directory with a correct manifest (pack.json with every file's SHA-256 and size)
 // from an in-memory description, plus small synthetic workflow, product and system packs and helpers to corrupt one byte
 // with or without signing the manifest again. Every name and text here is invented.
+import '../../../testing/own-folder.ts';
 import { createHash } from 'node:crypto';
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

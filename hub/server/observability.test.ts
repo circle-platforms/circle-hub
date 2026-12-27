@@ -49,7 +49,7 @@ test('ordinary MCP initialization leads to a bundled, version-pinned skill', asy
   const folder = new URL('../../packs/skill/hub-observability/', import.meta.url);
   const manifest = JSON.parse(readFileSync(new URL('pack.json', folder), 'utf8'));
   const list = await client.call('list_task_packs', { kind: 'skill', pack_id: 'hub-observability' });
-  assert.match(list.content[0].text ?? '', /^本次查询找到 1 个可用 skill。\nHub 调用观测\n/);
+  assert.match(list.content[0].text ?? '', /^1 skill found\.\n- hub-observability@[0-9.]+ \(skill\): “Hub 调用观测”/);
   const { member_capabilities: _capabilities, ...listed } = list.structuredContent;
   const { packs: [pack] } = ListTaskPacksOutput.parse(listed);
   assert.equal(pack.pack, `hub-observability@${manifest.version}`);
@@ -87,7 +87,7 @@ test('session lists page within the live account scope and trace trees hide othe
   });
   await telemetry.flush();
   const listed = await a.call('get_nodes', { observability: { calls } });
-  assert.match(listed.content[0].text ?? '', /^调用记录 1 条。\n[^\n]*，list_task_packs，正常，耗时 \d+ 毫秒\n还有调用记录未列出，请继续读取。$/);
+  assert.match(listed.content[0].text ?? '', /^1 call, and there are more: read on with next\.\n[^\n]*, list_task_packs, ok, \d+ ms$/);
   const first = await observation(a, { calls });
   assert.ok('calls' in first && first.next);
   assert.equal(first.calls.length, 1);
@@ -142,7 +142,7 @@ test('large trace detail is capped and never replayed by long-call recovery', as
     pending.push(...pending.pop()!.children);
   }
   assert.equal(count, 200);
-  assert.match(reply.content[0].text ?? '', /^这次调用的步骤 200 个，超过读取上限，只列出一部分。\nget_nodes，耗时 \d+ 毫秒[^\n]*\n  slow-query，耗时 0 毫秒，警告\n/);
+  assert.match(reply.content[0].text ?? '', /^200 steps of this call\. There are more than can be read\.\nget_nodes, \d+ ms[^\n]*\n  slow-query, 0 ms, warning\n/);
   assert.match(JSON.stringify(reply.content), /slow-query/);
   assert.doesNotMatch(JSON.stringify(reply.content), /synthetic-private-text/);
   const recovered = await client.call('get_nodes', { call_query: { get_nodes: args, trace: reply.structuredContent.trace } });
@@ -169,5 +169,5 @@ test('a call whose steps all fell in one millisecond is listed with the call its
   const detail = GetNodesOutput.parse(reply.structuredContent).observability;
   assert.ok(detail && 'trace' in detail && detail.trace?.truncated);
   assert.deepEqual(detail.trace.roots.map((root) => [root.name, root.children.length]), [['get_nodes', 199]]);
-  assert.match(reply.content[0].text ?? '', /^这次调用的步骤 200 个，超过读取上限，只列出一部分。\nget_nodes，耗时 0 毫秒[^\n]*\n  slow-query，耗时 0 毫秒，警告\n/);
+  assert.match(reply.content[0].text ?? '', /^200 steps of this call\. There are more than can be read\.\nget_nodes, 0 ms[^\n]*\n  slow-query, 0 ms, warning\n/);
 });

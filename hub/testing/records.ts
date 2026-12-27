@@ -1,5 +1,7 @@
 // A ready RecordsKit for tests: a fresh database (in a given temporary cluster, or in its own), a temp data directory and a
 // FileKeyProvider whose key is created explicitly. close() removes all of it.
+import './own-folder.ts';
+import './no-disk-sync.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

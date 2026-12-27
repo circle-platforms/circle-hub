@@ -2,7 +2,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { TeamId } from '../../contracts/api.ts';
 import { PackId } from '../../contracts/src/common.ts';
-import { isPermissionRole } from '../../contracts/generated/vocabulary.ts';
+import { isPermissionRole, PermissionKindSchema } from '../../contracts/generated/vocabulary.ts';
 import { step } from './trace-usage.ts';
 import { isAdmin } from './permissions.ts';
 import type { AuthorizationBody, AuthorizationRecord, Principal, User, Transaction } from './api.ts';
@@ -85,6 +85,12 @@ export function requestPermissions(user: string): RequestPermissions | null {
   return snapshot?.active && snapshot.principalId === user ? snapshot : null;
 }
 
+/**
+ * The decisions a snapshot answers from: what is assigned, and what is shared. The others that name the account or the whole Hub, one for each version
+ * it ever published and each configuration of a resource, say nothing of what it may use, and there are more of them than of these.
+ */
+const ANSWERED = PermissionKindSchema.extract(['assign', 'resource_assign', 'share']).options;
+
 export async function capturePermissionSnapshots(db: Database, userIds: readonly string[], at: Date, tx?: Transaction): Promise<Map<string, RequestPermissions>> {
   const ids = [...new Set(userIds)];
   const snapshots = new Map(ids.map(id => [id,new RequestPermissions(id,null,at,[])]));
@@ -118,12 +124,12 @@ export async function capturePermissionSnapshots(db: Database, userIds: readonly
   ), grants AS (
     SELECT DISTINCT ON (s.reader,(r.body::jsonb)->>'permission',(r.body::jsonb)->>'subject',(r.body::jsonb)->>'object')
       s.reader,r.seq,r.id,r.digest,r.kind,r.schema,r.provenance,r.created_at,r.body
-    FROM subjects s JOIN record_index i ON i.key='authz.subject-any' AND i.value=s.value
+    FROM subjects s CROSS JOIN unnest($3::text[]) AS p(permission) JOIN record_index i ON i.key='authz.subject' AND i.value=p.permission||'|'||s.value
     JOIN records r ON r.digest=i.digest AND r.kind='authorization'
     ORDER BY s.reader,(r.body::jsonb)->>'permission',(r.body::jsonb)->>'subject',(r.body::jsonb)->>'object',i.record_seq DESC
   ) SELECT u.id AS user_id,u.name AS user_name,u.role AS user_role,u.disabled AS user_disabled,u.deleted_at AS user_deleted_at,
       u.created_at AS user_created_at,u.updated_at AS user_updated_at,grants.*
-    FROM accounts u LEFT JOIN grants ON grants.reader=u.id`, [ids,at.toISOString()],tx);
+    FROM accounts u LEFT JOIN grants ON grants.reader=u.id`, [ids,at.toISOString(),ANSWERED],tx);
   const grouped = new Map<string, typeof rows.rows>();
   for (const row of rows.rows) { const id=String(row.user_id); const group=grouped.get(id)??[];group.push(row);grouped.set(id,group); }
   for (const [id,group] of grouped) {

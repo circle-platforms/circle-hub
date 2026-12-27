@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { envelopeOf } from '../functions/envelope.ts';
-import { currentTargetBuilds, givenBookingOf, hubRunReader, hubTools, main, NotReady, OpenWait, roundBooking, settledBooking, startRunWaiting, versionBeingRead, type CallTool, type ReadRun, type ToolAnswer, type WaitOptions } from './open-compile.ts';
+import { currentTargetBuilds, givenBookingOf, hubRunReader, hubTools, main, NotReady, openCompileToFile, OpenWait, roundBooking, settledBooking, startRunWaiting, versionBeingRead, type CallTool, type ReadRun, type ToolAnswer, type WaitOptions } from './open-compile.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileMindmap, compileProjection } from '../testing/tool-projection.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
 import { SCOPED_REOPEN } from '../testing/scoped-reopen.ts';
@@ -77,6 +77,11 @@ test('not ready: installed skill mismatch, refused starts and bad arguments stop
 
   const h3 = hub({ list_task_packs: packs(), 'start_run:recompose': said({ call_result: 'error', errors: [{ code: 'SOURCE_ABSENT', message: '敏捷平台上没有文档 900001', path: '/inputs/subject', fix: '核对文档号' }] }, true) }), r2 = await run(argv(s2.at('o2.json')), h3.connect, s2.root);
   assert.equal(r2.code, 65); assert.equal(r2.out, '无法编译：用例重组运行开不起来：敏捷平台上没有文档 900001（位置 /inputs/subject）；下一步：核对文档号\n' + kindLine({ kind: 'mind_map_unreadable' }));
+  // A specification that the Hub cannot read is named: the user corrects its path, and neither the key nor the maintainer has to do with it.
+  await writeFile(s2.at('spec.json'), JSON.stringify([{ file: 'manual:file:spec/one.md' }, { file: 'manual:file:spec/two.md' }]));
+  const h4 = hub({ list_task_packs: packs(), 'start_run:recompose': said({ call_result: 'error', errors: [{ code: 'SOURCE_ABSENT', message: '手册库里没有这个文件', path: '/inputs/evidence/1', fix: '核对路径' }] }, true) }), r3 = await run([...argv(s2.at('o3.json')), '--spec', s2.at('spec.json')], h4.connect, s2.root);
+  assert.equal(r3.code, 65); assert.ok(r3.out.endsWith('下一步：核对路径\n' + kindLine({ kind: 'specification_unreadable', what: 'spec/two.md' })), r3.out);
+  assert.deepEqual((h4.calls.at(-1)!.args.inputs as Record<string, unknown>).evidence, [{ external: 'manual:file:spec/one.md' }, { external: 'manual:file:spec/two.md' }]);
   await writeFile(s2.at('exists.json'), '{}'); const again = hub({});
   const out = await run(argv(s2.at('exists.json')), again.connect, s2.root);
   assert.equal(out.code, 75); assert.match(out.out, /^无法编译：--out .+ 已经存在，不覆盖/); assert.equal(again.calls.length, 0);
@@ -86,6 +91,7 @@ test('not ready: installed skill mismatch, refused starts and bad arguments stop
 
 test('the machine part of a tool answer is the JSON after the marker', () => {
   assert.deepEqual(envelopeOf('文字\n供模型引用\n{"call_result":"ok"}'), { call_result: 'ok' });
+  assert.deepEqual(envelopeOf('Text {\nMachine-readable answer\n{"call_result":"ok"}', { marked: true }), { call_result: 'ok' }, 'the heading the Hub will have');
   assert.deepEqual(envelopeOf('{"call_result":"error"}'), { call_result: 'error' });
   assert.equal(envelopeOf('没有机器部分'), null);
   // A kept file that may not be an answer at all is read only under the heading, and what follows the object is not part of it.
@@ -231,6 +237,30 @@ test('a rework plan run reuses the accepted recompose run, and scope/exclude/aut
   const content = await run(argv(at('bad.json'), ['--scope', JSON.stringify(scope)]), hub(answers).connect, root);
   assert.deepEqual([content.code, /文件的路径/.test(content.out), content.out.includes(scope.cases[0]!)], [64, true, false], content.out);
   assert.equal(existsSync(at('bad.json')), false);
+});
+
+test('the plan run is bound by their digests to the specifications of the recomposition run, of one that has just been opened and of one that is gone on with, and to none where that run has none or cannot be read', async () => {
+  const { root, at } = await setup(), spec = { reference: 'src:' + '6'.repeat(64), artifact: '7'.repeat(64) }, sources = [{ slot: 'subject', reference: 'src:' + '5'.repeat(64), media_type: 'application/json' }, { ...spec, slot: 'evidence', role: 'expected', media_type: 'text/markdown; charset=utf-8', external: 'manual:file:spec.md' }];
+  const evidence = async (name: string, flags: string[], opened: Record<string, unknown>, readRun?: ReadRun): Promise<unknown> => {
+    const h = hub({ list_task_packs: packs(), 'start_run:recompose': said({ ...RECOMPOSED.envelope, run: { run: RECOMPOSE, ...opened } }), 'start_run:case-compile': PLANNED }), result = await run(argv(at(name), flags), h.connect, root, undefined, readRun);
+    assert.equal(result.code, 0, result.out);
+    return (h.calls.at(-1)!.args.inputs as Record<string, unknown>).evidence;
+  };
+  const goOn = ['--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64)], reads = (held: Record<string, unknown> | null): ReadRun => async (id) => (id === RECOMPOSE ? held : null);
+  assert.deepEqual([await evidence('new.json', [], { sources }), await evidence('on.json', goOn, {}, reads({ run: RECOMPOSE, sources }))], [[spec], [spec]]);
+  // The run of all cases has the plans of the run before it, which quote what that one was bound to. The file in the store was changed since, and the new recomposition run is bound to what it is now.
+  const before = 'run_01' + 'b'.repeat(24), changed = [{ ...sources[1]!, reference: 'src:' + '9'.repeat(64) }];
+  const whole = async (name: string, readRun: ReadRun, comes: { whole?: string; quoted?: string } = { whole: before }): Promise<unknown> => {
+    const h = hub({ list_task_packs: packs(), 'start_run:case-compile': PLANNED });
+    await openCompileToFile({ hub: 'http://127.0.0.1:9/mcp', bearer: 'synthetic-token-1234', subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, out: at(name), reuse: { run: RECOMPOSE, record: 'rec:' + 'c'.repeat(64) }, ...comes }, h.connect, root, readRun);
+    return (h.calls.at(-1)!.args.inputs as Record<string, unknown>).evidence;
+  };
+  const joint = { run: RECOMPOSE, sources: changed };
+  assert.deepEqual([await whole('whole.json', async (id) => (id === before ? { run: before, sources } : id === RECOMPOSE ? joint : null)), await whole('whole-unread.json', async (id) => (id === RECOMPOSE ? joint : null))], [[spec], [{ ...spec, reference: 'src:' + '9'.repeat(64) }]]);
+  // So has every run that goes on with plans after that one, also where the run of all cases was given up. One whose plan run had none is bound to those of its recomposition run.
+  const goesOn = (id: string, held: Record<string, unknown>): ReadRun => async (asked) => (asked === id ? held : asked === RECOMPOSE ? joint : null);
+  assert.deepEqual([await whole('later.json', goesOn(before, { run: before, sources }), { quoted: before }), await whole('later-bare.json', goesOn(before, { run: before, sources: sources.slice(0, 1) }), { quoted: before })], [[spec], [{ ...spec, reference: 'src:' + '9'.repeat(64) }]]);
+  assert.deepEqual([await evidence('bare.json', [], { sources: sources.slice(0, 1) }), await evidence('on-bare.json', goOn, {}, reads({ run: RECOMPOSE, sources: sources.slice(0, 1) })), await evidence('unread.json', goOn, {}, reads(null))], [undefined, undefined, undefined]);
 });
 
 test('each booking supplies its own documents, and wrong documents, absent declarations or ambiguous rows stop', async () => {
@@ -839,4 +869,46 @@ test('open-compile --booking-fallback yes falls back to the active booking when 
   const badFlag = await run(argv(at('bad-fallback.json'), ['--booking-fallback', 'no']), connect, root);
   assert.equal(badFlag.code, 64);
   assert.match(badFlag.out, /--booking-fallback 只能写 yes，收到 no/);
+});
+
+async function whyNotOpened(connect: ReturnType<typeof hub>['connect']) {
+  const { root, at } = await setup(), before = process.cwd();
+  const result = await run(argv(at('open.json'), ['--version', '3.2']), connect, root);
+  assert.notEqual(result.code, 0);
+  const { makeWorld, startArgs } = await import('../testing/flow-bench.ts');
+  try {
+    const w = await makeWorld({ cases: 1, intercept: tool => tool === 'open-compile.ts' ? { code: result.code, output: result.out } : undefined });
+    return await w.run(startArgs({ booking_acquired: false }));
+  } finally { process.chdir(before); }
+}
+
+test('an unresolved build tells the user which build and version the Hub could not match', async () => {
+  const refused = said({ call_result: 'error', errors: [{ code: 'REFERENCE_UNRESOLVED', path: '/build', message: 'internal detail' }] }, true);
+  const reply = await whyNotOpened(hub({ list_task_packs: packs(), 'start_run:recompose': refused }).connect);
+  assert.equal(reply.kind, 'hub_refused');
+  const reason = String(reply.reason);
+  assert.ok(reason.includes('Fixture_Build_A') && reason.includes('3.2'), reason);
+  assert.doesNotMatch(reason, /internal detail|\/build/);
+});
+
+test('a booking without an enabled executor identifies what is missing from the environment', async () => {
+  const reply = await whyNotOpened(hub({ list_task_packs: packs(undefined, undefined, []) }).connect);
+  assert.equal(reply.kind, 'executor_unset');
+  const unregistered = await whyNotOpened(hub({ list_task_packs: packs(undefined, undefined, [{ inputs: {}, manifest: BED_DOCS.inventory }]) }).connect);
+  assert.equal(unregistered.kind, 'executor_unset');
+  assert.notEqual(reply.reason, unregistered.reason);
+});
+
+test('opening a compile reports an unconfirmed manual once from either run and ignores unrelated notices', async () => {
+  const { root, at } = await setup();
+  const notice = 'The Hub could not confirm whether the manual is up to date. This run uses the material already in the Hub.';
+  const withNotice = (answer: ToolAnswer, warn: boolean) => said({ ...answer.envelope, notices: ['Other material', ...(warn ? [notice] : [])] });
+  for (const flags of [0, 1, 2, 3]) {
+    const h = hub({ list_task_packs: packs(), 'start_run:recompose': withNotice(RECOMPOSED, !!(flags & 1)), 'start_run:case-compile': withNotice(PLANNED, !!(flags & 2)) });
+    const result = await run(argv(at('open-' + flags + '.json')), h.connect, root);
+    assert.equal(result.code, 0, result.out);
+    const notes = JSON.parse(result.out.trim().split('\n').at(-1)!).notes ?? [];
+    assert.equal(notes.length, flags ? 1 : 0);
+    if (flags) assert.match(notes[0], /手册.*最新/);
+  }
 });

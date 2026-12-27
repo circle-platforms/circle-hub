@@ -186,7 +186,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
       if (unversioned) mounts.push({ product: id, line: null, path: pathOf(['产品', id, '不分版本']), root: unversioned.root });
     }
     return mounts.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-  }), (query, by) => reading.getNodes(query, by), async mount => {
+  }), reading, async mount => {
     const composition = await reading.compositionOf(mount.root);
     if (!composition) return null;
     return {
@@ -433,7 +433,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     reading.told = true;
     // What the Hub holds is not held up by its own checking: the run goes on with the root there is.
     const held = await heldRoot(productId, target);
-    if (held !== null) return { ok: true, root: held.info, updated: false, searched: [], query };
+    if (held !== null) return { ok: true, root: held.info, updated: false, searched: [], query, reason: `等待 ${versionWaitMs} 毫秒后仍未查完资料来源` };
     if (reading.ended !== null) {
       // It ended while this call looked for a root: the answer is there, nobody is told to wait for it.
       if ('error' in reading.ended.outcome) throw reading.ended.outcome.error;
@@ -558,7 +558,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
         if (seedling !== null) {
           const seeded = await knowledgeSeed({ ...api, __context: refreshCtx }, context.packs, admin, { product: productId, line: seedling.line, build: seedling.build, basis: seedling.basis, dryRun: false });
           if (!seeded.ok) {
-            return { ok: true, root: existing.info, updated: false, searched, query, reason: seeded.reason ?? (seeded.missing.map((gap) => gap.detail).join('；') || undefined) };
+            return { ok: true, root: existing.info, updated: false, searched, query, reason: seeded.reason ?? (seeded.missing.map((gap) => gap.detail).join('；') || '未能更新版本线的资料') };
           }
         } else {
           const buildForProduce = meta?.build ?? buildObj;
@@ -571,7 +571,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
             ...(meta?.directory_skill ? { directorySkill: meta.directory_skill } : {}),
           });
           if (!produced.ok || produced.root === null || produced.composition === null || produced.action === null) {
-            return { ok: true, root: existing.info, updated: false, searched, query, reason: produced.reason ?? undefined };
+            return { ok: true, root: existing.info, updated: false, searched, query, reason: produced.reason ?? '未能更新构建的资料' };
           }
           const artifactsBySha = await loadArtifactsBySha(refreshCtx, produced.sources);
           const originals = originalsFromProduction(refreshCtx, produced.sources, artifactsBySha, tracked.meta);
@@ -782,8 +782,11 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
       const reader:TreeReader={...productTree,
         read:async(root,path,entry,who)=>await spaces.version(root)?scoped.read(root,path,entry,who):productTree.read(root,path,entry,who),
         hasRoot:async(root,who)=>await spaces.version(root)?scoped.hasRoot!(root,who):productTree.hasRoot!(root,who),
+        withheld:(root,path,who)=>scoped.withheld!(root,path,who),
+        // The root of a space is no root of a product tree: who may not read it is not told whether it is there (D05 R[3]).
+        rootExists:async root=>await spaces.version(root)?null:productTree.rootExists!(root),
       };
-      return {...reader,read:(...args)=>withReadCache(()=>reader.read(...args)),readEntry:(...args)=>withReadCache(()=>reader.readEntry(...args)),...(reader.hasRoot?{hasRoot:(...args:Parameters<NonNullable<TreeReader['hasRoot']>>)=>withReadCache(()=>reader.hasRoot!(...args))}:{})};
+      return {...reader,read:(...args)=>withReadCache(()=>reader.read(...args)),readEntry:(...args)=>withReadCache(()=>reader.readEntry(...args)),...(reader.hasRoot?{hasRoot:(...args:Parameters<NonNullable<TreeReader['hasRoot']>>)=>withReadCache(()=>reader.hasRoot!(...args))}:{}),withheld:(...args)=>withReadCache(()=>reader.withheld!(...args))};
     },
     getNodes:async(query:NodesQuery,reader:Principal):Promise<NodesPage|null>=>withReadCache(async()=>{
       if(await spaces.version(query.root))return withoutEmptyConditions(await spaces.getNodes(query,reader));

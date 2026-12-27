@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { describe, test } from 'node:test';
+import { test } from 'node:test';
 import { sha256Hex } from '../../hub/records/api.ts';
 import { FedProcedureSchema } from '../../contracts/src/feeding.ts';
-import { fakeHub, skill } from '../../packs/workflow/knowledge-contribution/testing/operation-support.ts';
+import { enable, fakeHub, scratch, skill } from '../../packs/workflow/knowledge-contribution/testing/operation-support.ts';
 import { sessionDirectory } from '../../packs/workflow/knowledge-contribution/tools/operation-capture/lib/common.ts';
 import {
   capture, contribution, integrate, openOperationWorld, pageTarget, quote,
@@ -12,10 +12,11 @@ import {
 
 const PAGE_TEXT = 'Navigation: Synthetic Pools\nForm: Interval [10]\nManual: Interval [20]\n';
 
-describe('scenario 44: T5-1 synthetic WebUI originals and operation integration', () => {
-  test('accepts verbatim page procedures and rejects an altered element quote locally and at the Hub', async t => {
-    const world = await openOperationWorld(t, { manual: true });
-    if (!world) return;
+test('scenario 44: T5-1 synthetic WebUI originals and operation integration', async scenario => {
+  const world = await openOperationWorld(scenario, { manual: true });
+  if (!world) return;
+
+  await scenario.test('accepts verbatim page procedures and rejects an altered element quote locally and at the Hub', async () => {
     const path = await pageTarget(world);
     const saved = await capture(world, PAGE_TEXT, {
       url: 'http://192.0.2.45/synthetic/pools', bed: 'bench-web', device: 'edge-web',
@@ -59,17 +60,18 @@ describe('scenario 44: T5-1 synthetic WebUI originals and operation integration'
     resubmission.items[0].slots.contribution[0].data.feeding.steps[1].quote.text = 'Form: Interval [11]';
     const hubRefusal = await world.client.call('submit_result', resubmission);
     assert.equal(hubRefusal.out.acceptance, 'not_accepted', hubRefusal.text);
-    assert.match(JSON.stringify(hubRefusal.out.errors), /逐字/);
+    assert.match(JSON.stringify(hubRefusal.out.errors), /word for word/);
     assert.equal((await world.bed.hub.records.store.get(record))?.digest, record);
     const afterRefusal = await world.client.call('get_nodes', { root: world.root, paths: [path], depth: 0 });
     assert.equal(afterRefusal.out.nodes?.[0]?.contributions?.length, 1);
   });
 
-  test('sends page text through the loopback hook and stores an independent PNG byte for byte, never as a text quote', async t => {
+  await scenario.test('sends page text through the loopback hook and stores an independent PNG byte for byte, never as a text quote', async t => {
+    // The hook uploads to a stand-in that keeps what it received; the picture goes to the Hub.
     const fake = await fakeHub(t);
-    const world = await openOperationWorld(t, { captureUrl: fake.url });
-    if (!world) return;
-    const saved = await capture(world, PAGE_TEXT, {
+    const local = await scratch(t);
+    assert.equal((await enable(local, fake.url)).code, 0);
+    const saved = await capture({ ...world, local }, PAGE_TEXT, {
       url: 'http://192.0.2.45/synthetic/pools', bed: 'bench-web', device: 'edge-web',
     }, 'browser_snapshot');
     assert.ok(saved.event.output.file.endsWith('.txt'));
@@ -104,16 +106,15 @@ describe('scenario 44: T5-1 synthetic WebUI originals and operation integration'
     assert.equal(notText.isError, true, 'a PNG is not promoted to a text@1 quotation');
   });
 
-  test('submits a declared browser device and keeps the device and bed it names', async t => {
-    const world = await openOperationWorld(t, { manual: true });
-    if (!world) return;
+  await scenario.test('submits a declared browser device and keeps the device and bed it names', async () => {
     const path = await pageTarget(world);
-    const saved = await capture(world, PAGE_TEXT, {
-      url: 'http://192.0.2.45/synthetic/pools', bed: 'bench-web', device: 'edge-web',
+    // Another page, on a device and an environment no other procedure of this path names.
+    const saved = await capture(world, 'Navigation: Synthetic Pools\nForm: Size [4]\n', {
+      url: 'http://192.0.2.45/synthetic/pools', bed: 'bench-form', device: 'edge-form',
     }, 'browser_snapshot');
     const first = quote(saved.event, 1, 'Navigation: Synthetic Pools');
     const receipt = await integrate(world, [{
-      capture: saved.event.output.sha256, kind: 'procedure', path, device: 'edge-web',
+      capture: saved.event.output.sha256, kind: 'procedure', path, device: 'edge-form',
       statement: '合成页面设备声明', goal: '核对设备与台架',
       steps: [{ text: '打开合成池页面', quote: { line: 1, text: first.text } }],
     }]);
@@ -121,10 +122,10 @@ describe('scenario 44: T5-1 synthetic WebUI originals and operation integration'
     const record = receipt.result.contributions.stored[0].record;
     const view = await contribution(world, path, record);
     const feeding = FedProcedureSchema.parse(view.contribution.feeding);
-    assert.equal(feeding.device, 'edge-web');
-    assert.equal(feeding.bed, 'bench-web');
-    assert.match(view.note ?? '', /测试环境 edge-web，bench-web/);
+    assert.equal(feeding.device, 'edge-form');
+    assert.equal(feeding.bed, 'bench-form');
+    assert.match(view.note ?? '', /Test environment: edge-form, bench-form/);
     const page = await world.client.call('get_nodes', { root: world.root, paths: [path], depth: 0 });
-    assert.match(page.text, /测试环境 edge-web，bench-web/);
+    assert.match(page.text, /Seen on edge-form, bench-form/);
   });
 });

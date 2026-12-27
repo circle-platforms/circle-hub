@@ -1,3 +1,5 @@
+import '../testing/own-folder.ts';
+import '../testing/quick-sandbox.ts';
 import {TEST_KNOWLEDGE_READ_PORTS} from './testing/read-ports.ts';
 import type { Placement, ReadTier } from '../../contracts/generated/vocabulary.ts';
 // Test support for hub/knowledge: a synthetic product pack written to a temporary directory with real pack functions (run
@@ -10,7 +12,8 @@ import { dirname, join } from 'node:path';
 import { ProductDeclaration } from '../../contracts/src/product.ts';
 import type { ExternalRead, ExternalReadContext, ExternalReaderPort, PackHandle, PacksPort, ProductHandle } from '../ports.ts';
 import type { Limits, Principal, RecordsKit, User } from '../records/api.ts';
-import { createPackRegistry, temporaryDirectory } from '../runs/api.ts';
+import { createPackRegistry } from '../runs/api.ts';
+import { temporaryDirectory } from '../runs/packs/testing/builder.ts';
 import { createTestParserRegistry as createDefaultRegistry } from '../testing/parsers.ts';
 import { installMindmapFixture } from '../testing/skills.ts';
 import { osIsolationAvailable } from '../rules/api.ts';

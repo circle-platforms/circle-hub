@@ -1,16 +1,18 @@
-// The specifications of a compile, for the task of a writer and of a failure analysis. They are bound to the recomposition run, not to the plan run, so both were given the digest of one and
+// The specifications of a compile, for the task of a writer and of a failure analysis. Their files are read in the folder of the recomposition run. Both were once given the digest of one and
 // no file, and guessed at the columns and the parameters it explains: what a column shows, whether filters stand in one pair of quotes.
-import { lstat, readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { commandPath, type BriefKnowledge } from './authoring-brief.ts';
+import { boundSpecifications, LINE_END, linesIn, specificationText } from './bound-specifications.ts';
 import { SCOPES } from './compile-schedule.ts';
+import { isManualFile } from './manual-folder.ts';
 import { readSourceManifest } from './source-materials.ts';
-import { placeIn } from './specification-quote.ts';
+import { pathOfExternal } from './specification-search.ts';
 import { sizeWords } from './subagent-roles.ts';
 import { isRecord } from './text.ts';
 
-/** A specification bound to a recomposition run: what the run calls it, its file from the work folder on, and what stands in it, where that is text. */
-export interface Specification { reference: string; document: string | null; path: string; bytes: number; text: string | null }
+/** A specification bound to a recomposition run: what the run calls it, its file from the work folder on, and what stands in it, where that is text. `quotable`: a plan can quote it, for the plan run is bound to it as well, which one of an earlier version than 3.49.0 is not. */
+export interface Specification { reference: string; document: string | null; path: string; bytes: number; text: string | null; quotable?: boolean }
 
 const json = async (path: string): Promise<unknown> => { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } };
 const rows = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter(isRecord) : []);
@@ -26,25 +28,28 @@ async function recompositionDirectory(root: string, planRun: string, reference: 
   return null;
 }
 
-/** The specifications of the recomposition that the plan run in the directory `planRun` takes its cases from. `root` is the work folder. */
+/**
+ * The specifications of the recomposition that the plan run in the directory `planRun` takes its cases from. `root` is the work folder. The joint recomposition run of a run of all cases is never downloaded: there they are read in the plan
+ * run, which is bound to the same ones.
+ */
 export async function specificationsOf(root: string, planRun: string): Promise<Specification[]> {
-  const recomposition = rows(await json(join(planRun, 'sources.json'))).find((row) => row.slot === 'recomposition_run')?.reference;
-  const directory = typeof recomposition === 'string' ? await recompositionDirectory(root, planRun, recomposition) : null;
-  if (directory === null) return [];
-  const run = await json(join(directory, 'run.json')), bound = isRecord(run) ? rows(run.sources) : [], found: Specification[] = [];
+  const sources = rows(await json(join(planRun, 'sources.json'))), recomposition = sources.find((row) => row.slot === 'recomposition_run')?.reference;
+  const directory = (typeof recomposition === 'string' ? await recompositionDirectory(root, planRun, recomposition) : null) ?? planRun;
+  const run = await json(join(directory, 'run.json')), bound = isRecord(run) ? rows(run.sources) : [], own = boundSpecifications({ sources: sources.filter((row) => typeof row.file === 'string') }), found: Specification[] = [];
   for (const { slot, reference, file, media_type } of await readSourceManifest(directory).catch(() => [])) {
     if (slot !== 'evidence' || file === null) continue;
-    const at = join(directory, file), external = bound.find((source) => source.reference === reference)?.external;
-    found.push({ reference, document: typeof external === 'string' ? external.split('/').at(-1)! : null, path: relative(root, at), bytes: (await lstat(at)).size, text: media_type === null || media_type.startsWith('text/') ? await readFile(at, 'utf8') : null });
+    const at = join(directory, file), external = bound.find((source) => source.reference === reference)?.external, bytes = await readFile(at), quoted = own.find((one) => one.reference === reference);
+    found.push({ reference, document: typeof external === 'string' ? pathOfExternal(external).split('/').at(-1)! : null, path: relative(root, at), bytes: bytes.length, text: media_type === null || media_type.startsWith('text/') ? bytes.toString('utf8') : null,
+      ...(quoted !== undefined && specificationText(bytes, quoted.media_type) !== null ? { quotable: true } : {}) });
   }
   return found;
 }
 
-/** Lines of a specification, counted from 1 as the client's file reader counts them. */
+/** Lines of a specification, counted from 1 (LINE_END in bound-specifications.ts). */
 export interface Passage { from: number; to: number }
 interface Named { path: string; line: number; leads: boolean; paragraph: Passage }
 
-const LINE_END = /\r\n|\n|\r/, HEADING = /^#{1,6}\s/, ROW = /^\s*\|/, WORD = /[A-Za-z0-9][A-Za-z0-9_.:/-]*/g;
+const HEADING = /^#{1,6}\s/, ROW = /^\s*\|/, WORD = /[A-Za-z0-9][A-Za-z0-9_.:/-]*/g;
 /** A line without what its markup adds to the words. */
 const plain = (line: string): string => line.replace(/\\(?=[^\w\s])/g, '').replace(/[*`]/g, '');
 /** Whether nothing but a list mark stands before a word in its line, or in its cell of a table. */
@@ -92,44 +97,50 @@ export function commandPassages(text: string, knowledge: BriefKnowledge): Map<st
   return passages;
 }
 
-/** The headings of a text in Markdown, each behind the line it starts at. */
-function headingsOf(text: string): Array<{ level: number; said: string }> {
-  let code = false;
-  return text.split(LINE_END).flatMap((line, at) => {
-    if (/^\s*(?:```|~~~)/.test(line)) code = !code;
-    const title = code || !HEADING.test(line) ? '' : plain(line).replace(/^#+|#+\s*$/g, '').trim();
-    return title ? [{ level: line.search(/[^#]/), said: `${at + 1} ${title}` }] : [];
-  });
-}
 /**
- * For each text a line with its headings, for a reader who looks for something that no command names: as many levels from the top as `room` characters hold for all the texts together. Null
- * where a text has fewer than two of them, or where no room is left for those of its first level.
+ * Where the documents of a compile are and how they are read, the same for whoever recomposes a case, writes its plan or analyses its run. Each looks for himself what he needs in them: the headings of one specification had
+ * more room in a task than what it says of the commands of the case. `specifications` has a line for each, or says why there is none; `manual` is the folder with the sections of the manual, or its one file (manual-folder.ts). `text`: one of
+ * them at least is a text, which these tools read by its lines. `parts`: what the parts of the manual hold (manualParts).
  */
-export function headingLines(texts: ReadonlyArray<string | null>, room: number): Array<string | null> {
-  const found = texts.map((text) => (text === null ? [] : headingsOf(text)));
-  const downTo = (level: number): Array<string | null> => found.map((all) => {
-    const shown = all.filter((one) => one.level <= level);
-    return shown.length < 2 ? null : `Its headings${shown.length === all.length ? '' : ` of level 1${level > 1 ? ` to ${level}` : ''}`}, by line: ${shown.map((one) => one.said).join('; ')}`;
-  });
-  for (let level = 6; level > 1; level--) { const lines = downTo(level); if (lines.reduce((sum, line) => sum + (line?.length ?? 0), 0) <= room) return lines; }
-  let left = room;
-  return downTo(1).map((line) => { left -= line?.length ?? 0; return left < 0 ? null : line; });
+export function documentLines(specifications: readonly string[], manual: string | null, { bound = specifications.length > 0, text = bound, parts = [] }: { bound?: boolean; text?: boolean; parts?: readonly string[] } = {}): string[] {
+  if (!specifications.length && manual === null) return [];
+  return ['## The specification and the manual', ...(specifications.length ? specifications : [NO_SPECIFICATION]),
+    ...(text ? ['In a specification, grep "# " with output_mode content lists the headings with their line numbers, and read_file reads from any line on.'] : []),
+    ...(manual === null ? [] : [`- Manual of this build: ${isManualFile(manual) ? `the file ${manual}. A section starts with its place, "# /manual/..."; grep finds words in it, and read_file reads from any line on` : `the folder ${manual}. The text of a section is <section>.txt, and its subsections are in the folder <section>. ls lists them; grep finds words in all of it`}. The line above a passage has its reference, tree:...${parts.length > 1 ? ` Its parts: ${parts.join('; ')}.` : ''}`]),
+    ...(bound && manual !== null ? ['Where the two do not agree, the specification takes precedence over the manual.'] : [])];
 }
+/** The command lines of an example in the manual: what stands behind the prompt of a device. */
+export const examples = (text: string): string[] => text.split('\n').flatMap((line) => /^\s*\S{1,40}(?:\([\w-]+\))?[#>]\s*(\S.*)$/.exec(line)?.[1] ?? []);
+/** The parts of a manual, such as the books it is made of, by what tells them apart for whoever looks for a command: one describes each command under its heading, and another tells how a function is set up, with examples. */
+export function manualParts(knowledge: BriefKnowledge): string[] {
+  const parts = new Map<string, { sections: number; headings: Set<unknown>; lines: number }>();
+  for (const [path, node] of knowledge.nodes) {
+    const name = path.startsWith('/manual/') ? decodeURIComponent(path.split('/')[2]!) : null;
+    if (name === null || !node.entries.length) continue;
+    const part = parts.get(name) ?? { sections: 0, headings: new Set(), lines: 0 };
+    parts.set(name, part); part.sections++;
+    for (const entry of node.entries) { if (entry.under) part.headings.add(entry.under); part.lines += examples(entry.statement).filter((line) => commandPath(knowledge, line) !== null).length; }
+  }
+  const count = (n: number, one: string): string => `${n === 0 ? 'no' : n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`;
+  return [...parts].map(([name, { sections, headings, lines }]) => `${name} has ${count(sections, 'section')}, with ${count(headings.size, 'heading')} of commands and ${count(lines, 'example command line')}`);
+}
+export const NO_SPECIFICATION = '- Specification: none is bound to this compile.';
+/** The line of a specification in it. `cited`: what stands behind the file on how it is cited. */
+export const specificationLine = ({ path, document, bytes, reference }: Pick<Specification, 'path' | 'document' | 'bytes' | 'reference'>, cited = `, reference ${reference}`): string => `- Specification: ${path} (${[...(document === null ? [] : [document]), sizeWords(bytes)].join(', ')})${cited}`;
 
-const PLACES = 4, HEADINGS_CHARS = 1_100;
-/** The specifications with their files and headings, and the lines where they describe these commands, which are given by their place in the locked tree. */
-export function specificationLines(specifications: readonly Specification[], commands: readonly string[], knowledge: BriefKnowledge, headingsChars = HEADINGS_CHARS): string[] {
-  if (!specifications.length) return [];
+const PLACES = 4, OF_THE_CASE = '## What the specifications say of the commands of this case';
+/** The lines where the specifications describe these commands, which are given by their place in the locked tree. */
+export function specificationPlaces(specifications: readonly Specification[], commands: readonly string[], knowledge: BriefKnowledge): string[] {
   const places = new Map<string, string[]>(), wanted = new Set(commands);
   for (const { path: file, text } of specifications) for (const [command, passages] of text === null ? [] : commandPassages(text, knowledge)) {
     if (!wanted.has(command)) continue;
     const said = passages.slice(0, PLACES).map(({ from, to }) => (from === to ? `line ${from}` : `lines ${from}-${to}`)).join(', ');
     places.set(command, [...(places.get(command) ?? []), `${file} ${said}${passages.length > PLACES ? ` and ${passages.length - PLACES} more` : ''}`]);
   }
-  const headings = headingLines(specifications.map((one) => one.text), headingsChars);
-  return ['## Specifications bound to this compile', ...specifications.flatMap(({ path, bytes, document, reference }, at) => [`- ${path} (${[...(document === null ? [] : [document]), sizeWords(bytes)].join(', ')}), cited as ${reference}`, ...(headings[at] === null ? [] : [`  ${headings[at]}`])]),
-    ...(places.size ? ['Where they describe the commands of this case:', ...[...places].map(([command, at]) => `- ${decodeURIComponent(command.split('/').slice(2).join(' '))}: ${at.join('; ')}`)] : [])];
+  return places.size ? ['Where they describe the commands of this case:', ...[...places].map(([command, at]) => `- ${decodeURIComponent(command.split('/').slice(2).join(' '))}: ${at.join('; ')}`)] : [];
 }
+/** These lines under their heading; none where there are none. */
+export const underHeading = (lines: readonly string[]): string[] => (lines.length ? [OF_THE_CASE, ...lines] : []);
 
 /** What the specifications say of these commands, each in the first passage that describes it, as far as `room` characters go, for the first `count` of them. */
 export function commandWords(specifications: readonly Specification[], commands: readonly string[], knowledge: BriefKnowledge, count: number, room: number): string[] {
@@ -145,14 +156,14 @@ export function commandWords(specifications: readonly Specification[], commands:
 }
 
 const ASKED = 2, ASKED_CHARS = 900;
-/** The same for an analysis, which looks for what no command of the case names too: one level of headings more, and the words on the commands in question (`asked`), which every analyst read. */
-export async function specificationSection(task: { root: string; planRun: string; commands: readonly string[]; asked: readonly string[]; knowledge: BriefKnowledge }): Promise<string[]> {
-  const specifications = await specificationsOf(task.root, task.planRun), asked = [...new Set(task.asked)].slice(0, ASKED);
-  return [...specificationLines(specifications, task.commands.filter((one) => !asked.includes(one)), task.knowledge, 2 * HEADINGS_CHARS), ...commandWords(specifications, asked, task.knowledge, ASKED, ASKED_CHARS)];
+/** The same for an analysis, with the places of the commands of the case and the words on the commands in question (`asked`), which every analyst read. */
+export function specificationSection(task: { specifications: readonly Specification[]; commands: readonly string[]; asked: readonly string[]; knowledge: BriefKnowledge }): string[] {
+  const asked = [...new Set(task.asked)].slice(0, ASKED);
+  return underHeading([...specificationPlaces(task.specifications, task.commands.filter((one) => !asked.includes(one)), task.knowledge), ...commandWords(task.specifications, asked, task.knowledge, ASKED, ASKED_CHARS)]);
 }
 
 /** The commands that a specification describes where a passage of it begins; null where it describes none there. */
 export function commandsDescribedAt(text: string, passage: string, knowledge: BriefKnowledge): string[] | null {
-  const line = placeIn(text, passage)?.line ?? 0, found = [...commandPassages(text, knowledge)].flatMap(([command, passages]) => (passages.some(({ from, to }) => from <= line && line <= to) ? [command] : []));
+  const at = text.indexOf(passage), line = at < 0 ? 0 : linesIn(text).findLastIndex(([from]) => from <= at) + 1, found = [...commandPassages(text, knowledge)].flatMap(([command, passages]) => (passages.some(({ from, to }) => from <= line && line <= to) ? [command] : []));
   return found.length ? found : null;
 }

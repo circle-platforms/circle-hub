@@ -356,6 +356,9 @@ export function projectItems(input: unknown): unknown {
         projection_report: read.structure,
         recomposition_requested:recompositionRequested,
         criteria_review:criteriaReview,
+        // How many cases the mind map has, and what of it is not compiled for want of a number of its own: the compile tells people (compile-flow.js, resultLine of delivery.ts).
+        cases_in_map: read.cases.length, ...(read.cases.length > active.length ? { not_automated: read.cases.length - active.length } : {}),
+        ...(unnumberedActive.length ? { unnumbered: unnumberedActive.length } : {}), ...(dupSkippedCases.length ? { repeated_numbers: { cases: dupSkippedCases.length, autoids: [...new Set(dupSkippedCases.map((c) => String(c.autoid)))].slice(0, 5) } } : {}),
         ...(frozenScope ? { scope: { words: frozenScope.words, cases: frozenScope.cases, out_of_scope: outOfScopeCases } } : {}),
         contract: docRef(contractSlot, 'contract'),
         manifest: docRef(inventorySlot, 'inventory'),

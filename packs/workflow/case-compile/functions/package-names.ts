@@ -4,28 +4,34 @@
 /** An executor may stop at this length of a line (HOST_PACKAGES_LINE). A package whose name makes a longer one is not read. */
 const LINE_CHARS = 400;
 /**
- * The two reads of a package, each one line of awk over its source. Of an answer 16,000 characters are given back, which holds h2 whole and of grpcio the modules a script imports.
+ * The reads of a package, each one line of awk over its source. Of an answer 16,000 characters are given back, which holds h2 whole, and of the 28 files of aioquic ten.
  * `structure` has the files of the package, then of each its classes, functions, decorators and imports whole, and of any other line at the margin the first word, which ends a class. An empty
  * line stands for a branch or a loop one step from the margin, in which names may be defined that stand too deep to be printed. `values` has what is assigned at the margin, in a class and
  * to an attribute. A path begins a file, and "#" says that nothing was cut off. Modules whose names begin with _ are named and not opened.
+ * `after`: so many of the files that are opened came whole before (goesOnAfter), and this read goes on behind them. It does not name the files again. With the count the line of a long name
+ * is too long, and what was cut off of such a package stays unknown.
  */
-export function packageLines(folder: string, name: string): { structure: string; values: string } | null {
+export function packageLine(kind: 'structure' | 'values', folder: string, name: string, after = 0): string | null {
   if (!/^\/[\w./-]+$/.test(folder) || !/^[\w.+-]+$/.test(name)) return null;
-  const line = (...program: string[]): string => `awk -F, '${program.join('')}' ${folder}/${name}.dist-info/RECORD`, opened = `ARGV[ARGC++]=substr(FILENAME,1,${folder.length + 1})$1`;
-  const structure = line(
-    `NR==FNR{if($1~"[.]py$|so$"){print$1;if($1!~"/_[a-z]|o$")${opened}}next}FNR<2{print FILENAME}`,
-    String.raw`{p=q||$0~"^ *@|class |def [^_]|f __[ign]|import |seta|__di|ys.mod|glob";q=p&&$0~"[[(,\\\\] *(#.*)?$"}`,
-    `p||$0~"^    (if |for |try:)|^[$-~]"{if(!p)sub(/ .*/,"");gsub(/  /," ");print}END{print"#"}`,
-  );
-  const values = line(
-    `NR==FNR{if($1!~"/_[a-z]|[^y]$")${opened};next}FNR<2{print FILENAME}`,
-    `$0~"^[$-~]|^ ? ? ? ?([^ #][^(]*=|[^ #:.]+: )|^[ (]*[^(]*[.][^_(][^(=!<>]*=[^=]|^[^[(]*[])] ="{if(/^[^ ]/){c=NR;if($0!~"=|: |^cl")$0="-"}`,
-    String.raw`sub(/=[^=\\]*([(["{].*)?$/,"=");gsub(/  +/," ");if(!s[c$0]++)print}END{print"#"}`,
-  );
-  return Math.max(structure.length, values.length) > LINE_CHARS ? null : { structure, values };
+  const opened = `ARGV[ARGC++]=substr(FILENAME,1,${folder.length + 1})$1`;
+  const files = kind === 'structure' && !after ? `{if($1~"[.]py$|so$"){print$1;if($1!~"/_[a-z]|o$")${opened}}next}` : `{if($1!~"/_[a-z]|[^y]$"${after ? `&&${after - 1}<n++` : ''})${opened};next}`;
+  const lines = kind === 'structure'
+    ? [String.raw`{p=q||$0~"^ *@|class |def [^_]|f __[ign]|import |seta|__di|ys.mod|glob";q=p&&$0~"[[(,\\\\] *(#.*)?$"}`, `p||$0~"^    (if |for |try:)|^[$-~]"{if(!p)sub(/ .*/,"");gsub(/  /," ");print}`]
+    : [`$0~"^[$-~]|^ ? ? ? ?([^ #][^(]*=|[^ #:.]+: )|^[ (]*[^(]*[.][^_(][^(=!<>]*=[^=]|^[^[(]*[])] ="{if(/^[^ ]/){c=NR;if($0!~"=|: |^cl")$0="-"}`, String.raw`sub(/=[^=\\]*([(["{].*)?$/,"=");gsub(/  +/," ");if(!s[c$0]++)print}`];
+  const line = `awk -F, 'NR==FNR${files}FNR<2{print FILENAME}${lines.join('')}END{print"#"}' ${folder}/${name}.dist-info/RECORD`;
+  return line.length > LINE_CHARS ? null : line;
 }
+/** The first read of each kind, null where one of them is no line that an executor takes. */
+export function packageLines(folder: string, name: string): { structure: string; values: string } | null {
+  const structure = packageLine('structure', folder, name), values = packageLine('values', folder, name);
+  return structure === null || values === null ? null : { structure, values };
+}
+/** An answer that is still cut off after so many reads is left as it is. */
+export const ANSWER_PARTS = 6;
 /** The names of the files that keep the two answers, beside the other reads of the test hosts. */
 export const answerFiles = (name: string): { structure: string; values: string } => ({ structure: `names-${name}`, values: `names-${name}-values` });
+/** The file of a read that goes on where the one before it was cut off, the second being part 2. No version of a package ends so. */
+export const partFile = (file: string, part: number): string => (part < 2 ? file : `${file}.part${part}`);
 /** The lines that `structure` prints whole, and where one goes on in the next: its program has the same two. A comment may look like either. */
 const WHOLE = /^ *@|class |def [^_]|f __[ign]|import |seta|__di|ys.mod|glob/, GOES_ON = /[[(,\\] *(?:#.*)?$/, COMMENT = /^\s*#/;
 
@@ -49,6 +55,10 @@ export interface ModuleNames {
   /** The modules it takes all names of. */
   stars: string[];
   open: boolean;
+  /** A gateway hid words of it, and a name of it may be among these. */
+  masked: boolean;
+  /** Every module that it imports or takes a name from, wherever it does, also as the module that such a name would be. */
+  reaches: Set<string>;
 }
 export interface PackageNames {
   /** All modules of the package, those that were not opened included. */
@@ -66,21 +76,54 @@ const moduleOf = (path: string): string => path.replace(/\.(?:py|[^/]*so)$/, '')
 export const parentOf = (name: string): string => name.slice(0, Math.max(0, name.lastIndexOf('.')));
 const lastOf = (name: string): string => name.slice(name.lastIndexOf('.') + 1);
 
-/** The files of an answer, each with its lines. The last one counts only where another mark follows it, as the rest was cut off. A file in which a gateway masked a word may lack a name, and so may one whose lines end in \r. */
-function filesOf(answer: readonly string[], folder: string, listed: ReadonlySet<string>): { files: Map<string, string[]>; whole: boolean } {
-  const files = new Map<string, string[]>();
+const HEADER = /^(?:# .*\n)+/, MASK = '****';
+/** The path in a line that begins a file, null for any other line. A path in a text begins no file. */
+const pathIn = (line: string, folder: string, listed: ReadonlySet<string>): string | null => (line.startsWith(`${folder}/`) && listed.has(line.slice(folder.length + 1)) ? line.slice(folder.length + 1) : null);
+/** The line that says that nothing was cut off, -1 where there is none. A comment of nothing but "#" is printed too where the line before it goes on, and is no end. */
+function endOf(answer: readonly string[]): number { const last = answer.lastIndexOf('#'); return GOES_ON.test(answer[last - 1] ?? '') && answer.slice(last + 1).some(Boolean) ? -1 : last; }
+/** The first answer of `structure` in its lines, the files that it names, in their order, and the folder they are in. Null where it does not name them all. */
+function listingOf(answer: string): { lines: string[]; at: number; folder: string; listed: string[] } | null {
+  // The kept answers begin with two lines about the read. A comment of the source may look like them.
+  const lines = answer.replace(HEADER, '').split('\n'), at = lines.findIndex((line) => line === '#' || line.startsWith('/')), own = lines.slice(0, Math.max(at, 0));
+  const path = own.filter((one) => one && lines[at]!.endsWith(`/${one}`)).sort((a, b) => b.length - a.length)[0];
+  return path === undefined ? null : { lines: lines.slice(at), at, folder: lines[at]!.slice(0, -path.length - 1), listed: own.filter((line) => /^\w/.test(line)) };
+}
+/**
+ * Where the next read of one kind goes on, as packageLine takes it: behind the files that came whole. Null where nothing was cut off, and where one file alone is longer than an answer.
+ * `structure`: the first answer of that kind. `answers`: those of the kind that is asked for, in turn.
+ */
+export function goesOnAfter(structure: string, answers: readonly string[]): number | null {
+  const listing = listingOf(structure);
+  if (!listing) return null;
+  const listed = new Set(listing.listed), lines = (answers.at(-1) ?? '').replace(HEADER, '').split('\n'), begun = lines.flatMap((line) => pathIn(line, listing.folder, listed) ?? []);
+  if (endOf(lines) >= 0 || begun.length < 2) return null;
+  // awk counts every file that it opens. Where a package has one more whose name ends in y, a file that came whole comes once more.
+  const after = listing.listed.filter((path) => path.endsWith('.py') && !/\/_[a-z]/.test(path)).indexOf(begun.at(-1)!);
+  return after > 0 ? after : null;
+}
+/** The answers of one kind as one. Each goes on with the file in which the one before it was cut off, or somewhat before it. */
+function joined(answers: readonly (readonly string[])[], folder: string, listed: ReadonlySet<string>): readonly string[] {
+  return answers.reduce((before, next) => {
+    const cut = before.findLastIndex((line) => pathIn(line, folder, listed) !== null), from = next.findIndex((line) => pathIn(line, folder, listed) !== null);
+    return endOf(before) < 0 && cut >= 0 && next.includes(before[cut]!) ? [...before.slice(0, cut), ...next.slice(from)] : before;
+  });
+}
+/**
+ * The files of an answer, each with its lines. The last one counts only where another mark follows it, as the rest was cut off. One whose lines end in \r may lack a name. One in which a gateway hid a word
+ * may too, and is among `masked`.
+ */
+function filesOf(answer: readonly string[], folder: string, listed: ReadonlySet<string>): { files: Map<string, string[]>; whole: boolean; masked: Set<string> } {
+  const files = new Map<string, string[]>(), masked = new Set<string>(), end = endOf(answer);
   let at: string | null = null, lines: string[] = [], ended = false, whole = true;
-  // A comment of nothing but "#" is printed too where the line before it goes on, and is no end. A path in a text begins no file.
-  const last = answer.lastIndexOf('#'), end = GOES_ON.test(answer[last - 1] ?? '') && answer.slice(last + 1).some(Boolean) ? -1 : last;
   for (const [i, line] of answer.entries()) {
-    const next = i === end ? '' : line.startsWith(`${folder}/`) && listed.has(line.slice(folder.length + 1)) ? line.slice(folder.length + 1) : null;
+    const next = i === end ? '' : pathIn(line, folder, listed);
     // What stands behind the end is what awk could not read.
     if (ended) { whole &&= !line; continue; }
     if (next === null) { lines.push(line); continue; }
-    if (at !== null) { if (lines.some((one) => one.includes('****') || one.endsWith('\r'))) whole = false; else files.set(at, lines); }
+    if (at !== null) { if (lines.some((one) => one.endsWith('\r'))) whole = false; else files.set(at, lines); if (lines.some((one) => one.includes(MASK))) masked.add(at); }
     [at, lines, ended] = [next, [], next === ''];
   }
-  return { files, whole: ended && whole };
+  return { files, whole: ended && whole, masked };
 }
 
 /** Where the brackets of a text open and close, the commas outside of them, and its comments, none of them inside a string. */
@@ -150,7 +193,7 @@ function readStructure(module: ModuleNames, lines: readonly string[], put: Set<s
     } else if (/\bimport\s/.test(body)) {
       // A line without a comma ends the names in a bracket, and any other end was not printed: a comment or an empty line stands between them.
       if (names && /[(,]$/.test(withoutComments(body))) (typeof scope === 'object' ? scope : module).open = true;
-      if (names) for (const one of body.split(';')) if (/\bimport\s/.test(one)) readImport(module, one.trimStart(), names, scope === 'module');
+      for (const one of body.split(';')) if (/\bimport\s/.test(one)) readImport(module, one.trimStart(), names, scope === 'module');
     }
     else {
       // Another object is put in the place of a module.
@@ -171,16 +214,19 @@ function readStructure(module: ModuleNames, lines: readonly string[], put: Set<s
   }
   return byText;
 }
-function readImport(module: ModuleNames, body: string, names: Set<string>, ofModule: boolean): void {
+/** `names`: those of the module or of the class in which the import stands, null in a function. */
+function readImport(module: ModuleNames, body: string, names: Set<string> | null, ofModule: boolean): void {
   const text = body.replace(/#.*$/gm, ''), whole = /^(?:from|import)\b/.test(text), [, dots = '', path = '', all] = /^from\s+(\.*)\s*([\w.]*)\s+import\b([\s\S]*)$/.exec(text) ?? [];
   const home = (module.folder ? module.name : parentOf(module.name)).split('.'), up = home.slice(0, dots.length ? home.length + 1 - dots.length : 0), from = [...up, path].filter(Boolean).join('.');
+  if (all !== undefined) module.reaches.add(from);
   if (all?.trim() === '*') { module.stars.push(from); return; }
   const listed = all ?? /\bimport\s([\s\S]*)$/.exec(text)?.[1] ?? '';
   for (const one of listed.replace(/[()\\;]/g, ' ').split(',')) {
     const [, name, as] = /^\s*([\w.]+)(?:\s+as\s+(\w+))?/.exec(one) ?? [];
     if (!name) continue;
     const given = as ?? name.split('.')[0]!, target: Imported = all !== undefined ? { module: from, name } : { module: as ? name : given }, known = module.imports.get(given) ?? [];
-    names.add(given);
+    module.reaches.add(all === undefined ? name : `${from}.${name}`);
+    names?.add(given);
     if (ofModule && whole) module.shown.add(given);
     if (ofModule && whole && !known.some((one) => one.module === target.module && one.name === target.name)) module.imports.set(given, [...known, target]);
   }
@@ -190,6 +236,8 @@ function readValues(module: ModuleNames, lines: readonly string[], given: Set<st
   let scope: ClassNames | null = null;
   for (const printed of lines) {
     if (COMMENT.test(printed)) continue;
+    // What a gateway hides behind a word like "token" may be the "=" too. The attribute before it is there, whatever it is set to.
+    if (printed.includes(MASK)) for (const [, attribute] of printed.matchAll(/\.\s*([A-Za-z_]\w*)/g)) given.add(attribute!);
     // No target stands in a comment or in a string.
     const line = printed.replace(/\s#.*$/, '').replace(/(["']).*?\1|["'].*$/g, '');
     if (!/^\s/.test(line)) { const made = /^class\s+(\w+)/.exec(line); scope = made ? module.classes.get(made[1]!) ?? null : null; if (made) continue; }
@@ -212,31 +260,35 @@ function readValues(module: ModuleNames, lines: readonly string[], given: Set<st
   }
 }
 
-/** What the two answers of a package say, null where the first does not even name all its files. A module counts where both have it whole. */
-export function readPackage(structure: string, values: string): PackageNames | null {
-  // The kept answers begin with two lines about the read. A comment of the source may look like them.
-  const [lines, others] = [structure, values].map((text) => text.replace(/^(?:# .*\n)+/, '').split('\n')) as [string[], string[]];
-  const at = lines.findIndex((line) => line === '#' || line.startsWith('/')), own = lines.slice(0, Math.max(at, 0)), listed = own.filter((line) => /^\w/.test(line));
-  const path = own.filter((one) => one && lines[at]!.endsWith(`/${one}`)).sort((a, b) => b.length - a.length)[0];
-  if (path === undefined) return null;
-  const folder = lines[at]!.slice(0, -path.length - 1);
-  const paths = new Set(listed), first = filesOf(lines.slice(at), folder, paths), second = filesOf(others, folder, paths);
-  const modules = new Map<string, ModuleNames>(), given = new Set<string>(), put = new Set<string>();
+/** What the answers of a package say, null where the first does not even name all its files. A module counts where both kinds have it whole. Of a kind that was read in parts these are given in turn. */
+export function readPackage(structure: string | readonly string[], values: string | readonly string[]): PackageNames | null {
+  const [parts, others] = [structure, values].map((one) => (typeof one === 'string' ? [one] : one)) as [readonly string[], readonly string[]], listing = listingOf(parts[0] ?? '');
+  if (!listing) return null;
+  const { folder, listed } = listing, paths = new Set(listed), linesOf = (texts: readonly string[]): string[][] => texts.map((text) => text.replace(HEADER, '').split('\n'));
+  const first = filesOf(joined([listing.lines, ...linesOf(parts.slice(1))], folder, paths), folder, paths), second = filesOf(joined(linesOf(others), folder, paths), folder, paths);
+  const modules = new Map<string, ModuleNames>(), given = new Set<string>(), put = new Set<string>(), hiding: ModuleNames[] = [];
   const whole = first.whole && second.whole;
   for (const path of listed) {
     // An empty file gives no line to begin with: many a package has one for a folder.
-    const none = whole && path.endsWith('/__init__.py') && !/\/_[a-z]/.test(path) ? [] : null, defined = first.files.get(path) ?? none, assigned = second.files.get(path) ?? none, name = moduleOf(path);
-    const module: ModuleNames = { name, folder: path.endsWith('/__init__.py'), names: new Set(), shown: new Set(), classes: new Map(), functions: new Map(), imports: new Map(), stars: [], open: false };
+    const none = whole && path.endsWith('/__init__.py') && !/\/_[a-z]/.test(path) ? [] : null, defined = first.files.get(path) ?? none, assigned = second.files.get(path) ?? none, name = moduleOf(path), masked = first.masked.has(path) || second.masked.has(path);
+    const module: ModuleNames = { name, folder: path.endsWith('/__init__.py'), names: new Set(), shown: new Set(), classes: new Map(), functions: new Map(), imports: new Map(), stars: [], open: masked, masked, reaches: new Set() };
     const byText = readStructure(module, defined ?? assigned?.filter((line) => line.startsWith('class ')) ?? [], put);
     if (assigned) readValues(module, assigned, given);
     // Of a module that is not there whole this alone counts: what it gives to objects from outside.
     if (!defined || !assigned) continue;
     if (['globals', '__path__', '__getattr__'].some((name) => module.names.has(name))) module.open = true;
-    for (const made of module.classes.values()) if (byText || made.names.has('__getattr__')) made.open = true;
+    for (const made of module.classes.values()) if (masked || byText || made.names.has('__getattr__')) made.open = true;
+    if (assigned.some((line) => line.trim() === MASK)) hiding.push(module);
     modules.set(name, module);
   }
   for (const path of put) if (modules.has(path)) modules.get(path)!.open = true;
-  return { files: new Set([...listed.map(moduleOf), ...put]), modules, given, allGiven: second.whole, whole: whole && listed.every((path) => !path.endsWith('.py') || modules.has(moduleOf(path))) };
+  // A line of which nothing is left may have given an attribute to any object that comes to the file: one of a class of its own, or of any module that its imports lead to over all steps.
+  const led = new Set(hiding);
+  for (const { reaches } of led) for (const path of reaches) if (modules.has(path)) led.add(modules.get(path)!);
+  for (const { classes } of led) for (const made of classes.values()) made.open = true;
+  // Of a line of a class that hides a word it is not known what the class is made from.
+  const made = [...first.masked].every((path) => !first.files.get(path)?.some((line) => /^\s*class\b/.test(line) && line.includes(MASK)));
+  return { files: new Set([...listed.map(moduleOf), ...put]), modules, given, allGiven: second.whole, whole: whole && made && listed.every((path) => !path.endsWith('.py') || modules.has(moduleOf(path))) };
 }
 
 export interface HostPackage { name: string; version: string; names: PackageNames }
@@ -278,6 +330,8 @@ export class Packages {
   modulesIn(path: string): string[] { return [...this.#paths].filter((one) => parentOf(one) === path).map(lastOf); }
   /** The names in a module, those included that another module may have put into it. */
   namesOf(path: string): Set<string> | null { const names = this.#namesAt(path, 'names'); return names && new Set([...names, ...this.#modules.get(path)!.from.names.given]); }
+  /** Whether a module has this name in any case, also where nothing says which others it has. */
+  certainly(path: string, name: string): boolean { return this.#paths.has(`${path}.${name}`) || this.#modules.get(path)?.module.shown.has(name) === true; }
   /** Those that it certainly has, to be shown, and the modules in it. */
   shownIn(path: string): string[] { return [...this.#namesAt(path, 'shown') ?? [], ...this.modulesIn(path)]; }
   #namesAt(path: string, of: 'names' | 'shown', seen: readonly string[] = []): string[] | null {
@@ -285,6 +339,11 @@ export class Packages {
     if (!module || module.open || seen.includes(path)) return null;
     const starred = module.stars.map((star) => { const more = this.#namesAt(star, of, [...seen, path]); return more && [...more, ...this.modulesIn(star)]; });
     return starred.every((one) => one !== null) ? [...module[of], ...starred.flat()] : null;
+  }
+  /** Whether a class is listed under this name, also in a module that may have put another thing in its place. */
+  listsClass(path: string, name: string, depth = 0): boolean {
+    const module = this.#modules.get(path)?.module, taken = module?.imports.get(name) ?? [];
+    return module !== undefined && depth < 8 && (module.classes.has(name) || taken.some((one) => one.name !== undefined && this.listsClass(one.module, one.name, depth + 1)) || module.stars.some((star) => this.listsClass(star, name, depth + 1)));
   }
   named(path: string, name: string, depth = 0): Named | null {
     const module = this.#modules.get(path)?.module;
@@ -306,7 +365,8 @@ export class Packages {
       const paths = module.classes.has(first!) || called ? [] : here ? taken.map((one) => [one.module, one.name, ...rest].filter(Boolean).join('.')) : [['builtins', first, ...rest].join('.')];
       const own = paths.flatMap((path) => (this.#own?.[path] ? [this.#own[path]] : []));
       if (own.length) { line.own.push(...own.flat()); continue; }
-      let value: Named | null = here && !called ? this.named(made.module, first!) : null;
+      // A module with a hidden word names nothing for certain, and a class of it that is made from another of it is.
+      let value: Named | null = module.masked && !rest.length && !called && module.classes.has(first!) ? { kind: 'class', made: module.classes.get(first!)! } : here && !called ? this.named(made.module, first!) : null;
       for (const step of rest) value = value?.kind === 'module' ? this.named(value.module, step) : null;
       if (value?.kind === 'class' && value.made !== made && !seen.includes(value.made)) {
         const above = this.#lineOf(value.made, [...seen, made]);
@@ -332,6 +392,8 @@ export class Packages {
     const names = all.map((one) => this.#namesIn(one)), homes = [...new Set(all.flatMap((one) => one.classes).map((one) => this.#modules.get(one.module)!))];
     return names.every((one) => one !== null) && homes.every((home) => home.from.names.allGiven) ? new Set([...names.flat(), ...homes.flatMap((home) => [...home.module.names, ...home.from.names.given])]) : null;
   }
+  /** The names of a class of Python itself, by module and name, as far as this host has the same. */
+  ownOf(path: string): readonly string[] | null { return this.#own?.[path] ?? null; }
   /** Its own names and those of the classes it is made from, to be shown. */
   shownOf(made: ClassNames): string[] { return this.#lineOf(made).classes.flatMap((one) => [...one.shown]); }
   /** The parameters of a method as an object of the class has it. */

@@ -1,5 +1,6 @@
 // Lifecycle of the sandbox: the bounded waiting line, the shared memory poller, the isolation probe, stopping children when the
 // Hub stops, and sweeping children an earlier Hub process left behind. Synthetic packs in a temporary directory.
+import '../../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';

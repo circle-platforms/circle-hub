@@ -1,21 +1,23 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { DEFAULT_TIMING, getRetrying, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
-import { fetchRunToDir, getRunExport } from '../functions/fetch-run.ts';
+import { fetchRunToDir } from '../functions/fetch-run.ts';
 import { generateWorkbookFile } from '../functions/generate-workbook.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
+import { launchOf, ownLaunch } from '../functions/launch.ts';
 import { failureOf, failureOfRefusal, kindLine } from '../functions/failure.ts';
 import { answerLine } from '../functions/answer.ts';
 import { answerStatuses, refusedContent, uncheckedWhole, WORKBOOK_CHECK as WORKBOOK } from '../functions/answer-statuses.ts';
 import { readLateFile } from '../functions/late.ts';
-import { UNJUDGED_FILE } from '../functions/round-position.ts';
+import { MERGE_PREFIX, UNJUDGED_FILE } from '../functions/round-position.ts';
 import { cutAs, followedBy, inBatches, readBatchRuns } from '../functions/batch-runs.ts';
+import { specificationInput } from '../functions/bound-specifications.ts';
 import { replaceFile } from '../functions/whole-file.ts';
 import { envelopeOf } from '../functions/envelope.ts';
 import { hubTools, readStdinLines, refusalWords, startRunKeyed, type CallTool, type ToolAnswer } from './open-compile.ts';
@@ -63,9 +65,9 @@ export class MergeUnjudged extends ExitFailure {
 
 export interface Merged { planRun: string; mergeRun: string; workbook: string; xlsx: string; items: number }
 export type MergeStep = 'start_plan_run' | 'submit_plan' | 'build_and_upload_workbook' | 'start_merge_run' | 'submit_merge' | 'done';
-export interface OpenMergeState { schema: typeof MERGE_STATE_SCHEMA; plan_run: string; recompose_run: string; product: string; build: string; batch?: number; /** The cases of the batch that do not run with it. */ without?: readonly string[]; /** The plan run of this batch alone: the plans of the batch are judged there, and the merge run follows it. */ batch_plan_run?: string; step: MergeStep; /** The plans of this step went to the Hub once already and it gave no judgement of them. */ asked?: true; /** How often this step has waited for the answer to its hand-in in vain (MAX_WAITS). */ waited?: number; plan_submitted?: boolean; client_key?: string; xlsx?: string; workbook?: string; merge_run?: string; items?: number; refused?: string }
+export interface OpenMergeState { schema: typeof MERGE_STATE_SCHEMA; plan_run: string; recompose_run: string; product: string; build: string; batch?: number; /** When its merge run was opened: the Hub sends its workbook for a day from then on. */ opened_at?: string; /** The cases of the batch that do not run with it. */ without?: readonly string[]; /** The directory of the plans it was begun with: where a case has given one of them up since, it is not gone on with (functions/round-position.ts). */ plans?: string; /** The plan run of this batch alone: the plans of the batch are judged there, and the merge run follows it. */ batch_plan_run?: string; step: MergeStep; /** The plans of this step went to the Hub once already and it gave no judgement of them. */ asked?: true; /** How often this step has waited for the answer to its hand-in in vain (MAX_WAITS). */ waited?: number; plan_submitted?: boolean; client_key?: string; xlsx?: string; workbook?: string; merge_run?: string; items?: number; refused?: string }
 export interface OpenMergeOperation { name: string; done: boolean; metadata: Record<string, unknown>; response?: Record<string, unknown>; error?: Record<string, unknown> }
-export interface OpenMergeDeps { submitPlans?: typeof submitPlansDir; fetchRun?: typeof fetchRunToDir; readRun?: typeof getRunExport; generateWorkbook?: typeof generateWorkbookFile; retry?: RetryControl }
+export interface OpenMergeDeps { submitPlans?: typeof submitPlansDir; fetchRun?: typeof fetchRunToDir; generateWorkbook?: typeof generateWorkbookFile; retry?: RetryControl }
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const writeJson = (path: string, value: unknown) => replaceFile(path, JSON.stringify(value, null, 2) + '\n');
@@ -87,17 +89,6 @@ export function unsatisfied(envelope: Record<string, unknown>, except: string[] 
   return { items: statuses.map((row) => row.item), refused, unjudged };
 }
 const casesIn = (rows: readonly Said[]): number => new Set(rows.map((row) => row.item)).size;
-/**
- * The refusals of a hand-in with the English of their checks. The answer has their codes alone (Prefer: return=minimal); what a check says to a model, and the place, stand in the result that the Hub keeps. Until 2026-12-24
- * the writer of a refused plan was told of it in Chinese. Where that result cannot be read the codes are told.
- */
-async function inEnglish(refused: readonly Refused[], options: { origin: string; token: string }, run: string, deps: OpenMergeDeps): Promise<Refused[]> {
-  let kept: unknown = null;
-  try { kept = JSON.parse(new TextDecoder('utf-8').decode(await (deps.readRun ?? getRunExport)(options.origin, options.token, run, deps.retry))); } catch { return [...refused]; }
-  const whole = isRecord(kept) && isRecord(kept.result) && kept.result.run === run ? unsatisfied({ result: kept.result }).refused : [];
-  return refused.map((row) => ({ ...row, english: whole.find((one) => one.item === row.item && one.requirement === row.requirement)?.english ?? row.english }));
-}
-
 const errorWords = (error: Record<string, unknown>): string => `${String(error.message ?? error.code)}${error.path ? `（位置 ${String(error.path)}）` : ''}${error.fix ? `；下一步：${String(error.fix)}` : ''}`;
 
 /**
@@ -117,7 +108,8 @@ function namedPlanQuoteRefusals(errors: readonly unknown[]): MergeRefused['cases
     if (error.code === 'missing_input' && error.requirement === WORKBOOK && /^\/items\/\d+$/.test(error.path)) continue;
     if (error.code !== 'QUOTE_MISMATCH' || error.requirement !== 'plan' ||
         !/^\/items\/\d+\/slots\/plan\/\d+\/quotes\/\d+\/text$/.test(error.path)) return [];
-    cases.push({ item: error.item, requirement: error.requirement, words: errorWords(error), english: `${error.requirement}: ${error.code} at ${error.path}` });
+    const told = isRecord(error.english) && typeof error.english.message === 'string' ? `${error.path}: ${error.english.message}` : `${error.code} at ${error.path}`;
+    cases.push({ item: error.item, requirement: error.requirement, words: errorWords(error), english: `${error.requirement}: ${told}` });
   }
   return cases;
 }
@@ -261,13 +253,14 @@ export async function openMergeStep(
   const fetchRun = deps.fetchRun ?? fetchRunToDir;
   const generateWorkbook = deps.generateWorkbook ?? generateWorkbookFile;
 
-  const started = { schema: MERGE_STATE_SCHEMA, plan_run: planRun, recompose_run: batchRecomposeRun, product: open.product, build: open.build, ...(resolvedBatch.batch ? { batch: resolvedBatch.batch } : {}), ...(options.without?.length ? { without: options.without } : {}) } as const;
+  const started = { schema: MERGE_STATE_SCHEMA, plan_run: planRun, recompose_run: batchRecomposeRun, product: open.product, build: open.build, ...(resolvedBatch.batch ? { batch: resolvedBatch.batch } : {}), ...(options.without?.length ? { without: options.without } : {}), plans: options.plans } as const;
   // A batch of a compile is judged in a plan run of its own. One run for the plans of every batch does not serve: its result grows with the whole
   // mind map (69 MB for 151 cases on 2026-12-13, more than a tool reads), and once the merge run of the first batch follows it the Hub takes no
   // plans for it again, so the second batch could not be merged. The run the compile was opened with stays what the plans were written against.
   // So are the plans of a round whose booking is another than the one its plan run was opened under: no run that comes after that plan run can go to the devices any more.
-  const follows = followedBy(open);
-  if (!state && (resolvedBatch.batch !== undefined || follows !== planRun)) {
+  // And so are the plans of a workbook that is merged anew after its merge run had waited too long to be sent: that one follows the plan run.
+  const follows = followedBy(open), before = state !== null || resolvedBatch.batch !== undefined || follows !== planRun ? [] : (await readdir(dirname(options.out)).catch(() => [] as string[])).filter((name) => name.startsWith(MERGE_PREFIX) && name !== basename(options.out));
+  if (!state && (resolvedBatch.batch !== undefined || follows !== planRun || before.length > 0 && await followed(options.origin, options.token, planRun, deps.retry))) {
     // The plan run the batch was given with its recomposition run judges its plans the first time: it follows this plan run,
     // nothing follows it yet and it is before its deadline. After a merge run follows it the Hub takes no plans for it, and a
     // later round opens a new one below. A batch with no runs of its own (the first batch, and a folder whose cases were all
@@ -290,6 +283,7 @@ export async function openMergeStep(
         ...(own !== undefined
           ? { recomposition_run: { reference: own.recompose_record }, recomposition_result: { run: own.recompose_run } }
           : typeof record?.reference === 'string' ? { recomposition_run: { reference: record.reference }, recomposition_result: typeof result?.reference === 'string' ? { reference: result.reference } : { run: recomposeRun } } : {}),
+        ...specificationInput(frozen),
       },
     });
     const batchPlanRun = runOf(begun);
@@ -330,7 +324,7 @@ export async function openMergeStep(
     const sent = await handIn(at, judged);
     if ('done' in sent) return sent;
     const planned = judgedOf(sent.text, '自动化用例', true);
-    if (planned.refused.length) throw new MergeRefused(`Hub 没有判正确的自动化用例有 ${casesIn(planned.refused)} 条，不能合并`, '按返回的 cases 修正自动化用例并重新收拢后重试', await inEnglish(planned.refused, options, judged, deps));
+    if (planned.refused.length) throw new MergeRefused(`Hub 没有判正确的自动化用例有 ${casesIn(planned.refused)} 条，不能合并`, '按返回的 cases 修正自动化用例并重新收拢后重试', planned.refused);
     if (planned.unjudged.length || planned.said !== undefined) return notJudged(at, judged, sent.itemsCount, planned);
     await mkdir(options.out, { recursive: true, mode: 0o700 });
     return saveOp({ ...settledStep(at), step: 'build_and_upload_workbook', plan_submitted: true }, 'submit_plan', 'build_and_upload_workbook');
@@ -366,12 +360,12 @@ export async function openMergeStep(
       parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), plan_run: judged },
       inputs: {
         subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),
-        recomposition_run: { reference: record.reference }, recomposition_result: boundResult ? { reference: boundResult } : { run: state.recompose_run }, plan_result: { run: judged }, workbook: { reference: state.workbook },
+        recomposition_run: { reference: record.reference }, recomposition_result: boundResult ? { reference: boundResult } : { run: state.recompose_run }, plan_result: { run: judged }, workbook: { reference: state.workbook }, ...specificationInput(frozen),
       },
     });
     const mergeRun = runOf(started);
     if (started.failed || !mergeRun) throw new MergeRefused(`脚本合并运行开不起来：${refusalWords(started)}`, undefined, [], SYSEXITS.EX_DATAERR, undefined, undefined, started.envelope);
-    return saveOp({ ...state, merge_run: mergeRun, step: 'submit_merge' }, 'start_merge_run', 'submit_merge', { merge_run: mergeRun, workbook: state.workbook, xlsx: state.xlsx });
+    return saveOp({ ...state, merge_run: mergeRun, opened_at: new Date().toISOString(), step: 'submit_merge' }, 'start_merge_run', 'submit_merge', { merge_run: mergeRun, workbook: state.workbook, xlsx: state.xlsx });
   }
 
   if (!state.merge_run || !state.workbook || !state.xlsx) throw new MergeRefused('合并状态不完整，缺少 merge_run 或工作簿路径', '另给一个新的输出目录重做脚本合并', [], SYSEXITS.EX_TEMPFAIL);
@@ -380,14 +374,14 @@ export async function openMergeStep(
   if ('done' in sent) return sent;
   const merged = judgedOf(sent.text, `脚本合并运行 ${mergeRun} 的自动化用例`, false);
   if (merged.refused.length) {
-    const refused = await inEnglish(merged.refused, options, mergeRun, deps);
+    const { refused } = merged;
     await writeJson(refusedPath, { schema: 'merge-refused@1', plan_run: planRun, merge_run: mergeRun, cases: refused });
     await writeJson(statePath, { ...state, refused: refusedPath });
     throw new MergeRefused(`脚本合并运行 ${mergeRun} 里 Hub 没有判正确的有 ${casesIn(merged.refused)} 条；脚本编写运行 ${judged} 已被这次脚本合并运行取代，不能再交`, `按 ${refusedPath} 的拒收明细重开编写（reopen）后再试`, refused, SYSEXITS.EX_DATAERR, refusedPath);
   }
   if (merged.unjudged.length || merged.said !== undefined) return notJudged(state, mergeRun, sent.itemsCount, merged);
   const items = merged.items.length;
-  const record = { schema: 'open-merge@1', plan_run: planRun, ...(state.batch_plan_run ? { batch: state.batch, batch_plan_run: state.batch_plan_run } : {}), merge_run: mergeRun, workbook: state.workbook, xlsx: state.xlsx, items, ...(state.without?.length ? { without: state.without } : {}) };
+  const record = { schema: 'open-merge@1', plan_run: planRun, ...(state.batch_plan_run ? { batch: state.batch, batch_plan_run: state.batch_plan_run } : {}), merge_run: mergeRun, workbook: state.workbook, xlsx: state.xlsx, items, ...(state.without?.length ? { without: state.without } : {}), ...(state.plans === undefined ? {} : { plans: state.plans }), ...(state.opened_at === undefined ? {} : { opened_at: state.opened_at }) };
   await writeJson(recordPath, record);
   await writeJson(statePath, { ...settledStep(state), step: 'done', items });
   return { name: opName, done: true, metadata: { schema: 'open-merge-operation@1', plan_run: planRun, merge_run: mergeRun, step: 'done' }, response: record };
@@ -404,7 +398,9 @@ export async function openMerge(call: CallTool, options: { hub: string; open: Re
 export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinLines, connect: (origin: string, bearer: string) => CallTool = hubTools, deps: OpenMergeDeps = {}): Promise<number> {
   let planRun = '';
   try {
-    const args = parseCliOptions(argv, { hub: true, open: true, plans: true, model: true, out: true, batch: false, without: false, 'after-sec': false }, USAGE) as Record<string, string>;
+    const args = parseCliOptions(launchOf(argv), { hub: true, open: true, plans: true, model: true, out: true, batch: false, without: false, 'after-sec': false }, USAGE) as Record<string, string>;
+    // What a launch hands in that has lost the folder to another would run beside the workbook of that one.
+    await ownLaunch();
     const after = Number(args['after-sec'] ?? 0);
     if (!Number.isInteger(after) || after < 0 || after > 300) throw new MergeRefused(`--after-sec 写 0 到 300 的整数秒（看到 ${args['after-sec']!.slice(0, 20)}）`, '改成提交前要等的秒数后重试', [], SYSEXITS.EX_USAGE);
     let batch: number | undefined;

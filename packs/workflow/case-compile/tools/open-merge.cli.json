@@ -67,6 +67,14 @@
       "multiple": false,
       "placeholder": "<seconds>",
       "type": "int"
+    },
+    {
+      "name": "launch",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<launch>",
+      "type": "text"
     }
   ],
   "forms": [
@@ -106,6 +114,11 @@
         {
           "name": "after-sec",
           "placeholder": "<seconds>",
+          "optional": true
+        },
+        {
+          "name": "launch",
+          "placeholder": "<launch>",
           "optional": true
         }
       ]

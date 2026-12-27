@@ -1,3 +1,4 @@
+import '../../testing/real-sandbox.ts';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';

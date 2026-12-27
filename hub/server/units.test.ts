@@ -17,14 +17,13 @@ import { VIEW_SYSTEM } from '../knowledge/api.ts';
 import { SandboxError } from '../rules/api.ts';
 
 import { parseTarget } from './app.ts';
-import { SYMBOL, cellText, claimFields, terminalKind, terminalSymbol, terminalText } from './claims.ts';
+import { SYMBOL, cellText, claimFields, countsLine, terminalKind, terminalSymbol, terminalText } from './claims.ts';
 import { CONTENT_SECURITY_POLICY, escapeHtml, href, html, liveModule, page, THEME_SCRIPT_HASH } from './console/html.ts';
 import { LIVE_SCRIPT } from './console/script.ts';
 import { SessionStore, cookie, csrfOf } from './console/session.ts';
 import { BodyBudget, REFERRER_POLICY, allowedHosts, isLoopbackOrigin } from './http.ts';
 import { MAX_ADMIN_NOTE, clipNote, describeError, describeInternalError, cleanStack, sanitizeStackLine } from './notes.ts';
 import { runOfRecord } from './readers.ts';
-import { countsLine } from './text.ts';
 import { KNOWLEDGE_VIEW_SYSTEM, isExternalType, pointerOfPath, readsOutside, sandboxError, schemaErrors } from './tools.ts';
 import { newTraceId, prefersMinimalReturn, sessionIdOf, traceIdFrom } from './trace.ts';
 import { base64Size, decodeBase64Strict, mediaTypeFor, structureOf } from './upload.ts';
@@ -102,6 +101,7 @@ test('the CSP pins every script by hash and permits only the same-origin stylesh
   const text = page({ title: 't', user: null, csrf: null }, html``).text;
   assert.ok(text.includes(`href="${CONSOLE_CSS.path}" integrity="${CONSOLE_CSS.integrity}"`));
   assert.doesNotMatch(text, /<style\b/);
+  assert.ok(CONTENT_SECURITY_POLICY.includes("default-src 'none'"));
   assert.ok(CONTENT_SECURITY_POLICY.includes("style-src 'self'"));
   const themeHash = createHash('sha256').update(THEME_BOOTSTRAP, 'utf8').digest('base64');
   assert.equal(THEME_SCRIPT_HASH, themeHash);
@@ -232,13 +232,12 @@ test('schema issues become protocol errors with JSON Pointers; an unknown key po
   assert.ok(!unknown.success);
   const unknownErrors = schemaErrors('list_task_packs', unknown.error, unknownArgs);
   assert.deepEqual(unknownErrors.map((e) => e.path).sort(), ['/a~1b', '/knd']);
-  assert.ok(unknownErrors.every((e) => e.fix && e.fix !== '按工具的输入模式改正这个参数后再调用'));
+  assert.ok(unknownErrors.every((e) => e.message.includes('pack_id') && e.fix === `Leave out ${e.path}`), 'each names the parameters there are');
   const nestedArgs = { pack: 'p', inputs: { s: { reference: 'nope' } } };
   const nested = StartRunInput.safeParse(nestedArgs);
   assert.ok(!nested.success);
   const errors = schemaErrors('start_run', nested.error, nestedArgs);
-  assert.ok(errors.every((e) => e.code === 'SUBMISSION_SCHEMA_VIOLATION' && e.fix && e.message.startsWith('参数无效：')));
-  assert.ok(errors.every((e) => e.fix !== '按工具的输入模式改正这个参数后再调用' && !/undefined/i.test(`${e.message}${e.fix}`)));
+  assert.ok(errors.every((e) => e.code === 'SUBMISSION_SCHEMA_VIOLATION' && e.fix && !/undefined/i.test(`${e.message}${e.fix}`)));
   assert.ok(errors.some((e) => e.path?.startsWith('/inputs/s')));
 });
 

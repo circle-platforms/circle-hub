@@ -67,7 +67,7 @@ export interface SkillInstallation { state: 'installed' | 'other' | 'none' | 'bu
 export async function installedSkillVersions(ctx: PageContext): Promise<Map<string, string> | null> {
   if (ctx.deps.registry === undefined) return null;
   try {
-    return new Map((await ctx.deps.registry.installedSkills()).map((entry) => [entry.info.id, entry.info.version]));
+    return new Map((await ctx.deps.registry.installedVersions()).map((info) => [info.id, info.version]));
   } catch {
     return null;
   }

@@ -33,7 +33,7 @@ import type { TemporaryPostgres } from '../../../hub/testing/postgres.ts';
 import type { ConsoleReply } from '../../acceptance/support/console.ts';
 import type { McpClient } from '../../acceptance/support/mcp.ts';
 import {
-  BOT_MODEL, botCall, botManagementPage, formsOf, newModelKey, submit, tokenIdOf, type BotAnswer, type BotHost, type HostFrame, type HostMessage, type HostReply, type PageForm,
+  BOT_MODEL, botCall, botManagementPage, formsOf, newModelKey, submit, type BotAnswer, type BotHost, type HostFrame, type HostMessage, type HostReply, type PageForm,
 } from './bot.ts';
 import { BUG, MIND_MAP, openStory, openStoryHub, pageText, type CommandRun, type Systems, type StoryHub } from './story-hub.ts';
 
@@ -633,12 +633,6 @@ export async function setLimitOnPage(story: StoryHub, limit: number): Promise<{ 
   const form = formsOf(page.body).find((candidate) => 'limit' in candidate.fields);
   if (form === undefined) return { named, status: null };
   return { named, status: (await submit(web, form, { limit: String(limit) })).status };
-}
-
-/** One of his computers is disconnected: its token is revoked. */
-export async function revokeComputer(story: StoryHub, member: TestUser, computer: { name: string }): Promise<void> {
-  const run = await story.circleHub(['token', 'revoke', await tokenIdOf(story, member, computer)]);
-  assert.equal(run.code, 0, run.text);
 }
 
 /** The administrator stops a member's account. */

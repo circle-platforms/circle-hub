@@ -149,6 +149,8 @@ const CASES: Record<string, { input: Sides; output: Sides }> = {
         { why: 'malformed run id', value: { run: 'run_123', text: 'x' } },
         { why: 'empty text', value: { run: RUN, text: '' } },
         { why: 'misspelled key', value: { run: RUN, text: 'x', expected: 'command' } },
+        { why: 'the words to check in expect', value: { run: RUN, text: `src:${H}`, expect: 'show item' } },
+        { why: 'run and root together', value: { run: RUN, root: H, text: 'show item' }, refinement: true },
       ],
     },
     output: {
@@ -362,6 +364,9 @@ describe('tool shapes: zod and the published schema agree', () => {
     const stated = itemStatusesOf(failing as unknown as ValidationResult)[0]!.requirements[0]!;
     assert.deepEqual([stated.status, stated.statements?.map((s) => s.text), stated.more], ['unsatisfied', ['same', ...Array.from({ length: ITEM_STATUS_STATEMENTS - 1 }, (_, n) => 'text ' + n)], 2]);
     assert.ok(!JSON.stringify(stated).includes('large'), 'the data of a statement stays in the result');
+    // The English of a check and its place go with its text, since the data that hold them stay behind.
+    const told = { ...whole, partitions: { ...whole.partitions, accepted: [{ ...first, requirements: [{ ...requirement, status: 'unsatisfied' as const, unsatisfied_reason: 'failed' as const, claims: [{ pointer: '/steps/1', statement: { text: '第 2 步没有断言', verdict: 'fail', data: { english: 'step 2 has no assertion' } } }] }] }] } };
+    assert.deepEqual(itemStatusesOf(told as unknown as ValidationResult)[0]!.requirements[0]!.statements, [{ text: '第 2 步没有断言', english: 'step 2 has no assertion', pointer: '/steps/1', verdict: 'fail' }]);
   });
   test('an empty manifest is accepted with zero counts', () => {
     const empty = { ...accepted, partitions: partitions({}), cross_item: [] };

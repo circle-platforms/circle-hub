@@ -1,3 +1,4 @@
+import '../testing/own-folder.ts';
 // circle-hub original export: what an administrator may take out. A member's own original is his alone until he shares it with
 // the administrator (the owner's decision of 2026-11-29); a held original is the administrator's unless it is one member's capture.
 import assert from 'node:assert/strict';

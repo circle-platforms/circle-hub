@@ -7,6 +7,7 @@ import {
   ENV_PRECHECK_SCHEMA,
   KNOWLEDGE_SIDE_ITEMS,
   PRECHECK_CHECKLIST_VERSION,
+  PRECHECK_ITEM_NAMES,
   PRECHECK_ITEM_TITLES,
   PRECHECK_LAYERS,
   PRECHECK_REMEDIATION_KINDS,
@@ -40,7 +41,7 @@ test('A blocked bed retains only independently observed successes and references
   assert.deepEqual(verified.map(row=>row.references),[[inventory],[scan],[inventory,response],[response]]);
   const shown = formatAutomationPrecheckReport(report,[],verified);
   for(const row of verified) {
-    assert.ok(shown.includes(row.title_zh));
+    assert.ok(shown.includes(PRECHECK_ITEM_NAMES[row.key]!));
     assert.ok(!shown.includes(row.key));
   }
   assert.deepEqual(verifiedBedChecks(null,report),[]);
@@ -139,7 +140,7 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
       const reg = AUTO_FIX_REGISTRY[key];
       assert.ok(reg, `missing AUTO_FIX_REGISTRY[${key}]`);
       assert.equal(typeof reg.fix, 'function', `AUTO_FIX_REGISTRY[${key}].fix must be concrete function`);
-      assert.ok(PRECHECK_ITEM_TITLES[key], `missing Chinese title for ${key}`);
+      assert.ok(PRECHECK_ITEM_TITLES[key] && PRECHECK_ITEM_NAMES[key], `missing title or name for ${key}`);
     }
 
     assert.throws(
@@ -216,11 +217,11 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
     const badKeys = new Set(multiFailReport.findings.filter((f) => f.severity === '严重问题').map((f) => f.key));
     assert.deepEqual([...badKeys].sort(), ['excel_contract', 'framework_mirror', 'framework_projection', 'jumphost', 'result_channel']);
 
-    // Rule #8: formatted display uses only Chinese titles, NEVER raw keys
+    // Rule #8: the text has the names of the checks, NEVER raw keys
     const screen = formatAutomationPrecheckReport(multiFailReport);
     for (const rawKey of ['framework_mirror', 'framework_projection', 'excel_contract', 'jumphost', 'result_channel', 'serial_reset_channel']) {
       assert.equal(screen.includes(rawKey), false, `raw internal key leaked to screen: ${rawKey}`);
-      assert.ok(screen.includes(PRECHECK_ITEM_TITLES[rawKey]!), `missing Chinese title ${PRECHECK_ITEM_TITLES[rawKey]}`);
+      assert.ok(screen.includes(PRECHECK_ITEM_NAMES[rawKey]!), `missing name ${PRECHECK_ITEM_NAMES[rawKey]}`);
     }
     wroteAnything = true;
     assert.equal(wroteAnything, true);
@@ -283,7 +284,7 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
     assert.equal(fullFix.report.ready, true);
   });
 
-  test('Rules #7 & #9: probe throw redacts paths/secrets, never echoes Error.message, and forces ready: false (环境未知)', async () => {
+  test('Rules #7 & #9: probe throw redacts paths/secrets, never echoes Error.message, and forces ready: false (not known)', async () => {
     const secretVal = 'SuperSecretToken9876';
     const syntheticHome = ['', 'Users', 'alice'].join('/');
     const syntheticKeyPath = `${syntheticHome}/private/id_rsa`;
@@ -303,8 +304,8 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
     assert.equal(crashed.unknown_from_checker_error, true);
     assert.equal(crashed.evidence.includes(secretVal), false);
     assert.equal(crashed.evidence.includes(syntheticHome), false);
-    assert.match(crashed.evidence, /环境未知/);
-    assert.match(formatAutomationPrecheckReport(report), /环境未知/);
+    assert.match(crashed.evidence, /^Not known: /);
+    assert.match(formatAutomationPrecheckReport(report), /not known, so not ready/);
   });
 
   test('Layer 2 pre_dispatch_bed_6 & pre_dispatch_workbook_4 validate all 6 + 4 items non-fail-fast', async () => {
@@ -353,9 +354,10 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
       assert.ok(failKeys.includes(k), `expected bed6 failure key ${k}`);
     }
     const ifFinding = bed6.findings.find((f) => f.key === 'bed_interface_addresses');
-    assert.ok(ifFinding?.evidence.includes('lb0') && ifFinding?.evidence.includes('lb1'), 'S11-6: names all clashing devices');
+    assert.ok(['lb0', 'lb1', '192.0.2.20/26'].every((part) => ifFinding?.evidence.includes(part)), 'S11-6: names all clashing devices and the address they share');
     const idFinding = bed6.findings.find((f) => f.key === 'bed_rules_identity');
     assert.ok(idFinding?.evidence.includes('a'.repeat(64)) && idFinding?.evidence.includes('b'.repeat(64)), 'S11-2: states observed & required rules identity');
+    assert.ok(idFinding?.evidence.includes(`The gateway has the rules identity ${'b'.repeat(64)}, and the registration needs ${'a'.repeat(64)}`), 'and which of the two is there and which is needed');
     assert.deepEqual(bed6.residual_cleanup.foreign_items_to_clear, ['lb0: interface vlan 99']);
 
     const wb4 = await runAutomationPrecheck({
@@ -569,12 +571,12 @@ describe('automation-platform: what was not read is not known (rule 9; S11-1, S1
     for (const finding of unread) {
       assert.equal(finding.severity, '严重问题');
       assert.equal(finding.remediation_kind, 'human_action', 'nothing that was not read can be repaired by itself: ' + finding.key);
-      assert.match(finding.evidence, /环境未知/);
+      assert.match(finding.evidence, /^Not known: /);
       assert.notEqual(finding.next_action.trim(), '');
     }
     assert.deepEqual(report.findings.filter((f) => NEEDS_A_DEVICE.includes(f.key) && f.severity === '正常'), []);
     const screen = formatAutomationPrecheckReport(report);
-    assert.match(screen, /环境未知/);
+    assert.match(screen, /not known, so not ready/);
     for (const key of [...FIX_KEYS, 'result_channel']) assert.equal(screen.includes(key), false, 'rule 8: no internal key on the screen: ' + key);
 
     // Control: the same call with a function for every item reads them, and the start is ready.
@@ -605,7 +607,7 @@ describe('automation-platform: what was not read is not known (rule 9; S11-1, S1
     const without = await runAutomationPrecheck(full);
     const missing = without.findings.find((f) => f.key === 'jumphost');
     assert.equal(missing?.unknown_from_checker_error, true);
-    assert.match(missing?.evidence ?? '', /环境未知/);
+    assert.match(missing?.evidence ?? '', /^Not known: /);
     assert.equal(without.ready, false);
     const given = await runAutomationPrecheck({ ...full, jump_host: JUMP_OK });
     assert.equal(given.findings.find((f) => f.key === 'jumphost')?.severity, '正常');
@@ -763,9 +765,8 @@ describe('automation-platform bed/precheck and bed/clean: unknown when unread, a
       assert.equal(told.ok, true);
       if (!told.ok) return;
       assert.equal(told.data.ready, false, layer);
-      assert.match(told.text, /环境未知/);
-      assert.match(told.text, /没有得到结果，未放行/);
-      assert.equal(told.text.includes('通过'), false, 'a start that is not known is not said to pass: ' + layer);
+      assert.match(told.text, /is not ready: there is no result for /);
+      assert.equal(told.text.includes('passed the precheck'), false, 'a start that is not known is not said to pass: ' + layer);
     }
   });
 
@@ -787,8 +788,8 @@ describe('automation-platform bed/precheck and bed/clean: unknown when unread, a
       assert.equal(told.ok, false, JSON.stringify(input));
       if (told.ok) return;
       assert.equal(told.code, 'temporarily_unavailable');
-      assert.match(told.text, /环境未知/);
-      assert.equal(told.text.includes('干净，没有待清理'), false);
+      assert.match(told.text, /not known/);
+      assert.equal(told.text.includes('is clean'), false);
       assert.equal(told.data?.ready, false);
       assert.deepEqual(told.data?.cleared, []);
     }
@@ -809,7 +810,7 @@ describe('automation-platform bed/precheck and bed/clean: unknown when unread, a
       },
     });
     assert.equal(told.ok, false);
-    assert.match(told.text, /环境未知/);
+    assert.match(told.text, /not known/);
     assert.equal(told.text.includes('/srv/story'), false);
     assert.equal(told.text.includes('synthetic-secret'), false);
     assert.deepEqual(devices.calls.clears, []);
@@ -822,13 +823,13 @@ describe('automation-platform bed/precheck and bed/clean: unknown when unread, a
     assert.equal(told.ok, true);
     if (!told.ok) return;
     assert.equal(told.data.ready, true);
-    assert.match(told.text, /当前干净/);
+    assert.match(told.text, / is clean\. There is nothing to clear\./);
     assert.equal(devices.calls.reads, 1);
     // The devices are clean, and the start is still not let go on while the four readings were not brought: clean is not ready.
     const noReadings = await store.clean(OWNER, { bed_id: 'bed-precheck-1', probe: devices.probe });
     assert.equal(noReadings.ok, true);
     if (!noReadings.ok) return;
-    assert.match(noReadings.text, /当前干净/);
+    assert.match(noReadings.text, / is clean\. There is nothing to clear\./);
     assert.equal(noReadings.data.ready, false);
     assert.deepEqual((noReadings.data.findings as PrecheckFinding[]).filter((f) => f.unknown_from_checker_error).map((f) => f.key).sort(), FOUR_KEYS);
   });
@@ -846,7 +847,7 @@ describe('automation-platform bed/precheck and bed/clean: unknown when unread, a
     assert.deepEqual([...residual.known_ledger_items, ...residual.foreign_items_to_clear].sort(), [...ALL_LEFT].sort(), 'the answer lists what has to be shown to him');
     assert.equal(residual.user_confirmed, false, 'what the call said is not an agreement to what was never shown');
     assert.equal(told.data?.ready, false);
-    assert.match(told.text, /没有向用户说明过/);
+    assert.match(told.text, /the user was told of nothing/);
 
     // The answer to that call is no disclosure either: saying "agreed" again, still with nothing shown, clears nothing again.
     const again = await store.clean(OWNER, { bed_id: 'bed-precheck-1', confirmed: true, probe: devices.probe });
@@ -925,18 +926,18 @@ describe('automation-platform bed/precheck and bed/clean: unknown when unread, a
       },
     });
     assert.equal(broken.ok, false);
-    assert.match(broken.text, /环境未知/);
+    assert.match(broken.text, /not known/);
     assert.equal(broken.text.includes('/srv/story'), false);
     assert.equal(broken.text.includes('synthetic-secret'), false);
   });
 
-  test('a component that can read the devices but has no way to clear them or read them again says unknown and clears nothing', async () => {
+  test('a component that can read the devices but has no way to clear them or read them again says so and clears nothing', async () => {
     const { store } = storeWithBed();
     const devices = devicesHolding(LEFT_OVER);
     const readOnly: PrecheckProbeInput = { layer: 'pre_dispatch_bed_6', check_residuals: devices.probe.check_residuals };
     const told = await store.clean(OWNER, { bed_id: 'bed-precheck-1', confirmed: true, approved_items: ALL_LEFT, probe: readOnly });
     assert.equal(told.ok, false);
-    assert.match(told.text, /环境未知/);
+    assert.match(told.text, /has no way to clear the devices, or none to read them again\. Nothing was cleared/);
     assert.deepEqual(devices.held, LEFT_OVER);
   });
 });
@@ -994,14 +995,14 @@ describe('automation-platform: an item is fine only on a reading, and the whole 
     for (const finding of unread) {
       assert.equal(finding.severity, '严重问题');
       assert.equal(finding.remediation_kind, 'human_action', 'nothing that was not read can be repaired by itself: ' + finding.key);
-      assert.match(finding.evidence, /环境未知：.*没有结果：调用里没有带/, finding.key);
-      assert.match(finding.next_action, /^(把|让).*交给组件，然后重新预检查$/, 'a step that can be carried out, not a direction: ' + finding.key);
+      assert.match(finding.evidence, /^Not known: the call does not /, finding.key);
+      assert.match(finding.next_action, /un the precheck again with .* in probe\./, 'a step that can be carried out, not a direction: ' + finding.key);
     }
     assert.equal(report.findings.find((f) => f.key === 'bed_interface_addresses')?.severity, '正常');
     assert.deepEqual(report.findings.filter((f) => FOUR_KEYS.includes(f.key) && f.severity === '正常'), []);
     const screen = formatAutomationPrecheckReport(report);
-    assert.match(screen, /环境未知/);
-    assert.equal(screen.includes('通过'), false);
+    assert.match(screen, /not known, so not ready/);
+    assert.equal(screen.includes('passed'), false);
     for (const key of FOUR_KEYS) assert.equal(screen.includes(key), false, 'rule 8: no internal key on the screen: ' + key);
 
     // Control: the same call with the four readings reads them, and the start is ready.
@@ -1090,7 +1091,7 @@ describe('automation-platform: an item is fine only on a reading, and the whole 
     for (const finding of problems) {
       const line = lines.find((one) => one.includes(finding.evidence));
       assert.ok(line !== undefined, finding.key);
-      assert.ok(line.endsWith(finding.next_action === '' ? finding.evidence + '。' : finding.next_action), finding.key + ': ' + line);
+      assert.ok(line.endsWith((finding.next_action === '' ? finding.evidence : finding.next_action) + '.'), finding.key + ': ' + line);
     }
   });
 
@@ -1108,7 +1109,7 @@ describe('automation-platform: an item is fine only on a reading, and the whole 
     });
     const identity = withoutNeeded.findings.find((f) => f.key === 'bed_rules_identity');
     assert.equal(identity?.unknown_from_checker_error, true);
-    assert.match(identity?.evidence ?? '', /环境登记里没有规则身份/);
+    assert.match(identity?.evidence ?? '', /neither the registration nor the call has the rules identity that is needed/);
     assert.equal(withoutNeeded.ready, false);
     const withNeeded = await runAutomationPrecheck({
       bed_id: 'bed-precheck-1',
@@ -1139,14 +1140,14 @@ describe('automation-platform: an item is fine only on a reading, and the whole 
       assert.equal(finding.severity, '严重问题');
       assert.equal(finding.remediation_kind, 'human_action', 'nothing here repairs it: ' + finding.key);
       assert.equal(finding.title_zh, PRECHECK_ITEM_TITLES[finding.key]);
-      assert.match(finding.evidence, /环境未知：.*由知识库一侧检查.*没有收到知识库一侧的结果，这一项没有检查过/, finding.key);
-      assert.match(finding.next_action, /^取得知识库一侧对这一项的检查结果/, 'a step that can be carried out: ' + finding.key);
+      assert.match(finding.evidence, /^Not known: the knowledge side checks this, and its result was not handed in/, finding.key);
+      assert.match(finding.next_action, /^Get the result of the knowledge side and run the precheck again with it in probe\.extra_findings/, 'a step that can be carried out: ' + finding.key);
     }
     const screen = formatAutomationPrecheckReport(report);
-    assert.match(screen, /环境未知（暂不放行）/);
+    assert.match(screen, /not known, so not ready/);
     for (const key of KNOWLEDGE_SIDE_ITEMS) {
       assert.equal(screen.includes(key), false, 'rule 8: no internal key on the screen: ' + key);
-      assert.ok(screen.includes(PRECHECK_ITEM_TITLES[key]!), 'the Chinese title is on the screen: ' + key);
+      assert.ok(screen.includes(PRECHECK_ITEM_NAMES[key]!), 'the name is in the text: ' + key);
     }
     assert.equal(screen.includes('knowledge_flow'), false);
 
@@ -1185,7 +1186,7 @@ describe('automation-platform: an item is fine only on a reading, and the whole 
     const unread = await runAutomationPrecheck(withoutSerial);
     const serial = unread.findings.find((f) => f.key === 'serial_reset_channel');
     assert.equal(serial?.unknown_from_checker_error, true);
-    assert.match(serial?.evidence ?? '', /环境未知：.*没有读到：调用里没有说串口复位通道有没有配好/);
+    assert.match(serial?.evidence ?? '', /^Not known: the call does not say whether the reset over the serial port is set up/);
     assert.equal(unread.ready, false);
     assert.equal(unread.findings.find((f) => f.key === 'web_terminal_env')?.owner_component, 'not_applicable', 'it is in the answer whatever the call says');
 

@@ -18,17 +18,8 @@ import { createKnowledge, createKnowledgeReader, routeKnowledgeViews, type Knowl
 import type { CallContext, PacksPort } from '../../../../hub/ports.ts';
 import type { Principal } from '../../../../hub/records/api.ts';
 
-import {
-  createPackRegistry,
-  createPacksPort,
-  createRunsService,
-  createWorkflowStore,
-  temporaryDirectory,
-  type AdminLogEntry,
-  type PackRegistry,
-  type PublishOutcome,
-  type RunsEngine,
-} from '../../../../hub/runs/api.ts';
+import { createPackRegistry, createPacksPort, createRunsService, createWorkflowStore, type AdminLogEntry, type PackRegistry, type PublishOutcome, type RunsEngine } from '../../../../hub/runs/api.ts';
+import { temporaryDirectory } from '../../../../hub/runs/packs/testing/builder.ts';
 import type { TemporaryPostgres } from '../../../../hub/testing/postgres.ts';
 import { openTestRecords, type TestRecordsKit } from '../../../../hub/testing/records.ts';
 import { productVariableNameAvailable } from '../../../../hub/server/variables.ts';

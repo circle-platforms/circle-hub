@@ -1,5 +1,6 @@
 // Two concurrent submissions with one item and two checks sharing a pure subject builder.
 // Count real isolated function invocations rather than asserting a machine-dependent duration.
+import '../../testing/real-sandbox.ts';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';

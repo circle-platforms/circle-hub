@@ -145,7 +145,7 @@ describe('sharded test jobs keep one stable status each', () => {
     let listed = 0;
     for (const [suite, expected] of [
       ['unit', 2],
-      ['acceptance', 10],
+      ['acceptance', 8],
     ] as const) {
       const suiteShards = [...body.matchAll(new RegExp(`\\{ suite: ${suite}, shard: ([\\d/]+) \\}`, 'g'))].map((m) => m[1]);
       assertCompleteShards(suiteShards, `Linux isolation ${suite}`);

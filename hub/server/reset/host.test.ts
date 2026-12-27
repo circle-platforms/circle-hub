@@ -121,13 +121,15 @@ test('missing protected configuration ports block before any backup, service sto
   assert.equal(row!.n, 0); assert.deepEqual(await protectedFiles(f.layout), f.originals);
 });
 
-for (const stage of ['stop','exportConfiguration','archive','create','prepare','restoreConfiguration','preflight','restart'] as const satisfies readonly ResetStage[]) test(`a real failure after reset ${stage} restores the original database and every opaque/metadata file`, { timeout: 120_000, skip: libpq ? false : LIBPQ_MISSING }, async t => {
+test('a real failure after any stage of a reset restores the original database and every opaque/metadata file, so that the next reset finds them as they were', { timeout: 240_000, skip: libpq ? false : LIBPQ_MISSING }, async t => {
   const f = await fixture(); t.after(() => f.close());
-  await assert.rejects(resetData(f.context, { scopes: 'all', keepConfig: false }, { hostTransform(host) { return { ...host, [stage]: async () => { await host[stage](); throw new Error('SyntheticProtectedError938'); } }; } }), (error: unknown) => {
-    assert.ok(error instanceof ResetFailure); assert.equal(error.stage, stage); assert.equal(error.rollback, 'succeeded'); assert.doesNotMatch(error.message, /SyntheticProtectedError938/); return true;
+  for (const stage of ['stop','exportConfiguration','archive','create','prepare','restoreConfiguration','preflight','restart'] as const satisfies readonly ResetStage[]) await t.test(stage, async () => {
+    await assert.rejects(resetData(f.context, { scopes: 'all', keepConfig: false }, { hostTransform(host) { return { ...host, [stage]: async () => { await host[stage](); throw new Error('SyntheticProtectedError938'); } }; } }), (error: unknown) => {
+      assert.ok(error instanceof ResetFailure); assert.equal(error.stage, stage); assert.equal(error.rollback, 'succeeded'); assert.doesNotMatch(error.message, /SyntheticProtectedError938/); return true;
+    });
+    const [row] = await withSession(f.postgres.connector, f.postgres.target.database, session => session.query('SELECT count(*)::int AS n FROM users'));
+    assert.equal(row!.n, 1); assert.deepEqual(await protectedFiles(f.layout), f.originals);
   });
-  const [row] = await withSession(f.postgres.connector, f.postgres.target.database, session => session.query('SELECT count(*)::int AS n FROM users'));
-  assert.equal(row!.n, 1); assert.deepEqual(await protectedFiles(f.layout), f.originals);
 });
 
 

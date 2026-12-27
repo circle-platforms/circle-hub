@@ -82,6 +82,15 @@ function twoDevices(steps: Step[], runner?: string[]) {
   return withSubjectDocs(value, { contract: signed, profile });
 }
 
+test('a successful check discloses an initial deletion when the plan recreates the same name', () => {
+  const value = twoDevices([on(A, 'no demo pool add one'), on(A, 'demo pool add one 10'), undo(A, 'no demo pool add one')]);
+  const rows = checkContractShape(value);
+  assert.ok(rows.every(row => row.verdict === 'pass'));
+  assert.ok(rows.some(row => (row.data as { prior_removals?: unknown[] }).prior_removals?.length === 1));
+  const cleared = twoDevices([on(A, 'no demo pool add one'), on(A, 'demo pool add one 10')], ['demo pool']);
+  assert.ok(checkContractShape(cleared).every(row => !row.data?.prior_removals));
+});
+
 test('a removal clears what the same device configures, not what another device does', () => {
   supported(twoDevices([on(A, 'no demo pool add one'), on(A, 'demo pool add one 10'), undo(A, 'no demo pool add one')]));
   const text = statements(twoDevices([on(A, 'no demo pool add one'), on(B, 'demo pool add one 10'), undo(B, 'no demo pool add one')]));

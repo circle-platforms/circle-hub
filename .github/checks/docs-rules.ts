@@ -190,6 +190,8 @@ const SYNTHETIC_PATHS: Readonly<Record<string, readonly string[]>> = {
   'contracts/src/tool-shapes.test.ts': ['/' + 'Users/alice'],
   'hub/records/scan.test.ts': ['/' + 'home/synthetic', '/' + 'home/user'],
   'hub/config/config.test.ts': ['/' + 'var/log/hub'],
+  // Of no user: the folder macOS has for what all accounts of a machine share. The lock of the heavy test runs is there.
+  'tools/heavy-turn.ts': ['/' + 'Users/Shared'],
 };
 
 

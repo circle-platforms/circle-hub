@@ -30,9 +30,12 @@ export class CredentialStop {
     async status() { return this.#read(); }
     async epoch(): Promise<string> { return this.#change(async (s) => { await this.#vault.put(this.entry, canonicalBytes(s)); return s.epoch; }); }
     async reset() { await this.#change(async () => { await this.#vault.put(this.entry, canonicalBytes({ epoch: randomUUID(), stopped: false, active: null })); }); }
-    async run<T>(fn: () => Promise<T>): Promise<T> {
+    /** Runs `fn` while no other request carries this credential. A caller whose signal is aborted leaves the line without its turn. */
+    async run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
         const id = randomUUID();
         for (;;) {
+            if (signal?.aborted)
+                throw new ConnectorError('READ_ABANDONED');
             const ready = await this.#change(async (s) => {
                 if (s.stopped)
                     throw new ConnectorError(s.code ?? 'LOGIN_FAILED', '这一版密钥登录已停止：请管理员 '+this.#repair, { detail: { stopped: true } });

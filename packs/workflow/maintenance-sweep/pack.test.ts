@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -21,7 +22,7 @@ describe('the pack files', () => {
   it('pack.json lists exactly the pack files with their digests (run pack-files.ts --write after a change)', async () => {
     assert.equal(text('pack.json'), manifestText(await computeManifest()));
     const manifest = PackManifest.parse(json('pack.json'));
-    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['maintenance-sweep', '1.8.18', 'workflow']);
+    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['maintenance-sweep', '1.8.19', 'workflow']);
     const files = await packFiles();
     assert.ok(files.includes('functions/sweep.ts') && files.includes('functions/diff.ts') && files.includes('samples/negative/command-removed.json') && files.includes('examples/sweep.json'));
     assert.ok(!files.some((f) => f.endsWith('.test.ts') || f === 'functions/test-support.ts' || f === 'README.md' || f === 'pack-files.ts'));
@@ -159,6 +160,11 @@ test('skill distinguishes exact unplaced counts from skipped-source lower bounds
 test('the skill says what an item is, what to do with the case whose command was removed or changed, and why', () => {
   const skill = text('SKILL.md');
   for (const code of ['command_removed', 'command_changed']) assert.ok(skill.split('\n').some((line) => line.includes(code)), `the skill explains ${code}`);
+  assert.match(skill, /Relay/, 'each conclusion is told to the user');
+  assert.match(skill, /command was removed[^\n]{0,260}(Rewrite|retire)/, 'a case whose command was removed is rewritten or retired');
+  assert.match(skill, /definition differs/, 'a changed command is said apart from a removed one');
+  assert.match(skill.split('\n').filter((line) => line.includes('command_changed')).join('\n'), /Rewrite|Recompile/, 'a case whose command changed is changed too, not only looked at');
+  assert.match(skill, /automated cases?[^.\n]{0,80}(Rewrite|Recompile|rewrite|recompile)|(Rewrite|Recompile|rewrite|recompile)[^.\n]{0,80}automated cases?/, 'what changes is the automated case of the former version');
   assert.ok(skill.includes('case-compile'), 'the changed cases are compiled again with case-compile');
   assert.ok(skill.includes('attached_fields=autoid,document,node,title'), 'the id asks for the automation number');
   assert.doesNotMatch(skill, /attached_fields=document,node,title/);

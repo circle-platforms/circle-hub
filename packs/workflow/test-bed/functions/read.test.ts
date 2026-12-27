@@ -59,6 +59,13 @@ describe('read parameters', () => {
 });
 
 describe('read projection', () => {
+  it('refuses a host write even when the booking holder bypasses the local tool', () => {
+    const out = project(input({ ...READ, device: 'client0', line: `awk 'BEGIN{print /;/ > "X"}'` }, [mine('bed/bed-a/client0')])) as { error?: { code: string; message: string }; read?: unknown };
+    assert.equal(out.error?.code, 'test-bed.bad_read');
+    assert.equal(out.read, undefined);
+    assert.match(out.error!.message, /awk/);
+  });
+
   it('reads the device the lineage holds: one item, one read with the inventory, the device pointer, the line and the key, nothing leased, asked or observed', () => {
     const out = project(input(READ, [mine('bed/bed-a/afamx0'), mine('bed/bed-a/client0')])) as { items: Array<{ id: string; fields: Record<string, unknown> }>; read?: unknown[]; ask?: unknown; lease_requests?: unknown; observe?: unknown; groups: Array<Record<string, unknown>> };
     assert.ok(!('error' in out), JSON.stringify(out).slice(0, 300));

@@ -1,3 +1,4 @@
+import '../testing/own-folder.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SyncReport } from '../knowledge/api.ts';

@@ -3,6 +3,7 @@
 // database as a signed-in person (the command bridge the console itself uses, so a command prints exactly what the terminal
 // and the console page show), and a second console listener that has the command bridge, so the 发布 pages work over HTTP.
 // Everything here is synthetic: loopback listeners, a private PostgreSQL socket, scratch directories, scripted data.
+import '../../../../hub/testing/own-folder.ts';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';

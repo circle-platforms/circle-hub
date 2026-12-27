@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { closeFailed, deliveryReport, lastExecuted, readNotes, resultLine, type CaseNote, type CaseOutcome, type Dispatch, type ReportInput, type RowAudit, type ScopeSummary } from './delivery.ts';
+import { closeFailed, deliveryReport, lastExecuted, readNotes, countsOf, resultLine, type CaseNote, type CaseOutcome, type Dispatch, type ReportInput, type RowAudit, type ScopeSummary } from './delivery.ts';
 import { replyText } from '../tools/assemble-delivery.ts';
 
 const FILES = ['case.xlsx', 'delivery_report.md', 'unsuccessful_cases.md', 'delivery.json'];
@@ -59,6 +59,17 @@ test('nothing succeeded: the reply says there is no workbook', () => {
 test('a compile of part of the mind map counts the whole document and the part', () => {
   const scope: ScopeSummary = { words: '只编译合成甲', cases: ['a'], outOfScope: [{ autoid: 'b', title: '合成乙' }, { autoid: 'c', title: '合成丙' }], totalCases: 3 };
   assert.equal(resultLine(input([passed('a')], {}, scope)), '测试脑图共 3 条测试用例，这次编译了其中 1 条：通过 1 条，没有通过 0 条。');
+  // The cases without a number of their own are cases of the mind map too. Without the count of the run the sum of what is known stands for it.
+  const of = (of_map: ReportInput['of_map'], within?: ScopeSummary): string => resultLine({ ...input([passed('a')], {}, within), ...(of_map ? { of_map } : {}) });
+  assert.equal(of({ cases: 5, unnumbered: 3, repeated: { cases: 1, autoids: ['x'] } }), '测试脑图共 5 条测试用例，3 条没有用例编号，1 条的用例编号重复，这次编译了其中 1 条：通过 1 条，没有通过 0 条。');
+  assert.equal(of({ unnumbered: 3 }, scope), '测试脑图共 6 条测试用例，3 条没有用例编号，这次编译了其中 1 条：通过 1 条，没有通过 0 条。');
+  assert.deepEqual([of({ cases: 1 }), of({ cases: 9 })], ['测试脑图共 1 条测试用例：通过 1 条，没有通过 0 条。', '测试脑图共 9 条测试用例，这次编译了其中 1 条：通过 1 条，没有通过 0 条。']);
+  assert.equal(of({ cases: 9, unnumbered: 3, not_automated: 5 }), '测试脑图共 9 条测试用例，3 条没有用例编号，5 条写明不自动化，这次编译了其中 1 条：通过 1 条，没有通过 0 条。');
+  // Those that the user left out are among the cases of the report, and are counted in no other place.
+  const left = resultLine({ ...input([passed('a'), { ...passed('b'), status: 'unrun', history: [] }]), excluded: ['b', 'other'], of_map: { cases: 4, unnumbered: 2 } });
+  assert.equal(left, '测试脑图共 4 条测试用例，2 条没有用例编号，1 条您要求不编译，这次编译了其中 1 条：通过 1 条，没有通过 0 条。');
+  assert.equal(resultLine({ ...input([passed('a'), { ...passed('b'), status: 'unrun', history: [] }]), excluded: ['b'] }), '测试脑图共 2 条测试用例，1 条您要求不编译，这次编译了其中 1 条：通过 1 条，没有通过 0 条。', 'also where every case has a number');
+  assert.equal(countsOf({ ...input([passed('a'), { ...passed('b'), status: 'unrun', history: [] }]), excluded: ['b'] }), '通过 1 条，没有通过 0 条', 'the last line on the screen has the same counts');
   assert.equal(reply([passed('a')], {}, FILES, scope)[0], '测试脑图共 3 条测试用例，这次编译了其中 1 条：通过 1 条，没有通过 0 条。');
 });
 

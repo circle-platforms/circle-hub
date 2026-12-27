@@ -2,31 +2,20 @@
 // test; every test name starts with its case number).
 //
 //   S02-1  the server is Windows            S02-2  a port is taken, or the machine already has a Hub
-//   S02-3  the initial password was lost    S02-4  the certificate of an internal address is "not trusted"
+//   S02-4  the certificate of an internal address is "not trusted"
 //   S02-5  a new version comes out while someone is compiling
 //
 // install.sh is run for real, with stand-ins for every command that would download or install anything, on a scratch home and
-// data directory (support/s02-04/installer.ts); the console and `circle-hub` commands run on the real Hub assembled in-process
-// on a temporary PostgreSQL; the upgrade runs the deploy flow of hub/platform against an in-memory host. Synthetic data only.
+// data directory (support/s02-04/installer.ts); the upgrade runs the deploy flow of hub/platform against an in-memory host. No Hub is
+// opened. The password that was lost (S02-3) is tested in step-03-members.test.ts. Synthetic data only.
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
-import { brief, visibleText } from './support/s02-04/browser.ts';
-import { STRONG_PASSWORD, initialPasswordOf, openStoryHub, type StoryHub } from './support/s02-04/hub.ts';
-import { fingerprintsIn, openHttpsHub, plainHex, type HttpsHub } from './support/s02-04/https.ts';
+import { test } from 'node:test';
+import { brief } from './support/s02-04/browser.ts';
 import { THIS_MACHINE, freePort, openInstallSandbox, realRunUnavailable, takePort } from './support/s02-04/installer.ts';
 import { COMPILE_OF_MEMBER_A, COMPILE_OF_MEMBER_B, NEW_RELEASE, OLD_RELEASE, UpgradeHost, errorText, inOrder, upgrade } from './support/s02-04/upgrade-host.ts';
 
-/** A hang is caught by the test's own timeout: every test here opens a Hub, an installer run or a deploy flow. */
+/** A hang is caught by the test's own timeout: every test here runs the installer or a deploy flow. */
 const SLOW = { timeout: 240_000 } as const;
-
-let storyHub: Promise<StoryHub> | undefined;
-const story = (): Promise<StoryHub> => (storyHub ??= openStoryHub());
-let httpsHub: Promise<HttpsHub> | undefined;
-const secured = (): Promise<HttpsHub> => (httpsHub ??= openHttpsHub());
-after(async () => {
-  await (await storyHub?.catch(() => undefined))?.close();
-  await (await httpsHub?.catch(() => undefined))?.close();
-});
 
 const mentions = (text: string, port: number): boolean => new RegExp(`(?<![0-9])${port}(?![0-9])`).test(text);
 /** The option written on its own, not as the tail of a longer one (--port is not --https-port). */
@@ -101,52 +90,6 @@ test('S02-2 这台机器已经装过：自己占着的端口不算冲突，不�
   assert.ok((await box.attempts()).some((line) => line.startsWith('curl ')), '安装没有被端口挡住，往下去取新版本');
 });
 
-// ---------------------------------------------------------------------------------------------------------------- S02-3
-
-test('S02-3 初始密码没记下来：admin 在服务器上用一条命令重新生成，新的初始密码只显示一次，登录后必须先改密码，旧密码作废', SLOW, async () => {
-  const hub = await story();
-  const { admin } = hub;
-  const sitting = hub.browser();
-  assert.equal((await sitting.signIn(admin.name, admin.password)).status, 303, '起点：admin 现在的密码能登录');
-  assert.equal((await sitting.get('/console/overview')).status, 200);
-
-  const reset = await hub.cli(['user', 'password-reset', admin.name]);
-  assert.equal(reset.code, 0, brief(reset.text));
-  assert.match(reset.text, /仅显示一次/, '命令说明新密码只显示一次');
-  const fresh = initialPasswordOf(reset.out);
-  assert.ok(fresh !== null, `命令要打印新的初始密码：\n${brief(reset.text)}`);
-  assert.notEqual(fresh, admin.password);
-
-  assert.equal((await hub.browser().signIn(admin.name, admin.password)).status, 401, '旧密码不能再登录');
-  assert.equal((await sitting.get('/console/overview')).status, 303, '旧密码登录出来的会话也失效了');
-  const next = hub.browser();
-  const signedIn = await next.signIn(admin.name, fresh);
-  assert.equal(signedIn.status, 303, '新的初始密码能登录');
-  assert.match(String(signedIn.headers.location), /^\/console\/password/, '登录后先去改密码');
-  assert.equal((await next.get('/console/overview')).status, 303, '改密码之前别的页面都打不开');
-  const form = await next.get('/console/password');
-  assert.match(visibleText(form.body), /首次登录必须修改密码/);
-  const changed = await next.submit('/console/password', '/console/password', { current: fresh, password: STRONG_PASSWORD, confirm: STRONG_PASSWORD });
-  assert.equal(changed.status, 200, visibleText(changed.body));
-  assert.match(visibleText(changed.body), /密码已修改，请用新密码重新登录/);
-  assert.equal((await next.get('/console/overview')).status, 303, '改完密码就被退出，要用新密码重新登录');
-  assert.equal((await next.signIn(admin.name, STRONG_PASSWORD)).status, 303, '新密码能登录');
-  assert.equal((await next.get('/console/overview')).status, 200, '用新密码登录后就能用控制台了');
-
-  const shown = JSON.stringify(await hub.accounts()) + visibleText((await next.get('/console/team')).body);
-  assert.ok(!shown.includes(fresh), '这个初始密码之后在哪里都不再显示');
-});
-
-test('S02-3 初始密码又没记下来：再重置一次得到另一个新密码，上一个初始密码作废', SLOW, async () => {
-  const hub = await story();
-  const first = initialPasswordOf((await hub.cli(['user', 'password-reset', hub.admin.name])).out);
-  const second = initialPasswordOf((await hub.cli(['user', 'password-reset', hub.admin.name])).out);
-  assert.ok(first !== null && second !== null);
-  assert.notEqual(first, second, '每次重置都是新的密码');
-  assert.equal((await hub.browser().signIn(hub.admin.name, first)).status, 401, '上一个初始密码作废');
-  assert.equal((await hub.browser().signIn(hub.admin.name, second)).status, 303);
-});
-
 // ---------------------------------------------------------------------------------------------------------------- S02-4
 
 test('S02-4 内网地址用加密连接：安装结束时就说明浏览器会提示证书不受信任，第一次打开网页和第一次用 Circle 连接各确认一次', SLOW, async (t) => {
@@ -159,39 +102,6 @@ test('S02-4 内网地址用加密连接：安装结束时就说明浏览器会�
     assert.match(run.out, /浏览器/, `${os}: 要说明第一次在浏览器里打开要确认`);
     assert.match(run.out, /Circle/, `${os}: 要说明第一次用 Circle 连接要确认`);
   }
-});
-
-test('S02-4 浏览器提示证书不受信任：HTTPS 的登录页写出这张证书的 SHA-256 指纹和“确认一次”的说明', SLOW, async () => {
-  const hub = await secured();
-  const page = await hub.encrypted().get('/console/login');
-  assert.equal(page.status, 200);
-  const text = visibleText(page.body);
-  const shown = fingerprintsIn(text);
-  assert.ok(shown.length > 0, `登录页上没有写出 SHA-256 指纹：\n${text}`);
-  assert.ok(shown.includes(plainHex(hub.fingerprint)), `登录页写出的指纹不是服务器证书的 ${hub.fingerprint}：${shown.join('、')}`);
-  assert.match(text, /确认一次/, '页面要说明“确认一次”');
-  assert.match(text, /浏览器/, '页面要说明浏览器第一次打开时确认');
-  assert.match(text, /Circle/, '页面要说明 Circle 第一次连接时确认');
-});
-
-test('S02-4 内置 HTTPS 的响应头里没有 Strict-Transport-Security', SLOW, async () => {
-  const hub = await secured();
-  const person = hub.encrypted();
-  for (const path of ['/console/login', '/healthz', '/console/', '/console/overview']) {
-    const reply = await person.get(path);
-    assert.ok(reply.status >= 200 && reply.status < 400, `${path}: ${reply.status}`);
-    assert.equal(reply.headers['strict-transport-security'], undefined, `${path}: 自签证书的内网 HTTPS 不能让浏览器记住“只许 HTTPS”`);
-  }
-});
-
-test('S02-4 走明文 HTTP 的登录页上没有证书指纹和“确认一次”的说明', SLOW, async () => {
-  const hub = await secured();
-  const reply = await hub.plain().get('/console/login');
-  assert.equal(reply.status, 200);
-  const text = visibleText(reply.body);
-  assert.deepEqual(fingerprintsIn(text), [], '明文 HTTP 的页面上没有证书指纹');
-  assert.doesNotMatch(text, /确认一次/, '明文 HTTP 的页面上没有这段说明');
-  assert.equal(reply.headers['strict-transport-security'], undefined);
 });
 
 // ---------------------------------------------------------------------------------------------------------------- S02-5

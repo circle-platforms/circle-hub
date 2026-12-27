@@ -31,9 +31,9 @@ import { WHOLE_BED, acquire, declareProgramBed, memberOf, openDeviceWorld, regis
 const TARGET = 'Rel_DEMO_9_2_1_8';
 const bytes = (value: unknown) => Buffer.from(JSON.stringify(value));
 /** Whether a text says something about one device in the words of one item: the device and the item in the same piece (a line, or what the Hub joins with "；" or ends with "。"). */
-const states = (said: string, device: string, item: RegExp): boolean => said.split(/[\n；。]/).some((piece) => piece.includes(device) && item.test(piece));
-const VERSION = /版本/;
-const ADDRESS = /接口|地址/;
+const states = (said: string, device: string, item: RegExp): boolean => said.split(/\n|[.;] /).some((piece) => piece.includes(device) && item.test(piece));
+const VERSION = /version/;
+const ADDRESS = /interface|address/;
 const DUTS = ['story-dut0', 'story-dut1'];
 
 describe('scenario 66: a build is installed on any environment, and an environment changed by hand is read before it is taken (decision 223)', () => {
@@ -164,7 +164,7 @@ describe('scenario 66: a build is installed on any environment, and an environme
     await registry().add(hub().admin.principal, { ...install, target: 'story-program-twin-again' });
     const unclear = await register(dw, member, rig);
     assert.equal(unclear.isError, false, unclear.said);
-    assert.match(unclear.said, /Hub 里有 3 个验证程序登记在地址 \S+，不能确定绑哪一个/);
+    assert.match(unclear.said, /3 verification programs are registered at \S+, and which one is meant is not clear/);
     assert.deepEqual((await executorsOf(rig.bed)).map((entry) => entry.id).sort(), made.map((entry) => entry.id).sort());
   });
 
@@ -235,7 +235,7 @@ describe('scenario 66: a build is installed on any environment, and an environme
     assert.equal(same.isError, false, same.said);
     assert.equal(same.data.devices_compared, 3, 'every device the program reads was compared');
     assert.deepEqual(same.data.diffs, []);
-    assert.match(same.text, /重核通过/);
+    assert.match(same.text, /Its devices and its rules are as registered/);
     rig.gateway.behavior.version = { 'story-dut0': 'Rel_SEEN_2' };
     const changed = await desk.call('bed/recheck', { bed_id: rig.bed });
     assert.equal(changed.isError, false, changed.said);
@@ -251,26 +251,26 @@ describe('scenario 66: a build is installed on any environment, and an environme
     assert.equal(partial.data.devices_compared, 2);
     assert.deepEqual(partial.data.diffs, []);
     assert.equal(partial.data.updates_applied, false, 'what was not read changes nothing of the registration');
-    assert.match(partial.text, /读到的 2 台设备与登记一致；story-dut1 这次没有读到，没有检查$/);
-    assert.doesNotMatch(partial.text, /重核通过/);
+    assert.match(partial.text, /^2 devices of the environment .* could be read, and what was read is as registered\. story-dut1: it could not be read this time, so this was not checked\.$/);
+    assert.doesNotMatch(partial.text, /Its devices and its rules/);
     // One line of a device read and the other not: the device is compared by the line that was read, and the answer says which was not.
     rig.gateway.behavior.version = { 'story-dut0': 'Rel_SEEN_2' };
     const oneLine = await desk.call('bed/recheck', { bed_id: rig.bed });
     assert.deepEqual([oneLine.data.devices_unread, oneLine.data.devices_compared, oneLine.data.diffs], [['story-dut1'], 3, []]);
-    assert.match(oneLine.text, /读到的 3 台设备与登记一致；story-dut1 的接口地址这次没有读到，没有检查$/);
+    assert.match(oneLine.text, /^3 devices of the environment .* could be read, and what was read is as registered\. story-dut1: its interface addresses could not be read this time, so this was not checked\.$/);
     // A device shows an address that lies in no network the environment registered: it is not written, and the answer says that
     // instead of saying that the devices agree.
     rig.gateway.behavior.addresses = { 'story-dut0': ['192.0.2.10/26', '198.51.100.9'] };
     const strange = await desk.call('bed/recheck', { bed_id: rig.bed });
     assert.equal(strange.isError, false, strange.said);
     assert.deepEqual([strange.data.interfaces_unwritten, strange.data.diffs, strange.data.updates_applied], [['story-dut0'], [], false]);
-    assert.match(strange.text, /重核完成，登记没有改；story-dut0 上读到的地址 198\.51\.100\.9 不在登记的任何网段里，没有写进登记$/);
-    assert.doesNotMatch(strange.text, /一致|重核通过/);
+    assert.match(strange.text, /The registration did not change\. story-dut0: the addresses 198\.51\.100\.9 are in no registered network segment, so they were not written into the registration\.$/);
+    assert.doesNotMatch(strange.text, /as registered/);
     // What the Hub read, did not read and did not write is the Hub's to say: a caller's own words for it are not taken.
     rig.gateway.behavior.addresses = {};
     const forged = await desk.call('bed/recheck', { bed_id: rig.bed, probe: { sources: ['src:' + 'f'.repeat(64)], unread: ['made-up'], unwritten: ['made-up'], notes: ['made-up'] } });
     assert.equal(forged.isError, false, forged.said);
-    assert.match(forged.text, /重核通过/);
+    assert.match(forged.text, /Its devices and its rules are as registered/);
     assert.doesNotMatch(JSON.stringify([forged.text, forged.data, await auditOf(rig.bed)]), /made-up|f{64}/);
     // An environment no program is bound to has no device the Hub can read: nothing was compared, and the answer does not say it passed.
     const unbound = await desk.register({ ...{ schema: 'automation-bed-inventory@1', bed_id: 'story-bed-unbound', jump_host: '192.0.2.250', gateway_endpoint: 'http://127.0.0.1:9/mcp', capabilities: { labels: {}, licenses: [] }, reserved_ips: [] }, devices: [{ name: 'story-dut0', role: 'load-balancer', management_ip: '192.0.2.10', interfaces: ['192.0.2.10/26'], dispatch_target: true, health: 'unknown' }] } as never);
@@ -278,8 +278,8 @@ describe('scenario 66: a build is installed on any environment, and an environme
     const unread = await desk.call('bed/recheck', { bed_id: 'story-bed-unbound' });
     assert.equal(unread.isError, false, unread.said);
     assert.equal(unread.data.devices_compared, 0);
-    assert.match(unread.text, /这次没有读到设备，没有检查/);
-    assert.doesNotMatch(unread.text, /重核通过/);
+    assert.match(unread.text, /No device of the environment .* could be read this time, so nothing was checked/);
+    assert.doesNotMatch(unread.text, /as registered/);
   });
 
   test('a direct booking reads the device after an earlier independent recheck', async () => {
@@ -311,7 +311,7 @@ describe('scenario 66: a build is installed on any environment, and an environme
       // What one reading costs when nobody answers.
       const unread = await desk.call('bed/recheck', { bed_id: rig.bed });
       assert.equal(unread.isError, false, unread.said);
-      assert.match(unread.text, /这次没有读到设备，没有检查/);
+      assert.match(unread.text, /No device of the environment .* could be read this time, so nothing was checked/);
       const reading = knocks;
       assert.ok(reading > 0, 'the program was asked');
       // Taking the environment reads it and books it: the booking does not ask the program a second time.

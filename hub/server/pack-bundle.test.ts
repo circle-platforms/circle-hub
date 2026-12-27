@@ -6,15 +6,8 @@ import { join } from 'node:path';
 import { after, before, describe, test, type TestContext } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { sha256Hex } from '../records/api.ts';
-import {
-  DEFAULT_PACK_LIMITS,
-  createPackRegistry,
-  signPack,
-  temporaryDirectory,
-  workflowPack,
-  writePack,
-  type PackRegistry,
-} from '../runs/api.ts';
+import { DEFAULT_PACK_LIMITS, createPackRegistry, type PackRegistry } from '../runs/api.ts';
+import { signPack, temporaryDirectory, workflowPack, writePack } from '../runs/packs/testing/builder.ts';
 import { openTestRecords, type TestRecordsKit } from '../testing/records.ts';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
 import type { ServerDeps } from './api.ts';
@@ -328,6 +321,20 @@ describe('CLI pack publish with bundled dependencies and real registry', () => {
       assert.equal(await registry.getVersion('atomic-sk-ok', '1.0.0'), null);
       assert.equal(await registry.getVersion('atomic-wf-broken', '1.0.0'), null);
     }
+
+    // Two files are missing: the command names both, each on a line of its own (with --stage it stops at the first).
+    const twoMissing = join(root, 'pack-missing-two-files');
+    await writeBundleWorkflow(twoMissing, { id: 'atomic-wf-two' });
+    for (const file of ['functions/util.ts', 'tables/codes.json']) await rm(join(twoMissing, file));
+    const said: string[] = [];
+    await assert.rejects(packCommand(cliSession(said, said), ['publish', twoMissing]), (error: unknown) => {
+      if (!(error instanceof CliError)) return false;
+      const lines = `${said.join('\n')}\n${error.message}`.split('\n');
+      const [first, second] = ['functions/util.ts', 'tables/codes.json'].map((file) => lines.findIndex((line) => line.includes(file)));
+      assert.ok(first! >= 0 && second! >= 0 && first !== second, lines.join('\n'));
+      return true;
+    });
+    assert.equal((await registry.publications()).length, publicationsBefore, 'nothing of it is loaded');
 
     // 2. Incomplete skill pack after complete peer workflow & prerequisite skill packs
     const skBrokenBundle = join(root, 'bundle-missing-skill-file');
@@ -674,7 +681,8 @@ describe('web console pack-stage and pack-publish with multi-pack bundle zip', (
     await rm(join(wfStageRoot, '2-workflow', 'SKILL.md'));
     const wfRes = await uploadZipDir(wfStageRoot);
     assert.equal(wfRes.status, 409, wfRes.body);
-    assert.match(wfRes.body, /包 web-wf-broken@1\.0\.0 的 pack\.json 列出的 SKILL\.md 不是目录里的普通文件/);
+    assert.match(wfRes.body, /web-wf-broken@1\.0\.0/);
+    assert.match(wfRes.body, /\[manifest\.missing_file\][^\n]*SKILL\.md/);
     assert.doesNotMatch(wfRes.body, /action="\/console\/admin\/do\/pack-publish"/);
     assert.deepEqual(await registry.publications(), []);
 
@@ -692,7 +700,8 @@ describe('web console pack-stage and pack-publish with multi-pack bundle zip', (
     await rm(join(skStageRoot, '1-skill', 'functions/modules/mod-web/index.ts'));
     const skRes = await uploadZipDir(skStageRoot);
     assert.equal(skRes.status, 409, skRes.body);
-    assert.match(skRes.body, /包 web-sk-broken@1\.0\.0 的 pack\.json 列出的 functions\/modules\/mod-web\/index\.ts 不是目录里的普通文件/);
+    assert.match(skRes.body, /web-sk-broken@1\.0\.0/);
+    assert.match(skRes.body, /\[manifest\.missing_file\][^\n]*functions\/modules\/mod-web\/index\.ts/);
     assert.doesNotMatch(skRes.body, /action="\/console\/admin\/do\/pack-publish"/);
     assert.deepEqual(await registry.publications(), []);
 
@@ -708,6 +717,18 @@ describe('web console pack-stage and pack-publish with multi-pack bundle zip', (
     assert.match(tamperedRes.body, /web-sk-tampered@1\.0\.0/);
     assert.match(tamperedRes.body, /SKILL\.md/);
     assert.doesNotMatch(tamperedRes.body, /action="\/console\/admin\/do\/pack-publish"/);
+    assert.deepEqual(await registry.publications(), []);
+
+    // 4. One pack with two changed files: neither problem hides the other
+    const twoChangedRoot = await mkdtemp(join(tmpdir(), 'circle-hub-web-two-changed-'));
+    t.after(() => rm(twoChangedRoot, { recursive: true, force: true }));
+    await writeBundleWorkflow(join(twoChangedRoot, 'pack'), { id: 'web-wf-two' });
+    await writeFile(join(twoChangedRoot, 'pack', 'SKILL.md'), '改过的规程\n');
+    await writeFile(join(twoChangedRoot, 'pack', 'functions/util.ts'), 'export function itemsOf(_input: unknown): unknown[] {\n  return [1];\n}\n');
+    const twoChanged = await uploadZipDir(twoChangedRoot);
+    assert.match(twoChanged.body, /SKILL\.md/);
+    assert.match(twoChanged.body, /functions\/util\.ts/);
+    assert.doesNotMatch(twoChanged.body, /pack-publish/);
     assert.deepEqual(await registry.publications(), []);
   });
 });

@@ -1,10 +1,10 @@
 // Decision 140 block 5: real HTTP/MCP, password sessions, exact provenance and durable removable payloads.
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {after,before,test} from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {access} from 'node:fs/promises';
 import {join} from 'node:path';
-import {createTestHub} from '../../hub/server/testing-real.ts';
+import {createTestHub,type TestHub} from '../../hub/server/testing-real.ts';
 import {openConsole,requestHttp} from './support/console.ts';
 import {connect} from './support/mcp.ts';
 import {deleteMember,deletionCheck} from '../../hub/server/member-deletion.ts';
@@ -13,9 +13,12 @@ import {encodePersonalSyncObject} from '../../contracts/src/sync-canonical.ts';
 import {AccessError,sha256Hex} from '../../hub/records/api.ts';
 import {wordingProblems} from '../../hub/server/console/testing-wording.ts';
 const options={repositoryPacks:false,stubs:false,mindmapSkill:false,workbookSkill:false,xmlSkill:false,htmlSkill:false};
-const http=(hub:Awaited<ReturnType<typeof createTestHub>>,token:string,path:string,body?:unknown)=>requestHttp(hub.port,'/api/sync/v1'+path,{method:body===undefined?'GET':'POST',headers:{authorization:'Bearer '+token,...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+let hub:TestHub;
+before(async()=>{hub=await createTestHub(options);});
+after(()=>hub?.close());
+const http=(hub:TestHub,token:string,path:string,body?:unknown)=>requestHttp(hub.port,'/api/sync/v1'+path,{method:body===undefined?'GET':'POST',headers:{authorization:'Bearer '+token,...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
 test('permanent deletion removes private knowledge, archive, memory and sync data while exact team provenance and other owners remain',async t=>{
- const hub=await createTestHub(options);t.after(()=>hub.close());const owner=await hub.createUser('合成永久删除成员'),peer=await hub.createUser('合成删除后团队读者'),web=await openConsole(hub,owner.token),reader=await openConsole(hub,peer.token),manager=await openConsole(hub,hub.admin.token),client=await connect(hub,owner.token);t.after(()=>client.close());const spaces=hub.hub.knowledge.spaces!,memory=hub.hub.knowledge.memory!,api=hub.records.personalSync!,db=new Database(createPool(hub.records.database));t.after(()=>db.end());
+ const owner=await hub.createUser('合成永久删除成员'),peer=await hub.createUser('合成删除后团队读者'),web=await openConsole(hub,owner.token),reader=await openConsole(hub,peer.token),manager=await openConsole(hub,hub.admin.token),client=await connect(hub,owner.token);t.after(()=>client.close());const spaces=hub.hub.knowledge.spaces!,memory=hub.hub.knowledge.memory!,api=hub.records.personalSync!,db=new Database(createPool(hub.records.database));t.after(()=>db.end());
  const text=Buffer.from('合成可共享原文：精确保留团队副本。'),source=await spaces.importFile(owner.principal,text,'text/plain','合成成员私人名称.txt','/合成私人路径'),registration=(await hub.records.store.findMany<any>({kind:'knowledge_space_source',key:'knowledge.space.source_hash',values:[source.body.sha256]})).find(row=>row.body.artifact===source.digest)!;
  const declaration=await spaces.attributeSource(owner.principal,registration.digest,source.digest),entry=await spaces.write(owner.principal,{kind:'observation',statement:'合成保留团队知识',grounds:[{reference:'src:'+source.body.sha256,quotation:'精确保留团队副本'}]}),shared=await spaces.share(owner.principal,{root:entry.root,path:'/',entry:entry.entry});assert.ok(shared.team_root);
  const sourceFacts=await spaces.entryAttributions(peer.principal,shared.team_root,'/',entry.entry);assert.equal(sourceFacts.length,1);
@@ -45,7 +48,7 @@ test('permanent deletion removes private knowledge, archive, memory and sync dat
 });
 
 test('deleting a member hands the private workflow to the deleting administrator, named in the dialog, recorded and usable',async t=>{
- const hub=await createTestHub(options);t.after(()=>hub.close());const member=await hub.createUser('合成移交工作流成员'),manager=await openConsole(hub,hub.admin.token);
+ const member=await hub.createUser('合成移交工作流成员'),manager=await openConsole(hub,hub.admin.token);
  const {mkdtemp,rm}=await import('node:fs/promises'),{tmpdir}=await import('node:os'),{writePack,workflowPack}=await import('../../hub/runs/packs/testing/builder.ts');const directory=await mkdtemp(join(tmpdir(),'synthetic-handover-'));t.after(()=>rm(directory,{recursive:true,force:true}));
  const pack=workflowPack({id:'synthetic-handover-flow',product:{catalogs:[]}});pack.files['knowledge.json']={schema:'knowledge@1',requires:[]};const published=await hub.hub.registry.personal!.publish(member.principal,(await writePack(join(directory,'flow'),pack)).dir);assert.ok(published.ok,JSON.stringify(published));if(!published.ok)return;
  const page=await manager.get('/console/team/'+member.user.id+'?deletion=preview');assert.equal(page.status,200,page.body);assert.deepEqual(wordingProblems(page.body),[]);

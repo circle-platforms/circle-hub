@@ -7,7 +7,8 @@ import { z } from 'zod';
 import { ChecksFile, PackManifest, PackSample, RequirementsFile, SlotsFile, WorkflowFile } from '../../../contracts/src/pack.ts';
 import { TABLE_SCHEMAS } from '../../../contracts/src/tables.ts';
 import { callPackFunction, getInterpreter, osIsolationAvailable } from '../../../hub/rules/api.ts';
-import { readPackDirectory, refusalsOf, runPublishCheck, temporaryDirectory, validatePack } from '../../../hub/runs/api.ts';
+import { readPackDirectory, refusalsOf, runPublishCheck, validatePack } from '../../../hub/runs/api.ts';
+import { temporaryDirectory } from '../../../hub/runs/packs/testing/builder.ts';
 import { PACK_DIR, isPackFile, manifestProblems, packFiles, readManifest, stagePack } from './api.ts';
 import projectDefault, { projectDocuments } from './functions/project.ts';
 import { commandOutcomes } from './functions/command-check.ts';
@@ -51,7 +52,7 @@ describe('the pack directory', () => {
   it('pack.json lists every pack file with its SHA-256 and size, and nothing else', async () => {
     assert.deepEqual(await manifestProblems(), []);
     const manifest = await readManifest();
-    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['template-gap', '1.2.28', 'workflow']);
+    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['template-gap', '1.2.29', 'workflow']);
     assert.deepEqual(manifest.files, await packFiles());
     for (const own of ['README.md', 'api.ts', 'pack.test.ts', 'engine.test.ts', 'testing/bed.ts', 'functions/project.test.ts']) assert.equal(isPackFile(own), false, own);
     const paths = manifest.files.map((f) => f.path);

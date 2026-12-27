@@ -20,6 +20,7 @@
 //
 // Everything is synthetic: names are invented, addresses are from 192.0.2.0/24, nothing outside this machine is reached.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { sharedValidator } from '../../../hub/testing/shared-validator.ts';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { TestUser } from '../../../hub/server/testing-real.ts';
 import type { Booked, Lab, Scene } from './environments.ts';
@@ -138,7 +139,7 @@ export async function openHosted(hub: { url: string }, as: HostedMember, options
   const endpoint = await hostedEndpoint(hub);
   const written = options.claiming === undefined ? {} : { caller: { user_id: options.claiming.id, display_name: options.claiming.name, teams: [], is_admin: options.claiming.admin === true } };
   const connected = async <T>(use: (client: Client) => Promise<T>): Promise<T> => {
-    const client = new Client({ name: 'synthetic-circle', version: '0.0.0' });
+    const client = new Client({ name: 'synthetic-circle', version: '0.0.0' }, sharedValidator);
     await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), { requestInit: { headers: { authorization: 'Bearer ' + as.token } } }));
     try {
       return await use(client);

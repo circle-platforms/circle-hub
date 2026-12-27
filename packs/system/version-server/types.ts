@@ -1,6 +1,9 @@
 // Generic domain contracts for version-server discovery, artifact checksum verification, and failure-safe upgrade orchestration.
 import { z } from 'zod';
 
+/** The code of an artifact whose bytes are not those the catalog names. */
+export const CHECKSUM_MISMATCH = 'version-server.checksum_mismatch';
+
 export const UPGRADE_STAGES = [
   'fetch_xml',
   'download_image',

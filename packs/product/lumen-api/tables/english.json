@@ -1,0 +1,12 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "(没有可选的构建)": "(no build to choose from)",
+    "知识库里没有这个产品的构建": "The knowledge has no build of this product",
+    "版本线 {0} 没有已产生知识根的构建": "Version line {0} has no build with a knowledge root",
+    "版本线 {0} 最新发布的构建 {1}（{2} 发布）": "The newest released build of version line {0}: {1} (released on {2})",
+    "版本线 {0} 还没有发布的构建，取最新的构建 {1}（未发布）": "Version line {0} has no released build yet. The newest build {1} was taken (not released)",
+    "选择构建的函数内部出错（任务包的缺陷）": "An internal error occurred in the function that chooses the build (a defect of the pack)",
+    "第二个合成产品，用来证明核心与产品无关：版本来自文档库里的发布清单，命令目录 commands@1 由每个构建的接口参考生成（方法、路径和带类型的参数），用同一个 case-review 工作流包评审": "A second synthetic product. It serves to prove that the core does not depend on any product. The versions come from the release list in the document store. The command catalog commands@1 is generated from the interface reference of each build (methods, paths and typed parameters). It is reviewed with the same workflow pack as other products, case-review"
+  }
+}

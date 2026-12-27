@@ -1,3 +1,4 @@
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {mkdtemp,writeFile,rm,symlink,unlink} from 'node:fs/promises';

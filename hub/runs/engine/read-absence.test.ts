@@ -76,6 +76,19 @@ test('an input a run needs, or a run with requirements, is refused with the same
  assert.equal(answer.call_result,'error');assert.equal(answer.errors[0].code,'SOURCE_PENDING_REVIEW');assert.equal(answer.errors[0].path,'/inputs/map');assert.match(answer.errors[0].message,/内容待核看/);assert.match(answer.errors[0].fix??'',/来源系统看原文/);
 });
 
+test('a timeout without a retry schedule keeps the expected source and its next step in the gaps',{skip},async t=>{
+ const id=await pack(),read=h.external.read;
+ t.after(()=>{h.external.read=read;});
+ h.external.read=async(...args)=>args[0]==='toy:manual:absent'
+   ? {ok:false,id:args[0],reason:'private transport detail',inputError:{code:'SOURCE_RETRYABLE',message:'synthetic timeout',fix:'synthetic next action'}}
+   : read(...args);
+ const detail=await h.service.startRunDetailed(h.alice,{pack:id,inputs:{map:{external:'toy:mindmap:map'}}},h.call());
+ assert.equal(detail.answer.call_result,'ok');
+ const gap=detail.gaps?.find(g=>g.code==='SOURCE_RETRYABLE');
+ assert.ok(gap?.message.includes('toy:manual:absent') && gap.message.includes('synthetic timeout') && gap.message.includes('synthetic next action'));
+ assert.doesNotMatch(JSON.stringify(detail.gaps),/private transport detail/);
+});
+
 test('exhausted expected and required reads disclose the missing observation and next retry time',{skip},async()=>{
  retryMissing=true;
  const id=await pack();const detail=await h.service.startRunDetailed(h.alice,{pack:id,inputs:{map:{external:'toy:mindmap:map'}}},h.call());

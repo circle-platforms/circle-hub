@@ -26,3 +26,17 @@ test('the packages of a host are those its Python has, each with what was read o
   assert.notEqual(second.digest, first.digest);
   assert.deepEqual(await hosts('plan-run'), first, 'the first scope does not see the reads of a later one');
 });
+
+test('an answer that was cut off is taken together with those that go on with it, up to the first that is not there', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cc-host-packages-')), put = (name: string, text: string): void => { mkdirSync(join(root, 'host-reads'), { recursive: true }); writeFileSync(join(root, 'host-reads', name), head + text); };
+  const files = Object.fromEntries(['a', 'b', 'c'].map((name) => [`wire/${name}.py`, `FIRST_${name} = 1\nSECOND_${name} = 2\n`])), all = packageAnswers('wire-4.1.0', files), on = (after: number) => packageAnswers('wire-4.1.0', files, after), cut = (text: string, path: string): string => text.slice(0, text.lastIndexOf(`/${path}\n`) + path.length + 2);
+  put('python-host1.txt', `${link}${HOST_FOLDER}: wire-4.1.0\n`); put('names-wire-4.1.0.txt', cut(all.structure, 'wire/b.py')); put('names-wire-4.1.0-values.txt', cut(all.values, 'wire/c.py'));
+  const modules = async (): Promise<unknown> => { const [one] = (await pythonHosts(root, join(root, 'plan-run')))!.hosts.get('host1')!.packages; return [[...one!.names.modules.keys()], one!.names.whole]; };
+  assert.deepEqual(await modules(), [['wire.a'], false]);
+  put('names-wire-4.1.0-values.part2.txt', on(2).values);
+  assert.deepEqual(await modules(), [['wire.a'], false]);
+  put('names-wire-4.1.0.part2.txt', cut(on(1).structure, 'wire/c.py'));
+  assert.deepEqual(await modules(), [['wire.a', 'wire.b'], false]);
+  put('names-wire-4.1.0.part3.txt', on(2).structure);
+  assert.deepEqual(await modules(), [['wire.a', 'wire.b', 'wire.c'], true]);
+});

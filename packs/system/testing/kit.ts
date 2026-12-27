@@ -1,6 +1,7 @@
 // Test kit of the system packs: a records kit in a temporary PostgreSQL, an admin and a user, the system packs of this
 // package staged exactly as published (pack.json and the files it lists) behind a PacksPort, a captured admin log and the
 // real connectors. Reads run the packs' functions in the real sandbox against loopback stubs serving tests/fixtures.
+import '../../../hub/testing/own-folder.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

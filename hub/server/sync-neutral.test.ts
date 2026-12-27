@@ -26,6 +26,8 @@ test('the discovery document names the sync base, capabilities, OAuth resource, 
  assert.ok(hub.deps.components&&hub.deps.components.length>0,'the Hub the assembly makes hosts its components');assert.deepEqual(served,knowledgeSyncDiscovery(issuer,{components:hub.deps.components}));
  const fixture=readFileSync(new URL('../../contracts/test-fixtures/sync/v1-capabilities/discovery-components.json',import.meta.url),'utf8');
  assert.deepEqual(served,JSON.parse(fixture.replaceAll('https://192.0.2.10',issuer)),'only the origin differs from the shared vector of a Hub that hosts its component');
+ const named=KnowledgeSyncDiscovery.parse(JSON.parse((await requestHttp(hub.port,SYNC_DISCOVERY_PATH,{headers:{host:'localhost:'+hub.port}})).body));
+ assert.equal(named.components?.[0]?.endpoint,'http://localhost:'+hub.port+'/components/automation-platform/mcp','the endpoint of a component follows the name the request came on');
  const bare=await createTestHub({...options,components:false});t.after(()=>bare.close());const bareIssuer='http://127.0.0.1:'+bare.port;
  const plain=await requestHttp(bare.port,SYNC_DISCOVERY_PATH);assert.equal(plain.status,200,plain.body);assert.equal('components' in JSON.parse(plain.body),false);
  const plainServed=KnowledgeSyncDiscovery.parse(JSON.parse(plain.body));assert.deepEqual(plainServed,knowledgeSyncDiscovery(bareIssuer));
@@ -67,6 +69,7 @@ test('a Bearer token alone never purges: the owner confirms the exact request in
  const audits=await hub.records.store.findMany<{confirmation?:string}>({kind:'action',key:'personal.sync.mode.by',values:[owner.user.id]});assert.ok(audits.some(row=>row.body.confirmation===pending[0].digest));
  // A fresh epoch: a confirmation expires after its window and a stale request is refused, not performed.
  const local=(await http(hub,token.token,'/state')).json,resumed=await http(hub,token.token,'/mode',{epoch:local.epoch,expected_state:local.state_version,operation_id:randomUUID(),mode:'hub',check:null,confirm_purge:false});assert.equal(resumed.status,200,resumed.body);
+ assert.deepEqual((await http(hub,token.token,'/operations/'+request.operation_id+'?epoch='+state.epoch)).json,replay.json,'the receipt of the purge is still read from the old epoch');
  const next=(await http(hub,token.token,'/state')).json,nextCheck=(await http(hub,token.token,'/mode/check',{mode:'local'})).json;
  assert.equal((await http(hub,token.token,'/mode',{epoch:next.epoch,expected_state:nextCheck.expected_state,operation_id:randomUUID(),mode:'local',check:nextCheck.check,confirm_purge:true})).status,403);
  const waiting=await hub.records.personalSync!.purgeRequests(owner.principal);assert.equal(waiting.length,1);

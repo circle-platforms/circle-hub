@@ -12,6 +12,7 @@
 import { RecordsError, type Principal } from '../../records/api.ts';
 import type { HostedRuns, RunGrant, RunsService } from '../../ports.ts';
 import { currentTrace } from '../../telemetry/api.ts';
+import { forModel } from '../for-model.ts';
 import { newTraceId } from '../trace.ts';
 
 /** The part of the run engine a component's port is made of. */
@@ -32,7 +33,9 @@ export function createComponentRuns(engine: EngineRuns | undefined, grant: RunGr
       if (input.pack_space !== undefined && input.pack_space !== 'team') throw refused('它只能开始公共空间的工作流');
       const value = input.parameters?.[grant.parameter];
       if (typeof value !== 'string' || !grant.values.includes(value)) throw refused(`它只能开始参数 ${grant.parameter} 取 ${grant.values.join('、')} 之一的运行`);
-      return engine.startRun(user, input, { traceId: currentTrace()?.traceId ?? newTraceId(), sessionId: null, authority: { pack: grant.pack } });
+      // The component passes a refusal on to a model, so it gets it in English.
+      const answer = await engine.startRun(user, input, { traceId: currentTrace()?.traceId ?? newTraceId(), sessionId: null, authority: { pack: grant.pack } });
+      return answer.errors === undefined ? answer : { ...answer, errors: forModel(answer.errors) };
     },
     async getRun(user: Principal, run: string) {
       if (engine === undefined || grant === undefined) return null;

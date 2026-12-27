@@ -1,30 +1,35 @@
 {
   "schema": "pack@1",
   "id": "write-agent-messages",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "kind": "skill",
   "title": "模型与用户消息编写规范",
   "description": "编写或审查模型指令、工具回执和用户消息时使用，检查事实、权限以及读者实际看到的内容。",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "f70f8b206ac18c661ae4d091dd4fb3ec9022498fe183408f9dc234bc51c32292",
-      "size": 9122
+      "sha256": "e4a182bfe5679209c55052efa1f24f44b236d1ad7b2465e8a6c6e76f05e93e32",
+      "size": 9165
     },
     {
       "path": "references/examples.md",
-      "sha256": "6fa20eff56c06f20ba624368a88e1569ff0412c10f68b0f4caf96e5cd07c09d6",
-      "size": 10852
+      "sha256": "41a37a38358454eecc870182291043319303f3914aa92d875874dbe5c968aca0",
+      "size": 10807
     },
     {
       "path": "references/hub.md",
-      "sha256": "f671001d9a8dc614bf6e4cd4fdb4f73b012164ebbbf9a0cb28b3947f828f1621",
-      "size": 9582
+      "sha256": "8db4ec588c55f4d8a67e0fc78be53f98217fb77405b204842440480511d95ba1",
+      "size": 10483
     },
     {
       "path": "skill.json",
       "sha256": "384f1781cf2fb1dff6fbc4e8f65763e3ebff6b5338e6d339dfe89803bad9907a",
       "size": 43
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "45550d7d9d4faf5265cc4768b069014b94151db7eb590e94e55cd0836448f11c",
+      "size": 344
     }
   ]
 }

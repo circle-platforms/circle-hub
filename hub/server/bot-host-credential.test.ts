@@ -9,6 +9,7 @@ import { request as secureRequest } from 'node:https';
 import { join } from 'node:path';
 import { after, before, test, type TestContext } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { sharedValidator } from '../testing/shared-validator.ts';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Server as McpComponentServer } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -18,7 +19,7 @@ import type { HostedComponent } from '../ports.ts';
 import type { Principal } from '../records/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
 import { MODEL_TOKEN_LABEL } from '../records/principals.ts';
-import { CONSOLE_SESSION_REFUSED } from './access-auth.ts';
+import { CONSOLE_TOKEN_REFUSED } from './access-auth.ts';
 import type { ServerDeps } from './api.ts';
 import { createApp } from './app.ts';
 import { certificateSha256Of, createBotDelegationManager, redactDelegationTokens, type BotHostCredential } from './bot-delegation.ts';
@@ -77,7 +78,7 @@ const memberCall = (url: string, token: string, body: unknown) =>
 
 /** The host uses the credential as it was given: a client of the MCP endpoint at its url, with the token and nothing else. */
 async function listPacksWith(credential: BotHostCredential): Promise<void> {
-  const client = new Client({ name: 'synthetic-bot-host', version: '0.0.0' });
+  const client = new Client({ name: 'synthetic-bot-host', version: '0.0.0' }, sharedValidator);
   await client.connect(new StreamableHTTPClientTransport(new URL(credential.url), { requestInit: { headers: { authorization: 'Bearer ' + credential.token } } }));
   try {
     const answer = await client.callTool({ name: 'list_task_packs', arguments: {} });
@@ -127,7 +128,7 @@ test('a call made with the credential the host acts as a member with has no toke
     assert.notEqual(answer.isError, true);
     return answer.structuredContent as Record<string, unknown>;
   };
-  const host = new Client({ name: 'synthetic-bot-host', version: '0.0.0' });
+  const host = new Client({ name: 'synthetic-bot-host', version: '0.0.0' }, sharedValidator);
   await host.connect(new StreamableHTTPClientTransport(new URL(credential.url), { requestInit: { headers: { authorization: 'Bearer ' + credential.token } } }));
   try {
     const delegated = await started(host);
@@ -282,7 +283,7 @@ async function componentUrlOf(credential: BotHostCredential, id: string): Promis
 
 /** One call of the component's tool with a credential, over the MCP client the host uses. */
 async function whoamiWith(endpoint: string, credential: BotHostCredential, claimed?: unknown): Promise<{ caller: string; role: string; claimed: unknown }> {
-  const client = new Client({ name: 'synthetic-bot-host', version: '0.0.0' });
+  const client = new Client({ name: 'synthetic-bot-host', version: '0.0.0' }, sharedValidator);
   await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), { requestInit: { headers: { authorization: 'Bearer ' + credential.token } } }));
   try {
     const answer = await client.callTool({ name: 'whoami', arguments: claimed === undefined ? {} : { caller: claimed } });
@@ -390,7 +391,7 @@ test('a hosted component takes exactly what /mcp takes of the host\'s credential
   const session = await hub.records.principals.openConsoleSession(alice.user.id, verified.revision);
   assert.ok(session);
   assert.equal(await same('a console session\'s token', 'Bearer ' + session.token), 403);
-  assert.equal(JSON.parse(await (await rpcPost(endpoint, 'Bearer ' + session.token)).text()).error.message, CONSOLE_SESSION_REFUSED);
+  assert.equal(JSON.parse(await (await rpcPost(endpoint, 'Bearer ' + session.token)).text()).error.message, CONSOLE_TOKEN_REFUSED);
   // His account is disabled: his credential stops with the next request, at both
   await hub.records.principals.setDisabled(hub.admin.principal, alice.user.id, true);
   assert.equal(await same('a member who is disabled', 'Bearer ' + good.token), 401);

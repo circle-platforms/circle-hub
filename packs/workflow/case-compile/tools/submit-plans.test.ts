@@ -11,6 +11,7 @@ import { planSubject } from '../functions/subject.ts';
 import { lockedTreeOf } from '../testing/locked-tree.ts';
 import { offlineValidation, type OfflineSubmissionItem } from '../testing/offline-hub.ts';
 import { earlierBriefDigest, fidelityBrief } from '../functions/fidelity.ts';
+import { RETURNS_FORMAT } from '../functions/returns-format.ts';
 import { formatFidelityForRunPack, main, parseRunPackVersion, planItems, type HeldRunItem } from './submit-plans.ts';
 import { assertEnglish } from '../testing/english.ts';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
@@ -51,6 +52,8 @@ let RUN_ITEMS = ['doc:a', 'doc:b'];
 let RUN_RECOMPOSITION: Record<string, unknown> | undefined;
 let RUN_LATE: Record<string, unknown> | undefined;
 let RUN_PACK: string | undefined;
+/** The jobs that the Hub lists of the run, or null where it does not answer that. */
+let RUN_JOBS: string[] | null = [];
 const servers = new Set<ReturnType<typeof createServer>>();
 function withoutLate(request: import('node:http').IncomingMessage, response: import('node:http').ServerResponse): boolean {
   if (RUN_LATE !== undefined || request.method !== 'GET' || request.url !== `/run-export/${RUN}/late`) return false;
@@ -63,6 +66,7 @@ async function hub(answer: unknown, status = 200) {
     if (withoutLate(request, response)) return;
     if (request.method === 'GET' && request.url === `/run-export/${RUN}/run`) { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ schema: 'run-export@1', run: { run: RUN, ...(RUN_PACK ? { pack: RUN_PACK } : {}), items: RUN_ITEMS.map((id, index) => ({ id, fields: { autoid: `99000000000000010${index + 1}`, title: `合成用例 ${index + 1}`, ...(RUN_RECOMPOSITION ? { recomposition: { record: RUN_RECOMPOSITION } } : {}) } })) } })); return; }
     if (request.method === 'GET' && request.url === `/run-export/${RUN}/late`) { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(RUN_LATE)); return; }
+    if (request.method === 'GET' && request.url === `/run-export/${RUN}/jobs`) { response.writeHead(RUN_JOBS === null ? 502 : 200, { 'content-type': 'application/json' }); response.end(RUN_JOBS === null ? '' : JSON.stringify({ schema: 'run-jobs@1', run: RUN, jobs: RUN_JOBS.map((job) => ({ job })) })); return; }
     let body = '';
     request.on('data', (chunk) => { body += chunk; });
     request.on('end', () => {
@@ -76,13 +80,13 @@ async function hub(answer: unknown, status = 200) {
   const { port } = server.address() as { port: number };
   return { seen, url: `http://127.0.0.1:${port}/mcp`, close: () => { servers.delete(server); server.closeAllConnections(); return new Promise(done => server.close(done)); } };
 }
-async function run(url: string, directory: string, token = TOKEN, retry?: Parameters<typeof main>[2]) {
+async function run(url: string, directory: string, token = TOKEN, retry?: Parameters<typeof main>[2], more: string[] = []) {
   const out: string[] = [], err: string[] = [];
   const stdout = process.stdout.write, stderr = process.stderr.write;
   process.stdout.write = ((text: string) => { out.push(text); return true; }) as typeof process.stdout.write;
   process.stderr.write = ((text: string) => { err.push(text); return true; }) as typeof process.stderr.write;
   try {
-    const code = await main(['--hub', url, '--run', RUN, '--model', 'synthetic-model', '--plans', directory], async () => token, retry);
+    const code = await main(['--hub', url, '--run', RUN, '--model', 'synthetic-model', '--plans', directory, ...more], async () => token, retry);
     return { code, out: out.join(''), err: err.join('') };
   } finally { process.stdout.write = stdout; process.stderr.write = stderr; }
 }
@@ -120,6 +124,21 @@ test('what the Hub says of sending the workbook is the last line, in fields', as
   const stub = await hub(said(`检查已完成。\n供模型引用：\n${JSON.stringify({ acceptance: 'accepted', dispatch: [{ text: '合成', ended: null, run: RUN }] })}`)), result = await run(stub.url, await plans({ '01.json': item('doc:a') }));
   await stub.close();
   assert.deepEqual([result.code, JSON.parse(result.out.trim().split('\n').at(-1)!)], [0, { sending: 'checking' }]);
+});
+
+// The Hub makes a job of each hand-in that it refuses before it has a workbook, and leaves that job out of its list. The compile waited an hour for it at every launch, and never went on.
+test('a hand-in that the Hub refused with a job that its list does not have is kept as one without a job, and one with a job that it lists is left to be fetched', async () => {
+  const missing_facts = [{ fact: '合成：没有预订', next_action: '合成：预订' }], job = 'a'.repeat(64), stub = await hub(said(`检查已完成。\n供模型引用：\n${JSON.stringify({ acceptance: 'accepted', dispatch: [{ text: '合成', ended: 'done', outcome: 'not_dispatched', job, missing_facts, run: RUN }] })}`));
+  for (const [jobs, kept] of [[['b'.repeat(64)], true], [[], true], [[job], false], [null, false]] as const) {
+    RUN_JOBS = jobs === null ? null : [...jobs];
+    const directory = await plans({ '01.json': item('doc:a') }), returns = join(directory, 'returns-2'), result = await run(stub.url, directory, TOKEN, undefined, ['--returns', returns]);
+    assert.equal(result.code, 0, result.err);
+    const told = JSON.parse(result.out.trim().split('\n').at(-1)!);
+    assert.deepEqual([told.sending, told.job, told.returns], ['refused', kept ? undefined : job, kept ? returns : undefined], JSON.stringify(jobs));
+    if (kept) assert.deepEqual(JSON.parse(await readFile(join(returns, 'index.json'), 'utf8')), { schema: 'device-returns@1', format: RETURNS_FORMAT, run: RUN, jobs: [{ outcome: 'not_dispatched', missing_facts, ended: 'done', rows: [] }] }, 'nothing says that the Hub sends no more of the run');
+  }
+  RUN_JOBS = [];
+  await stub.close();
 });
 
 test('a skipped case passes through as written', async () => {
@@ -337,7 +356,7 @@ test('local fidelity precheck blocks missing, stale, or malformed data.fidelity 
   }
 });
 
-test('submit_plans retries ONLY on 503 saying 这次调用没有执行, and never retries ambiguous 503, disconnect, timeout, or refused', async (t) => {
+test('submit_plans retries ONLY on a 503 that says in its header or in its words that the call was not executed, and never retries ambiguous 503, disconnect, timeout, or refused', async (t) => {
   const dir = await plans({ '01.json': item('doc:a'), '02.json': item('doc:b') });
 
   let recoverPosts = 0;
@@ -352,7 +371,7 @@ test('submit_plans retries ONLY on 503 saying 这次调用没有执行, and neve
     request.on('end', () => {
       recoverPosts++;
       if (recoverPosts === 1) { response.writeHead(503, { 'retry-after': '5' }); response.end('Hub 正在重启，这次调用没有执行，请稍后重试'); return; }
-      if (recoverPosts === 2) { response.writeHead(503); response.end('仍在重载，这次调用没有执行'); return; }
+      if (recoverPosts === 2) { response.writeHead(503, { 'circle-hub-call': 'not-executed' }); response.end('The Hub is restarting.'); return; }
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(JSON.stringify(said('受理')));
     });
@@ -499,7 +518,8 @@ test('submitPlansDir lowers plan-ir@1 files in memory using Hub run sources and 
     JSON.stringify({ schema: 'run-knowledge@1', run: RUN, root: COMMAND_CATALOG.root, nodes: 1 }),
     JSON.stringify({ path: '/commands/widget/health', children: [], entries: [{ reference: QUOTE.reference, statement: QUOTE.text }] }),
   ].join('\n') + '\n', 'utf8');
-  const submitted: Array<Record<string, unknown>> = [];
+  const submitted: Array<Record<string, unknown>> = [], spec = Buffer.from('# 概述\r\n先设定间隔。\r\n再查看它。\n' + 'a'.repeat(32), 'utf8'), specRef = `src:${sha256(spec)}`;
+  let specStatus = 200;
   const ir = {
     schema: 'plan-ir@1', item: 'doc:a', handling: 'handled', text: 'IR 提交计划',
     address_bindings: { vip: { role: 'dut_interface', family: 'ipv4', author_case_literal: '198.51.100.10' } },
@@ -511,10 +531,11 @@ test('submitPlansDir lowers plan-ir@1 files in memory using Hub run sources and 
     const u = req.url ?? '';
     if (req.method === 'GET' && u === `/run-export/${RUN}/run`) {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ schema: 'run-export@1', run: { run: RUN, root: COMMAND_CATALOG.root, groups: [{ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC, leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } }], items: [{ id: 'doc:a', label: '合成用例 1', fields: { autoid: '990000000000000101', title: '合成 1', expected_nodes: [{ reference: QUOTE.reference, text: QUOTE.text }] } }] } }));
+      res.end(JSON.stringify({ schema: 'run-export@1', run: { run: RUN, root: COMMAND_CATALOG.root, sources: [{ slot: 'evidence', role: 'expected', reference: specRef, media_type: 'text/markdown; charset=utf-8' }], groups: [{ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC, leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } }], items: [{ id: 'doc:a', label: '合成用例 1', fields: { autoid: '990000000000000101', title: '合成 1', expected_nodes: [{ reference: QUOTE.reference, text: QUOTE.text }] } }] } }));
       return;
     }
     if (req.method === 'GET' && u === `/run-export/${RUN}/late`) { res.writeHead(404); res.end(); return; }
+    if (req.method === 'GET' && u === `/run-export/${RUN}/sources/${specRef.slice(4)}`) { res.writeHead(specStatus); res.end(specStatus === 200 ? spec : ''); return; }
     if (req.method === 'GET' && u === `/run-export/${RUN}/knowledge`) {
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-circle-digest': sha256(knowledgeBytes) });
       res.end(knowledgeBytes);
@@ -550,6 +571,25 @@ test('submitPlansDir lowers plan-ir@1 files in memory using Hub run sources and 
   assert.deepEqual([wrong.code, rest, submitted.length], [65, [], 1]);
   assert.equal(people, '参数无效：自动化用例文件 doc:a 展开不成要提交的格式，有 1 处问题（/address_bindings/vip/literal）。请修正自动化用例文件后重试。');
   assertEnglish(writer); assert.match(writer, /^Invalid parameters: doc:a cannot be lowered: \/address_bindings\/vip\/literal: ./);
+
+  // A specification that the run is bound to is quoted in the words that the Hub keeps of it: this tool has no folder of the run.
+  const quoting = await plans({ '01.json': { ...ir, steps: [{ ...ir.steps[0], precondition_locator: { reference: specRef.slice(0, 16), line_range: [2, 3] } }] } });
+  assert.equal((await run(url, quoting)).code, 0);
+  assert.deepEqual((submitted[1]!.items as any)[0].slots.plan[0].data.steps[0].precondition_source, { reference: specRef, text: '先设定间隔。\r\n再查看它。' });
+  // One whose bytes the Hub does not give to this account cannot be quoted. A Hub that fails says nothing of the plan.
+  specStatus = 403;
+  const withheld = await run(url, quoting);
+  assert.deepEqual([withheld.code, submitted.length], [65, 2]); assert.match(withheld.err, /\/steps\/0\/precondition_locator: SOURCE_ABSENT: src:[0-9a-f]{12} names no text that this plan can quote\. /);
+  specStatus = 500;
+  const failed = await run(url, quoting);
+  assert.deepEqual([failed.code === 0 || failed.code === 65, submitted.length], [false, 2], failed.err); assert.ok(!failed.err.includes('SOURCE_ABSENT'), failed.err);
+  assert.deepEqual([(await run(url, dir)).code, submitted.length], [0, 3], 'a plan that quotes none needs none');
+  specStatus = 200;
+  const old = structuredClone((submitted[1]!.items as any)[0]);
+  old.slots.plan[0].data.steps[0].precondition_source.text = '{{name:32}}';
+  const restored = await run(url, await plans({ '01.json': old }));
+  assert.equal(restored.code, 0, restored.err);
+  assert.equal((submitted[3]!.items as any)[0].slots.plan[0].data.steps[0].precondition_source.text, 'a'.repeat(32));
 });
 
 test('a judgment handed in to a run of an earlier pack carries the digest that its pack makes: with the old markers before 3.31, as 3.39 wrote it, and as it is for any other', async () => {
@@ -641,7 +681,7 @@ test('a judgment handed in to a run of an earlier pack carries the digest that i
 
   const forUnknown = formatFidelityForRunPack(outboundInput, held, null, () => v2Digest);
   assert.equal(forUnknown, outboundInput);
-  for (const [release, form] of [['3.39.0', '1.3.0'], ['3.40.0', '1.4.0'], ['3.40.2', '1.4.0'], ['3.41.0', '1.5.0'], ['3.42.0', '1.6.0'], ['3.42.1', '1.6.0'], ['3.43.0', '1.7.0'], ['3.44.1', '1.7.0'], ['3.45.0', '1.7.0'], ['3.46.0', '1.8.0']] as const) {
+  for (const [release, form] of [['3.39.0', '1.3.0'], ['3.40.0', '1.4.0'], ['3.40.2', '1.4.0'], ['3.41.0', '1.5.0'], ['3.42.0', '1.6.0'], ['3.42.1', '1.6.0'], ['3.43.0', '1.7.0'], ['3.44.1', '1.7.0'], ['3.45.0', '1.7.0'], ['3.46.0', '1.8.0'], ['3.47.0', '1.9.0']] as const) {
     const sent = (formatFidelityForRunPack(outboundInput, held, parseRunPackVersion(`case-compile@${release}`))[0]!.slots as any).plan[0].data.fidelity;
     assert.deepEqual([sent.brief_sha256, sent.model_disclosure.status], [earlierBriefDigest(form, 'doc:a', record, plan), 'unconfirmed'], release);
   }

@@ -10,7 +10,7 @@ import {readFile} from 'node:fs/promises';
 import {scanForCredentials} from '../../records/api.ts';
 import type { KnowledgeGrantee } from '../../../contracts/generated/vocabulary.ts';
 import type { PackRegistry, PackRegistryOptions, OpenedPack } from './registry.ts';
-import type { PackVersionInfo, PublishOutcome, PublishCheck, PublishReport, PackProblem } from './types.ts';
+import type { PackDeclarations, PackVersionInfo, PublishOutcome, PublishCheck, PublishReport, PackProblem } from './types.ts';
 import { readPackDirectory, manifestDigest } from './directory.ts';
 import { validatePack, versionProblems, credentialProblems } from './validate.ts';
 import { runPublishCheck, refusalsOf, needsSandbox } from './samples.ts';
@@ -66,21 +66,36 @@ export class PersonalPacks {
   async versions(space:string,pack:string,tx?:Transaction){if(!UserId.safeParse(space).success||!PackId.safeParse(pack).success)return [];const records=await this.#all('personal_pack_version','personal.pack.id',personalPackKey(space,pack),tx);return (await Promise.all(records.map(record=>this.#info(record,tx)))).sort((a,b)=>compareVersions(b.version,a.version));}
   async resolve(by:Principal,space:string,ref:string){const parsed=parsePackRef(ref);if(!parsed||!await this.mayUse(by,space,parsed.id))return null;const info=(await this.versions(space,parsed.id)).find(info=>!info.withdrawn&&(parsed.version===null||info.version===parsed.version))??null;return info&&await this.mayUse(by,space,parsed.id)?info:null;}
   async byDigest(space:string,digest:string,tx?:Transaction){const record=(await this.#options.records.store.find({kind:'personal_pack_version',key:'personal.pack.digest',value:space+'/'+digest,limit:1},tx)).items[0];return record?this.#info(record,tx):null;}
+  /** A version while its owner's account, or a run that froze it, still holds it. */
+  async #held(space:string,digest:string,tx:Transaction):Promise<PackVersionInfo|null>{
+    if(this.#options.records.personalPayloads&&!await this.#options.records.personalPayloads.holdPack(space,digest,tx))return null;
+    return this.byDigest(space,digest,tx);
+  }
+  async #declared(info:PackVersionInfo,tx:Transaction):Promise<PackDeclarations>{
+    const files=new Map<string,Uint8Array>();for(const file of info.manifest.files){if(!['workflow.json','requirements.json','checks.json','slots.schema.json','knowledge.json','ledger.json','skill.json','SKILL.md'].includes(file.path))continue;const bytes=await this.#options.records.objects.get(file.sha256,tx);if(!bytes)throw new IntegrityError('个人包声明文件暂不可读');files.set(file.path,bytes);}
+    return parseDeclarations(info.kind,files);
+  }
+  /** What a version declares, for a list: from its stored originals, without the directory it runs from. Null where open is null. */
+  declarations(space:string,digest:string):Promise<PackDeclarations|null>{
+    return this.#options.records.store.withTransaction(async tx=>{const info=await this.#held(space,digest,tx);return info?this.#declared(info,tx):null;});
+  }
   async open(space:string,digest:string):Promise<OpenedPack|null>{
     return this.#options.records.store.withTransaction(async tx=>{
-    if(this.#options.records.personalPayloads&&!await this.#options.records.personalPayloads.holdPack(space,digest,tx))return null;
-    const info=await this.byDigest(space,digest,tx);if(!info)return null;
+    const info=await this.#held(space,digest,tx);if(!info)return null;
     const extraction=await this.#extractor.extract(digest,async()=>({manifest:info.manifest,read:sha=>this.#options.records.objects.get(sha,tx)}));
-    const files=new Map<string,Uint8Array>();for(const file of info.manifest.files){if(!['workflow.json','requirements.json','checks.json','slots.schema.json','knowledge.json','ledger.json','skill.json','SKILL.md'].includes(file.path))continue;const bytes=await this.#options.records.objects.get(file.sha256,tx);if(!bytes)throw new IntegrityError('个人包声明文件暂不可读');files.set(file.path,bytes);}
-    return {info,handle:{space,id:info.id,version:info.version,digest,kind:info.kind,directory:extraction.directory},declarations:parseDeclarations(info.kind,files),readJson:packJsonReader(extraction.directory,info.manifest,digest)};
+    return {info,handle:{space,id:info.id,version:info.version,digest,kind:info.kind,directory:extraction.directory},declarations:await this.#declared(info,tx),readJson:packJsonReader(extraction.directory,info.manifest,digest)};
     });
   }
-  async list(by:Principal):Promise<PackVersionInfo[]>{
-    by=await this.#account(by);const owners=new Set([by.id]);
+  /** Every version of the personal packs the account may use, or those of the packs with one id: its own and those granted to it. */
+  async list(by:Principal,pack?:string):Promise<PackVersionInfo[]>{
+    by=await this.#account(by);if(pack!==undefined&&!PackId.safeParse(pack).success)return [];
     const grants=await this.#options.records.store.findMany({kind:'personal_pack_grant',key:'personal.pack.grantee',values:[by.id,...(by.role==='admin'?['administrators']:[])]});
-    for(const record of grants)owners.add(PersonalPackGrantBody.parse(record.body).space);
+    const owners=new Set([by.id,...grants.map(record=>PersonalPackGrantBody.parse(record.body)).filter(grant=>pack===undefined||grant.pack===pack).map(grant=>grant.space)]);
     const out:PackVersionInfo[]=[];
-    for(const owner of owners)for(const record of await this.#all('personal_pack_version','personal.pack.owner',owner)){const body=PersonalPackVersionBody.parse(record.body);if(await this.mayUse(by,owner,body.pack))out.push(await this.#info(record));}
+    for(const owner of owners){
+      const records=pack===undefined?await this.#all('personal_pack_version','personal.pack.owner',owner):await this.#all('personal_pack_version','personal.pack.id',personalPackKey(owner,pack)),usable=new Map<string,boolean>();
+      for(const record of records){const {pack:id}=PersonalPackVersionBody.parse(record.body);if(!usable.has(id))usable.set(id,await this.mayUse(by,owner,id));if(usable.get(id))out.push(await this.#info(record));}
+    }
     return out.sort((a,b)=>a.owner.localeCompare(b.owner)||a.id.localeCompare(b.id)||compareVersions(b.version,a.version));
   }
   async skills(by:Principal){const selected=new Map<string,PackVersionInfo>();for(const info of await this.list(by))if(info.kind==='skill'&&!info.withdrawn&&!selected.has(info.owner+'/'+info.id))selected.set(info.owner+'/'+info.id,info);const opened=await Promise.all([...selected.values()].map(info=>this.open(info.owner,info.digest)));return opened.filter((pack):pack is OpenedPack=>pack!==null);}

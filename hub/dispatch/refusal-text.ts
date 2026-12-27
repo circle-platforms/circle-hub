@@ -241,7 +241,3 @@ export function formatReleaseRefusal(input: RefusalTextInput): string {
     `现在可以做：${releaseNextStep(errors[0], input)}`,
   ].filter((part) => part.length > 0).join('');
 }
-
-export function releaseRefusalDiagnosed(message: string): boolean {
-  return message.includes('放行条件里有 ') || (message.includes('另有 ') && message.includes('还没有检查'));
-}

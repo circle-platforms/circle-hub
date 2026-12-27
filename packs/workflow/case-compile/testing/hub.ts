@@ -14,17 +14,8 @@ import type { ExternalRead, ExternalReadContext, ExternalReaderPort, KnowledgePo
 import type { Artifacts, Principal } from '../../../../hub/records/api.ts';
 import type { TreeReader } from '../../../../hub/refs/api.ts';
 import {createCatalogView, buildCatalog, type CatalogView } from '../../../../hub/rules/api.ts';
-import {
-  createPackRegistry,
-  createPacksPort,
-  createRunsService,
-  createWorkflowStore,
-  temporaryDirectory,
-  writePack,
-  type AdminLogEntry,
-  type PackRegistry,
-  type RunsEngine,
-} from '../../../../hub/runs/api.ts';
+import { createPackRegistry, createPacksPort, createRunsService, createWorkflowStore, type AdminLogEntry, type PackRegistry, type RunsEngine } from '../../../../hub/runs/api.ts';
+import { temporaryDirectory, writePack } from '../../../../hub/runs/packs/testing/builder.ts';
 import type { TemporaryPostgres } from '../../../../hub/testing/postgres.ts';
 import { openTestRecords, type TestRecordsKit } from '../../../../hub/testing/records.ts';
 import { LeaseService } from '../../../../hub/leases/service.ts';

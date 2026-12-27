@@ -130,6 +130,8 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
   const declared = deps.config.allowedHosts;
   const refusedHost = declared ? REFUSED_HOST : '拒绝：Host 必须是本机地址 127.0.0.1:<端口> 或 localhost:<端口>';
   const refusedOrigin = declared ? REFUSED_ORIGIN : '拒绝：Origin 不是本机来源';
+  /** The same for an MCP client. */
+  const refusedToClient = (header: 'Host' | 'Origin'): string => `Refused: the header ${header} ${declared ? 'is not on the list of those that this service allows' : 'does not name this machine (127.0.0.1 or localhost, with the port)'}`;
   const proxyOrigin = deps.config.proxyOrigin;
   const proxyPeer = deps.config.proxyPeer;
   if (!validListenAddress(host) || (declared && !validAllowedHosts(declared)) || (!isLoopbackAddress(host) && !declared) || (proxyOrigin && !validProxyOrigin(proxyOrigin, declared, deps.config.port)) || Boolean(proxyOrigin) !== Boolean(proxyPeer) || (proxyPeer && !validListenAddress(proxyPeer))) throw new Error('监听地址、允许主机或可信代理无效');
@@ -258,7 +260,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     if (!hostOk || !originAllowed(request, declared ? origins : undefined)) {
       request.resume();
       const message = hostOk ? refusedOrigin : refusedHost;
-      if (isRpc) sendRpcError(response, 403, -32000, message, { connection: 'close' });
+      if (isRpc) sendRpcError(response, 403, -32000, refusedToClient(hostOk ? 'Origin' : 'Host'), { connection: 'close' });
       else if(target&&personalSyncTarget(target.url.pathname))sendJson(response,403,{code:'SOURCE_UNAVAILABLE'},{connection:'close'});
       else if (isCircleLogin) sendJson(response, 403, { error: 'forbidden', message }, { connection: 'close' });
       else if (isBot) {
@@ -276,9 +278,10 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     }
     if (stopping) {
       request.resume();
-      const headers = { connection: 'close', 'retry-after': '5' };
+      // A client asks the header whether the call was executed.
+      const headers = { connection: 'close', 'retry-after': '5', 'circle-hub-call': 'not-executed' };
+      if (isRpc) return sendRpcError(response, 503, -32000, 'The Hub is restarting. This call was not executed (这次调用没有执行). Next: send the same call again in a few seconds', headers);
       const message = 'Hub 正在重启，这次调用没有执行，稍后原样重试';
-      if (isRpc) return sendRpcError(response, 503, -32000, message, headers);
       if (isCircleLogin) return sendJson(response, 503, { error: 'temporarily_unavailable', message }, headers);
       if (isBot) return sendJson(response, 503, botError('BOT_UPSTREAM_UNAVAILABLE', message, '请等待 Hub 重启完成后原样重试'), headers);
       return sendText(response, 503, message, headers);

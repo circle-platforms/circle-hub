@@ -1,15 +1,16 @@
 // Tests for scripts/real/accept/template-gap-metamorphic.ts:
-// - cleanNodeId & extractGapResult (JSON and text formats)
+// - cleanNodeId & extractGapResult (a saved run and the text of an answer)
 // - Replica 1: deletes covering cases, keeps other nodes, node IDs preserved
 // - Replica 2: restores one case, preserves ID and subtree, other cases still deleted
 // - Replica 3: reverses sibling nodes at each level, preserves all node IDs and data
 // - evaluateReplicaChecks: positive cases (all 5 checks pass)
-// - evaluateReplicaChecks: negative cases (R1 still present, R1 other changed, R2 missing, R3 summary mismatch, R3 missing mismatch)
+// - evaluateReplicaChecks: negative cases (R1 still present, R1 other changed, R2 missing, R3 count mismatch, R3 missing mismatch)
 // - runMetamorphicCheck: end-to-end flow with mock ToolCaller (upload_file + start_run)
 // - CLI main: error handling on missing arguments
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { ToolText } from '../hub-call.ts';
+import { answerText, runTexts } from '../testing/hub-answer.ts';
 import {
   cleanNodeId,
   createReplicaWithRestoredNode,
@@ -18,7 +19,6 @@ import {
   evaluateReplicaChecks,
   extractGapResult,
   main,
-  parseGapTextResult,
   runMetamorphicCheck,
   type HubGapResult,
   type KityMinderDoc,
@@ -77,8 +77,8 @@ describe('template-gap-metamorphic', () => {
       const json = {
         item: {
           id: 'upload-81aa5650aa4a',
-          summary: '用例 66 个；缺 1 个模板类别：压力测试（stress）；模板类别出现 23/24 个',
           fields: {
+            caseCount: 66,
             categories: [
               {
                 id: 'functional',
@@ -111,20 +111,9 @@ describe('template-gap-metamorphic', () => {
         'upload-81aa5650aa4a:c_func_2',
       ]);
       assert.deepEqual(res.missing, ['stress']);
-      assert.match(res.summary ?? '', /缺 1 个模板类别：压力测试（stress）/);
-    });
-
-    it('parseGapTextResult parses plain text start_run output', () => {
-      const text = [
-        '运行 run_0123456789abcdef0123456789：任务包 template-gap',
-        '条目（1 个）：',
-        '- upload-81aa5650aa4a | 小部件探测 | 用例 66 个；缺 1 个模板类别：压力测试（stress）；模板类别出现 23/24 个',
-        '问题与未知：没有',
-      ].join('\n');
-
-      const res = parseGapTextResult(text);
-      assert.deepEqual(res.missing, ['stress']);
-      assert.match(res.summary ?? '', /用例 66 个/);
+      assert.equal(res.caseCount, 66);
+      assert.deepEqual(extractGapResult(runTexts({ result: null, items: [json.item] })[0]), res, 'the text of an answer is read by its JSON part');
+      assert.deepEqual(extractGapResult('The output is in /large/output.txt').categories, []);
     });
   });
 
@@ -223,7 +212,7 @@ describe('template-gap-metamorphic', () => {
 
   describe('evaluateReplicaChecks (positive and negative)', () => {
     const origResult: HubGapResult = {
-      summary: '用例 3 个；缺 1 个模板类别：压力测试（stress）；模板类别出现 2/3 个',
+      caseCount: 3,
       missing: ['stress'],
       categories: [
         { id: 'functional', label: '功能测试', present: true, count: 2, evidence: ['c_func_1', 'c_func_2'] },
@@ -235,7 +224,7 @@ describe('template-gap-metamorphic', () => {
     it('positive case: passes all 5 checks when metamorphic relations hold', () => {
       // R1: functional is missing (缺), configuration still present, stress still missing
       const r1Result: HubGapResult = {
-        summary: '用例 1 个；缺 2 个模板类别：功能测试（functional）、压力测试（stress）',
+        caseCount: 1,
         missing: ['functional', 'stress'],
         categories: [
           { id: 'functional', label: '功能测试', present: false, count: 0, evidence: [] },
@@ -246,7 +235,7 @@ describe('template-gap-metamorphic', () => {
 
       // R2: functional restored to present (有)
       const r2Result: HubGapResult = {
-        summary: '用例 2 个；缺 1 个模板类别：压力测试（stress）',
+        caseCount: 2,
         missing: ['stress'],
         categories: [
           { id: 'functional', label: '功能测试', present: true, count: 1, evidence: ['c_func_1'] },
@@ -255,9 +244,9 @@ describe('template-gap-metamorphic', () => {
         ],
       };
 
-      // R3: reversed order produces identical summary and identical missing list
+      // R3: reversed order produces identical counts and an identical missing list
       const r3Result: HubGapResult = {
-        summary: '用例 3 个；缺 1 个模板类别：压力测试（stress）；模板类别出现 2/3 个',
+        caseCount: 3,
         missing: ['stress'],
         categories: origResult.categories,
       };
@@ -368,7 +357,7 @@ describe('template-gap-metamorphic', () => {
       assert.match(check2.actual, /仍为缺失/);
     });
 
-    it('negative case: fails check 3a if Replica 3 summary differs from original', () => {
+    it('negative case: fails check 3a if Replica 3 counts differ from original', () => {
       const r1Result: HubGapResult = {
         missing: ['functional'],
         categories: [
@@ -377,9 +366,9 @@ describe('template-gap-metamorphic', () => {
         ],
       };
       const r2Result = origResult;
-      // Replica 3 has a different summary
+      // Replica 3 has one case less
       const r3Result: HubGapResult = {
-        summary: '用例 2 个；缺 2 个模板类别：异常用例（negative）',
+        caseCount: 2,
         missing: ['stress'],
         categories: origResult.categories,
       };
@@ -395,9 +384,13 @@ describe('template-gap-metamorphic', () => {
         restoredNodeId: 'c_func_1',
       });
 
-      const check3a = checks.find((c) => c.name.includes('副本 3 条目摘要相同'))!;
+      const check3a = checks.find((c) => c.name.includes('副本 3 用例数和各类别用例数相同'))!;
       assert.equal(check3a.ok, false);
-      assert.match(check3a.actual, /摘要不一致/);
+      assert.match(check3a.actual, /用例 2 个/);
+
+      const fewer = origResult.categories.map((c) => (c.id === 'functional' ? { ...c, count: 1 } : c));
+      const moved = evaluateReplicaChecks({ categoryId: 'functional', categoryLabel: '功能测试', origResult, r1Result, r2Result, r3Result: { ...origResult, categories: fewer }, removedCount: 2, restoredNodeId: 'c_func_1' });
+      assert.match(moved.find((c) => c.name.includes('副本 3 用例数'))!.actual, /用例数不同的类别：functional/);
     });
 
     it('negative case: fails check 3b if Replica 3 report/missing categories differ', () => {
@@ -411,7 +404,7 @@ describe('template-gap-metamorphic', () => {
       const r2Result = origResult;
       // Replica 3 has extra missing categories
       const r3Result: HubGapResult = {
-        summary: origResult.summary,
+        caseCount: origResult.caseCount,
         missing: ['stress', 'database'],
         categories: origResult.categories,
       };
@@ -438,7 +431,7 @@ describe('template-gap-metamorphic', () => {
       const doc = makeSyntheticMindmap();
       const origResult: HubGapResult = {
         documentId: 'upload-900001',
-        summary: '用例 3 个；缺 1 个模板类别：压力测试（stress）；模板类别出现 2/3 个',
+        caseCount: 3,
         missing: ['stress'],
         categories: [
           { id: 'functional', label: '功能测试', present: true, count: 2, evidence: ['c_func_1', 'c_func_2'] },
@@ -461,7 +454,7 @@ describe('template-gap-metamorphic', () => {
             const ref = `src:${String(uploadCount).padStart(64, 'a')}`;
             out.push({
               isError: false,
-              text: `受理：已受理，引用 ${ref}，大小 1024 字节`,
+              text: answerText({ call_result: 'ok', reference: ref }),
               structured: { reference: ref },
             });
           } else if (call.tool === 'start_run') {
@@ -481,7 +474,7 @@ describe('template-gap-metamorphic', () => {
             } else if (uploadCount === 2) {
               // Replica 1 for functional
               simulatedResult = {
-                summary: '用例 1 个；缺 2 个模板类别：功能测试（functional）、压力测试（stress）',
+                caseCount: 1,
                 missing: ['functional', 'stress'],
                 categories: [
                   { id: 'functional', label: '功能测试', present: false, count: 0, evidence: [] },
@@ -492,7 +485,7 @@ describe('template-gap-metamorphic', () => {
             } else if (uploadCount === 3) {
               // Replica 2 for functional
               simulatedResult = {
-                summary: '用例 2 个；缺 1 个模板类别：压力测试（stress）',
+                caseCount: 2,
                 missing: ['stress'],
                 categories: [
                   { id: 'functional', label: '功能测试', present: true, count: 1, evidence: ['c_func_1'] },
@@ -503,7 +496,7 @@ describe('template-gap-metamorphic', () => {
             } else if (uploadCount === 4) {
               // Replica 1 for configuration
               simulatedResult = {
-                summary: '用例 2 个；缺 2 个模板类别：配置测试（configuration）、压力测试（stress）',
+                caseCount: 2,
                 missing: ['configuration', 'stress'],
                 categories: [
                   { id: 'functional', label: '功能测试', present: true, count: 2, evidence: ['c_func_1', 'c_func_2'] },
@@ -518,16 +511,9 @@ describe('template-gap-metamorphic', () => {
 
             out.push({
               isError: false,
-              text: `运行 run_${uploadCount} 完成：${simulatedResult.summary}`,
-              structured: {
-                item: {
-                  summary: simulatedResult.summary,
-                  fields: {
-                    categories: simulatedResult.categories,
-                    missing: simulatedResult.missing,
-                  },
-                },
-              },
+              // Every other answer comes without the structured result, as a client may give it.
+              text: runTexts({ result: null, items: [{ id: 'upload-900001', fields: { ...simulatedResult } }] })[0]!,
+              structured: uploadCount % 2 === 0 ? undefined : { run: { items: [{ id: 'upload-900001', fields: { ...simulatedResult } }] } },
             });
           }
         }
@@ -567,14 +553,14 @@ describe('template-gap-metamorphic', () => {
       assert.match(report.markdown, /\| 核对 \| 预期（独立依据） \| 实际 \| 结果 \| 依据 \|/);
       assert.match(report.markdown, /类别 functional（功能测试）：副本 1 类别缺失/);
       assert.match(report.markdown, /类别 functional（功能测试）：副本 2 恢复存在/);
-      assert.match(report.markdown, /类别 functional（功能测试）：副本 3 条目摘要相同/);
+      assert.match(report.markdown, /类别 functional（功能测试）：副本 3 用例数和各类别用例数相同/);
       assert.match(report.markdown, /类别 configuration（配置测试）：副本 1 类别缺失/);
     });
 
     it('returns clear report when no categories are present to test', async () => {
       const doc = makeSyntheticMindmap();
       const emptyResult: HubGapResult = {
-        summary: '用例 0 个',
+        caseCount: 0,
         categories: [],
         missing: ['functional', 'configuration', 'stress'],
       };

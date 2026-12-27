@@ -26,6 +26,9 @@ test('a changed, missing or extra embedded file is refused by name', async () =>
 
 test('the skill version must be published, not withdrawn, and declare the module', async () => {
   assert.deepEqual(await rules(consumer(both), null), ['embeds.skill_missing']);
+  const two = await embeddedProblems(consumer([], [{ pack: 'alpha', version: '1.0.0', module: 'one' }, { pack: 'beta', version: '2.3.0', module: 'two' }]), async () => null);
+  assert.deepEqual(two.map((p) => p.rule), ['embeds.skill_missing', 'embeds.skill_missing']);
+  assert.ok(two[0]!.message.includes('alpha@1.0.0') && two[1]!.message.includes('beta@2.3.0'), 'every skill that is missing is named, not only the first');
   assert.deepEqual(await rules(consumer(both), skill({ withdrawn: true })), ['embeds.skill_withdrawn']);
   assert.deepEqual(await rules(consumer(both), skill({ modules: [] })), ['embeds.module_undeclared']);
 });

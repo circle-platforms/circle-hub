@@ -8,9 +8,9 @@ import { KnowledgeShareInput, KnowledgeShareReceipt } from './sharing.ts';
 import { SpaceEntryInput, SpaceEntryReceipt, SpaceId, SpaceSearchHit } from './spaces.ts';
 import { KnowledgeSpaceKindSchema, KnowledgeSearchScopeSchema, KnowledgeEntryStatusSchema } from '../generated/vocabulary.ts';
 import { KnowledgeContributionPageView, MAX_NODE_CONTRIBUTIONS,ApplicabilityFields } from './contributions.ts';
-import { AcceptanceSchema, CallResultSchema, EntryKindSchema, NodeLevelSchema, PackKindSchema, ProvenanceTypeSchema, ReadTierSchema, ResolutionSchema, SourceRoleSchema, StepTypeSchema, StepLevelSchema, EnvironmentSchema } from '../generated/vocabulary.ts';
+import { AcceptanceSchema, CallResultSchema, EntryKindSchema, NodeLevelSchema, PackKindSchema, ProvenanceTypeSchema, ReadTierSchema, ResolutionKindSchema, ResolutionSchema, SourceRoleSchema, StepTypeSchema, StepLevelSchema, EnvironmentSchema } from '../generated/vocabulary.ts';
 import { DELIVERY_DISPOSITION, DeliveryDispositionSchema, ReasonSchema, RequirementStatusSchema, UnsatisfiedReasonSchema, VerdictSchema } from '../generated/vocabulary.ts';
-import { IsoTime, Coverage, Envelope as BaseEnvelope, ItemId, PackId, RunId, Sha256, TraceId, UserId, ProtocolError } from './common.ts';
+import { IsoTime, Coverage, Envelope as BaseEnvelope, ItemId, JsonPointer, PackId, RunId, Sha256, TraceId, UserId, ProtocolError } from './common.ts';
 import { ExternalObjectId, Ground, ReferenceUri, TreePath, referenceUriOf } from './reference.ts';
 import { Backlinks } from './views.ts';
 import { InputBinding, LocalToolsSummary, PackSummary, RunSummary } from './run.ts';
@@ -36,23 +36,27 @@ export interface ToolDefinition {
   idempotent?: boolean;
 }
 
-export const SERVER_INSTRUCTIONS = `This server verifies results; it does not generate them. Typical flow:
+/**
+ * What the Hub tells a client at initialize; hub/server/instructions.ts adds the product lines of the caller behind the local tools.
+ * Some clients show their model a part of it: Codex the first line, at most 250 characters, until a tool of the server is searched
+ * for, and Claude Code the first 4,096 characters (2,048 before its release 2.1.296). So the first line gives the language and what
+ * the server holds and does, the rules come second, and details that the description of a tool gives are left to it.
+ * hub/server/instructions.test.ts holds both limits.
+ */
+export const SERVER_INSTRUCTIONS = `Always respond to the user in Chinese. This server holds product manuals and command trees, reads defects, requirements, mind maps and builds by id, and offers checked workflows. It verifies results and generates none.
+Rules: quote exact values verbatim from the sources; never invent commands, numbers or identifiers; the server answers in English, so tell the user in Chinese what it says, add nothing to it and leave nothing out, and mark your own commentary as model relay.
+Typical flow:
 1. list_task_packs - see which task packs you may use and what inputs they take.
-2. upload_file - upload a local file you were given (the Hub returns a reference). Inputs that live in a supported external system can be passed by identity instead.
-3. start_run - freeze the work: requirements, items to judge, locked version and the pack procedure.
+2. upload_file - upload a local file you were given; it returns a reference.
+3. start_run - freeze the work and get the pack procedure.
 4. get_nodes / resolve_reference - read the expected sources and check exact values before you rely on them.
 5. submit_result - hand in your results item by item. If the receipt is not accepted, read the errors, fix exactly those points and submit again.
-Local tools: a start_run answer carries client_token, a short-lived token of your own account. A client that does not expand %HUB_TOKEN% in commands passes client_token wherever a skill writes %HUB_TOKEN% (on standard input), and writes the MCP endpoint for %HUB_URL%. A pack's local tools are listed under local_tools: fetch each file from /local-tools/<pack>@<version>/<path> on the origin of the MCP endpoint, with that token as Bearer, and check its sha256 before running it. A skill that starts a workflow with workflow({...}) on a client without that tool: run the steps of the workflow script yourself, in the order the script runs them.
-External items: to read one item of an external system by its id (a defect, a requirement, a build), find the workflow whose input accepts that identity in list_task_packs and start_run it. get_nodes search covers knowledge entries only, so no match there says nothing about the external system; when the system has no such item, search the knowledge too, since an entry may still mention it.
-Personal packs: list_task_packs includes space for personal workflows and generic skills. Use pack_space on start_run and get_nodes with pack, pack_space and file (default SKILL.md) to read their declared files. Pure generic skills have no acceptance and are read through get_nodes, not started as runs. Owners publish and grant personal packs through the console.
-Memory: get_nodes with memory lists or reads preferences, and upload_file with memory writes them optimistically using expected_version and client_key. memory_share previews with check_only=true and confirms on a second call. Memory has separate grants and is never an input or ground. Session mode reads only team and caller-owned enabled current documents.
-Sharing: upload_file with share_entry submits a verified personal entry; team_path optionally selects the team directory (default: the personal path); a receipt records that target with a registered rejection or the merged team reference. withdraw_entry withdraws an own team submission or an administrator-authorized team entry. Results require grounds readable by every actual result reader.
-Personal knowledge: upload_file with personal_entry writes only to the caller's space; space=personal imports an original without drafting entries. get_nodes with search and scope searches current readable knowledge only without run. During a run, copy exact tree addresses from the frozen team/personal roots and the initiator's currently authorized content.
-If start_run or get_nodes times out, get_nodes call_query checks the exact original arguments without rerunning them. Use the original trace when known; without it matching calls are candidates, not proven to be the timed-out call.
-Hub call diagnostics: discover the bundled hub-observability skill with list_task_packs { "pack_id": "hub-observability" }, then read its SKILL.md with get_nodes. It uses this same authenticated MCP connection.
-Hub documentation: discover the bundled hub-doc skill with list_task_packs { "pack_id": "hub-doc" }, then read SKILL.md and its referenced files under references/ with get_nodes before answering Hub setup, platform integration, or test-environment questions.
-When developing or reviewing model-facing or user-facing messages, find write-agent-messages with list_task_packs and use get_nodes to read SKILL.md from the returned versioned pack.
-Rules: quote exact values verbatim from the sources; never invent commands, numbers or identifiers; relay the server's results unchanged and mark your own commentary as model relay.`;
+Local tools: a start_run answer carries client_token, a short-lived token of your own account. A client that does not expand %HUB_TOKEN% in commands passes client_token in its place (on standard input), and writes the MCP endpoint for %HUB_URL%. Fetch each file listed under a pack's local_tools from /local-tools/<pack>@<version>/<path> on the origin of the MCP endpoint, with that token as Bearer, and check its sha256 before running it. Where a skill calls workflow({...}) and your client has no such tool, run the steps of that workflow script yourself, in its order.
+External items: to read one item of an external system by its id (a defect, a requirement, a mind map, a build), find the workflow whose input accepts that identity in list_task_packs and start_run it. get_nodes search covers knowledge entries only, so no match there says nothing about the external system; when the system has no such item, search the knowledge too, since an entry may still mention it.
+If start_run or get_nodes times out, get_nodes call_query with the exact original arguments checks that call without rerunning it.
+Bundled skills, each read with get_nodes {"pack": "<id>"}: hub-doc, with its files under references/, before answering Hub setup, platform integration or test-environment questions; hub-observability for Hub call diagnostics; write-agent-messages when developing or reviewing model-facing or user-facing messages.
+Personal packs: pack_space of start_run and get_nodes takes the space that list_task_packs gives with a personal workflow or skill. Pure generic skills have no acceptance and are read through get_nodes, not started as runs. Owners publish and grant personal packs through the console.
+Personal knowledge: upload_file also stores a personal entry or original, shares an entry to the public space or withdraws it, and writes preferences (memory); get_nodes reads them. memory_share previews with check_only=true and confirms on a second call. A result requires grounds that every reader of it can read.`;
 
 const Fields = {
   run: RunId.describe('Run id returned by start_run'),
@@ -113,6 +117,7 @@ export const ListTaskPacksOutput = Envelope.extend({
   booking_documents: z.array(BookingDocuments).optional().describe('Document bindings for the requested booking; distinct configurations are separate candidates'),
   index: z.array(PackIndexRow).optional().describe('Every pack of the same filter, one row each, whatever the offset'),
   context: PackContextView.optional(),
+  context_unread: z.literal(true).optional().describe('The bookings and the builds on the devices could not be read, so context is absent and not empty; the reason is in the call log of the Hub'),
 }).superRefine((o, ctx) => {
   if (o.call_result === 'error' && o.packs.length > 0) issue(ctx, ['packs'], 'an error answer lists no packs');
 });
@@ -125,9 +130,10 @@ export const UploadFileInput = z.strictObject({
     .min(1)
     .max(MAX_UPLOAD_BASE64_LENGTH, { abort: true })
     .regex(BASE64, 'the file content in base64 (RFC 4648, padded, no line breaks), not a path')
-    .refine((text) => text.length % 4 === 0, 'base64 text has a length divisible by four (RFC 4648 padding)')
+    // A text that is no base64 is told that alone. Neither rule aborts, so that what is wrong with the call beside the file is told too.
+    .refine((text) => text.length % 4 === 0 || !BASE64.test(text), 'the file content in base64, padded to a length divisible by four (RFC 4648), not a path')
     .meta({ contentEncoding: 'base64', contentMediaType: 'application/octet-stream' })
-    .describe('The file to upload. Give the local path; the client sends the file bytes.').optional(),
+    .describe('The file to upload: its local path in a client that sends the file itself, its content in base64 in any other client.').optional(),
   share_entry: KnowledgeShareInput.optional().describe('Submit one caller-owned verified entry to team knowledge; optional team_path chooses the team directory, otherwise the personal path; records the target and returns a merged/rejected receipt without an approval queue'),
   withdraw_entry: KnowledgeShareInput.optional().describe('Withdraw a caller-owned personal entry or a permitted team submission; old references keep their immutable content'),
   personal_entry: SpaceEntryInput.optional().describe('Store a personal knowledge entry instead of a file; quotes are verified by the Hub; a note without grounds is unverified'),
@@ -136,7 +142,7 @@ export const UploadFileInput = z.strictObject({
   name: z.string().optional().describe('Original file name, for display'),
   provenance_type: ProvenanceTypeSchema.extract(['declared', 'client_captured']).optional().describe('Use declared (or omit this field) for uploaded workbooks and other user-supplied or generated workflow input files. client_captured is only for original model/client operation records, such as tool-hook captures, not merely a file generated or uploaded by a client. These captures stay declaration grade for operation-record knowledge feeding only; they cannot be used as ordinary workflow inputs or as verification, scoring or release evidence. Neither value makes an upload a Hub observation.'),
   captured_at: IsoTime.optional().describe('The original capture moment declared by the client, not the Hub receipt moment; Hub receipt is kept separately in the record created_at'),
-}).refine(input => [input.file_path,input.personal_entry,input.share_entry,input.withdraw_entry,input.memory,input.memory_share].filter(value=>value!==undefined).length===1, 'provide exactly one payload mode').refine(input=>!(input.memory||input.memory_share)||[input.space,input.media_type,input.name,input.provenance_type,input.captured_at].every(v=>v===undefined),'memory mode accepts no file metadata');
+}).refine(input => [input.file_path,input.personal_entry,input.share_entry,input.withdraw_entry,input.memory,input.memory_share].filter(value=>value!==undefined).length===1, 'exactly one of file_path, personal_entry, share_entry, withdraw_entry, memory and memory_share has to be given').refine(input=>!(input.memory||input.memory_share)||[input.space,input.media_type,input.name,input.provenance_type,input.captured_at].every(v=>v===undefined),'with memory or memory_share none of space, media_type, name, provenance_type and captured_at may be given');
 // safeExtend: the receipt, optional in the envelope, is required here, and the envelope's refinements stay.
 export const UploadFileOutput = Envelope.safeExtend({
   memory_write:MemoryWriteReceipt.optional(),
@@ -200,7 +206,12 @@ export const AcceptedBy = z.strictObject({
   type: z.string().min(1),
   inputs: z.array(z.strictObject({ pack: z.string().describe('id@version'), slot: z.string().min(1), role: SourceRoleSchema })),
 });
-export const StartRunOutput = Envelope.extend({ record: referenceUriOf('rec').optional().describe('Immutable run record reference for machine readers'), run: RunSummary.optional(), result: ProductionResult.optional(), accepted_by: z.array(AcceptedBy).optional(), local_tools: LocalToolsSummary.optional().describe('the tools/ files of the pack this run froze; absent when it ships none. An answer-level fact: the run record itself never changes'), client_token: z.strictObject({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), expires_at: IsoTime }).optional().describe('The caller\'s own short-lived token for the model (R01 R[16]): his rights until expires_at. A client that does not expand %HUB_TOKEN% for a command passes it in its place. Absent for a call made with such a token; the run record never holds it') }).superRefine((o, ctx) => {
+/** What a run was to read and does not have: evidence gaps, which stay unknown. */
+export const SourceContext = z.strictObject({
+  unavailable: z.array(z.strictObject({ external: z.string(), role: SourceRoleSchema })).describe('The objects of other systems that could not be read when the run was opened'),
+  gaps: z.array(z.strictObject({ code: z.string(), message: z.string() })).describe('What the function of the workflow that names the expected sources reported'),
+});
+export const StartRunOutput = Envelope.extend({ record: referenceUriOf('rec').optional().describe('Immutable run record reference for machine readers'), run: RunSummary.optional(), result: ProductionResult.optional(), accepted_by: z.array(AcceptedBy).optional(), done: z.array(z.string()).optional().describe('What the Hub did itself when it accepted the run, for a run that is done by that: there is nothing to verify'), notices: z.array(z.string()).optional().describe('What the user has to know of the version that the run reads: a manual that is not published with his choices, the sources he set for it'), source_context: SourceContext.optional().describe('The sources that the run expected and does not have'), local_tools: LocalToolsSummary.optional().describe('the tools/ files of the pack this run froze; absent when it ships none. An answer-level fact: the run record itself never changes'), client_token: z.strictObject({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), expires_at: IsoTime }).optional().describe('The caller\'s own short-lived token for the model (R01 R[16]): his rights until expires_at. A client that does not expand %HUB_TOKEN% for a command passes it in its place. Absent for a call made with such a token; the run record never holds it') }).superRefine((o, ctx) => {
   if ((o.call_result === 'ok') !== (o.run !== undefined)) issue(ctx, ['run'], 'an ok answer carries the run and an error answer carries none');
   if (o.result !== undefined && o.run === undefined) issue(ctx, ['result'], 'a result belongs to a run');
   if (o.local_tools !== undefined && o.run === undefined) issue(ctx, ['local_tools'], 'local tools belong to a run');
@@ -211,12 +222,12 @@ const CallQuery=z.strictObject({
   start_run:z.record(z.string(),z.unknown()).optional().describe('Exact arguments of your earlier start_run call'),
   get_nodes:z.record(z.string(),z.unknown()).optional().describe('Exact arguments of your earlier get_nodes call'),
   trace:TraceId.optional().describe('The original trace when known; omit it to list matching candidates'),
-}).superRefine((value,ctx)=>{if((value.start_run===undefined)===(value.get_nodes===undefined))issue(ctx,[],'provide exactly one original call argument object');});
+}).superRefine((value,ctx)=>{if((value.start_run===undefined)===(value.get_nodes===undefined))issue(ctx,[],'exactly one of start_run and get_nodes has to be given, with the arguments of that call');});
 
 const ObservationCalls = z.strictObject({
   user: UserId.optional().describe('Filter by Hub account id; this never changes who is authorized to read'),
-  session: z.string().regex(/^[\x21-\x7e]{1,200}$/).optional().describe('Session id as returned in a call; clients may omit the declaration'),
-  tool: z.string().regex(/^[A-Za-z0-9_./:-]{1,100}$/).optional().describe('Exact tool or MCP method name from the call log'),
+  session: z.string().regex(/^[\x21-\x7e]{1,200}$/, '1 to 200 printable ASCII characters without a space').optional().describe('Session id as returned in a call; clients may omit the declaration'),
+  tool: z.string().regex(/^[A-Za-z0-9_./:-]{1,100}$/, 'the name of a tool or an MCP method: 1 to 100 letters, digits and _ . / : -').optional().describe('Exact tool or MCP method name from the call log'),
   run: RunId.optional(),
   trace: TraceId.optional(),
   from: IsoTime.optional().describe('Inclusive UTC start'),
@@ -224,7 +235,7 @@ const ObservationCalls = z.strictObject({
   cursor: z.string().min(1).max(64).optional().describe('Opaque next cursor from the previous page with the same filters'),
   limit: z.number().int().min(1).max(100).optional().describe('Maximum calls on this page; defaults to 50'),
 }).refine(value => !value.from || !value.to || Date.parse(value.from) < Date.parse(value.to), {
-  path: ['to'], message: 'The end must be after the start',
+  path: ['to'], message: 'to has to be later than from',
 });
 
 const ObservationQuery = z.union([z.strictObject({ calls: ObservationCalls }), z.strictObject({ trace: TraceId })]);
@@ -254,7 +265,7 @@ export const GetNodesInput = z.strictObject({
   pack_space: SpaceId.optional(),
   file: z.string().min(1).max(1000).optional().describe('Declared relative pack file; defaults to SKILL.md'),
   space: SpaceId.optional().describe('team or the personal space owner user id; defaults to the caller personal space when no root is provided'),
-  search: z.string().min(1).max(200).optional().describe('Full-text knowledge search without run only; results are leads, never task evidence'),
+  search: z.string().min(1).max(200).optional().describe('Full-text knowledge search without run only; results are leads, never task evidence. The text of an entry does not name its version, its path does: paths keeps a search to one version'),
   scope: KnowledgeSearchScopeSchema.optional().describe('Search personal, team, shared with the caller, or all visible spaces'),
   run: RunId.optional().describe('Use the knowledge root locked by this run'),
   root: Sha256.optional().describe('Knowledge root digest; defaults to the run root'),
@@ -262,14 +273,12 @@ export const GetNodesInput = z.strictObject({
     .array(TreePath)
     .max(256)
     .optional()
-    .describe('Subtrees to read: node paths copied verbatim from get_nodes or from a tree reference, for example / or /commands/show'),
+    .describe('Subtrees to read: node paths copied verbatim from get_nodes or from a tree reference, for example / or /commands/show. With search: only the entries at or below these paths are searched. The path of an entry names its product and version line, its text does not'),
   depth: z.number().int().min(0).max(6).optional().describe('Levels below each path; default 1'),
   reference: ReferenceUri.optional().describe('Read the content a reference points at instead of a subtree'),
   cursor: z.string().optional(),
   call_query:CallQuery.optional().describe('Check your own in-flight call and recent completion logs without rerunning it; provide the exact original arguments'),
-}).refine(input => input.observability === undefined || Object.keys(input).length === 1, {
-  path: ['observability'], message: '观测查询必须单独调用',
-}).refine(input=>input.memory===undefined||[input.pack,input.pack_space,input.file,input.space,input.search,input.scope,input.run,input.root,input.paths,input.depth,input.reference,input.cursor,input.call_query].every(v=>v===undefined),'memory is an independent non-evidence mode');
+}).refine(input => input.observability === undefined || Object.keys(input).length === 1, 'with observability no other parameter may be given').refine(input=>input.memory===undefined||[input.pack,input.pack_space,input.file,input.space,input.search,input.scope,input.run,input.root,input.paths,input.depth,input.reference,input.cursor,input.call_query].every(v=>v===undefined),'with memory no other parameter may be given');
 
 const NodeEntry = z.strictObject({
   status: KnowledgeEntryStatusSchema.optional(),
@@ -299,7 +308,6 @@ const KnowledgeNode = z.strictObject({
   backlinks: Backlinks.optional(),
   feeding_objects:z.array(z.strictObject({object:Sha256,reference:referenceUriOf('rec')})).max(100).optional(),
   feeding_complete:z.boolean().optional(),
-  feeding_structure: z.string().optional().describe('The knowledge-structure@1 contract document (the feeding shapes beside seedlings, kb-feeding), returned on the root path `/` so the model reads the one shape it may feed against; not part of the root digest'),
 });
 
 /** What a version's knowledge carries for one reader besides its own tree (15-2): a knowledge base he set for that version. */
@@ -322,8 +330,8 @@ export const GetNodesOutput = Envelope.extend({
     .describe('A verified text file from a bundled skill, with its version and file digest'),
   memory_page:MemoryPage.optional(),
   memory_document:MemoryDocumentView.optional(),
-  warnings:z.array(ProtocolError).max(100).optional().describe('Unavailable knowledge search scopes omitted from the matches; never claim a complete search while warnings are present'),
-  matches: z.array(SpaceSearchHit).optional(),
+  warnings:z.array(ProtocolError).max(100).optional().describe('What was asked for and is not in the answer: a path that is not there or may not be read, a part of the knowledge that was not read or searched. Never claim a complete read or search while warnings are present'),
+  matches: z.array(SpaceSearchHit).optional().describe('One page of what a search found. coverage has the entries listed up to this page (examined) and all that were found (total, absent while a part was not searched); its note names each version line and space that was searched, with the number of entries found there'),
   supplements: z.array(KnowledgeSupplement).max(20).optional().describe('Only with the top of a version\'s knowledge (root and path /): the sources the reader set for that version in his own knowledge bases, beside the nodes and outside the root'),
   call_status:z.strictObject({
     tool:z.string(),
@@ -370,15 +378,11 @@ export const ResolveReferenceInput = z
   .strictObject({
     run: RunId.optional().describe('Use the sources bound to this run'),
     root: Sha256.optional().describe('Knowledge root digest; resolves tree: and constituent src: grounds without a run'),
-    text: z.string().min(1).describe('The exact value or quotation to resolve, copied verbatim'),
-    expect: z.string().optional().describe('What it should resolve to, for example command or quotation'),
+    text: z.string().min(1).describe('The command, quotation or reference to check, copied verbatim'),
+    expect: ResolutionKindSchema.optional().describe('What text is: a command, a quotation from a source, or a reference. The words to check go into text. When omitted, all three are tried'),
   })
   .superRefine((val, ctx) => {
-    if (val.run === undefined && val.root === undefined) {
-      issue(ctx, ['run'], 'provide exactly one of run or root');
-    } else if (val.run !== undefined && val.root !== undefined) {
-      issue(ctx, ['root'], 'provide exactly one of run or root');
-    }
+    if ((val.run === undefined) === (val.root === undefined)) issue(ctx, [], 'exactly one of run and root has to be given');
   });
 export const ResolveReferenceOutput = Envelope.extend({
   resolution: ResolutionSchema.optional().describe('How the value resolves; absent on a protocol error'),
@@ -419,15 +423,15 @@ export const ItemStatus = z.strictObject({
     requirement: z.string().min(1),
     status: RequirementStatusSchema,
     unsatisfied_reason: UnsatisfiedReasonSchema.optional(),
-    statements: z.array(z.strictObject({ text: z.string(), verdict: VerdictSchema.optional(), code: z.string().optional(), reason: ReasonSchema.optional() })).min(1).max(ITEM_STATUS_STATEMENTS).optional()
+    statements: z.array(z.strictObject({ text: z.string(), english: z.string().min(1).optional().describe('What text says, in English, where the check gave it'), pointer: JsonPointer.optional().describe('Where the claim stands, as in the result'), verdict: VerdictSchema.optional(), code: z.string().optional(), reason: ReasonSchema.optional() })).min(1).max(ITEM_STATUS_STATEMENTS).optional()
       .describe('Only for a requirement that is not satisfied: the statements of its claims whose verdict is not pass, without their data, each text once, in the order of the result'),
     more: z.number().int().positive().optional().describe('How many further such statements the result holds'),
   })),
 });
 export type ItemStatus = z.infer<typeof ItemStatus>;
 
-/** The item statuses of a result: every item of every partition, in the order of the partitions. */
-export function itemStatusesOf(result: ValidationResult): ItemStatus[] {
+/** The item statuses of a result: every item of every partition, in the order of the partitions. `inEnglish` finds the English of a statement that has none beside it. */
+export function itemStatusesOf(result: ValidationResult, inEnglish: (text: string) => string | undefined = () => undefined): ItemStatus[] {
   return DELIVERY_DISPOSITION.flatMap((disposition) => result.partitions[disposition].map((row) => ({
     item: row.item,
     disposition,
@@ -435,10 +439,11 @@ export function itemStatusesOf(result: ValidationResult): ItemStatus[] {
       const state = { requirement: requirement.requirement, status: requirement.status, ...(requirement.unsatisfied_reason === undefined ? {} : { unsatisfied_reason: requirement.unsatisfied_reason }) };
       if (requirement.status === 'satisfied') return state;
       const texts = new Set<string>(), stated: NonNullable<ItemStatus['requirements'][number]['statements']> = [];
-      for (const { statement } of requirement.claims) {
+      for (const { statement, pointer } of requirement.claims) {
         if (statement.verdict === 'pass' || texts.has(statement.text)) continue;
         texts.add(statement.text);
-        stated.push({ text: statement.text, ...(statement.verdict === undefined ? {} : { verdict: statement.verdict }), ...(statement.code === undefined ? {} : { code: statement.code }), ...(statement.reason === undefined ? {} : { reason: statement.reason }) });
+        const english = typeof statement.data?.english === 'string' ? statement.data.english : inEnglish(statement.text);
+        stated.push({ text: statement.text, ...(typeof english === 'string' && english !== '' ? { english } : {}), ...(pointer === undefined ? {} : { pointer }), ...(statement.verdict === undefined ? {} : { verdict: statement.verdict }), ...(statement.code === undefined ? {} : { code: statement.code }), ...(statement.reason === undefined ? {} : { reason: statement.reason }) });
       }
       const listed = stated.slice(0, ITEM_STATUS_STATEMENTS);
       return { ...state, ...(listed.length > 0 ? { statements: listed } : {}), ...(stated.length > listed.length ? { more: stated.length - listed.length } : {}) };
@@ -463,7 +468,7 @@ export const SubmitResultOutput = Envelope.safeExtend({
     job: Sha256.optional().describe('The job the Hub dispatched for this run'),
     executor: z.string().min(1).max(200).optional().describe('The executor the job runs on'),
     result: ReferenceUri.optional().describe('The job result once it is complete (src:), readable by the runner: one row per dispatched item'),
-    text: z.string().min(1).max(800).describe('What happened or what is missing, in the user language'),
+    text: z.string().min(1).max(4000).describe('What happened or what is missing'),
   })).max(16).optional().describe('Jobs of this run that the Hub dispatches by a hub_template effect row once a submission is accepted and the release conditions hold (W03, decision 105). Repeating the same submission reads their progress'),
 }).superRefine((o, ctx) => {
   if (o.result !== undefined && o.result.acceptance !== o.acceptance) issue(ctx, ['result', 'acceptance'], 'the receipt and the validation result agree');
@@ -552,7 +557,7 @@ export const TOOLS: ToolDefinition[] = ([
     name: 'get_nodes',
     label: '读取知识',
     title: 'Read knowledge nodes',
-    description: 'Read a permitted pack file with pack, pack_space and file, or personal/team knowledge nodes and immutable references. Without run, search and scope find visible knowledge as leads. With run, search is rejected: read exact addresses from the frozen versions. upload_file with personal_entry stores a caller-authored note or verified entry. Use call_query with exact original arguments to check your own long start_run or get_nodes call without rerunning it. Use observability to list retained Hub calls or inspect their trace steps and usage.',
+    description: 'Read a permitted pack file with pack, pack_space and file, or personal/team knowledge nodes and immutable references. Without run, search finds visible knowledge as leads, in a scope or below paths. With run, search is rejected: read exact addresses from the frozen versions. upload_file with personal_entry stores a caller-authored note or verified entry. Use call_query with exact original arguments to check your own long start_run or get_nodes call without rerunning it. Use observability to list retained Hub calls or inspect their trace steps and usage.',
     input: GetNodesInput,
     output: GetNodesOutput,
     effect: 'none',

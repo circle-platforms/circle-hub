@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "knowledge-contribution",
-  "version": "1.3.28",
+  "version": "1.3.29",
   "kind": "workflow",
   "title": "知识回注",
   "description": "Circle 整合 skill 回注，Hub 按锁定根验证原文和归位，不改变原文或根",
@@ -77,6 +77,11 @@
       "size": 325806
     },
     {
+      "path": "tables/english.json",
+      "sha256": "20bcfa3a717175855c870035dcdb3c2b4a7143c5c38646b70c66ce704c6aeb11",
+      "size": 2314
+    },
+    {
       "path": "tables/knowledge-structure.json",
       "sha256": "fa4e80d3f8002ad8270db98d5de947f66d25946f20b41211f6af908653ff979a",
       "size": 296691
@@ -113,7 +118,7 @@
     },
     {
       "path": "tools/jev/generated.json",
-      "sha256": "4bc9adb139582cb0d71dea8ff5e164bb7dab756b6f3aef7651295414b3f7f1f0",
+      "sha256": "553dd434312dea5a6bff5a688b32b0405d76ed214736daaf3b615b21375742bd",
       "size": 1639
     },
     {
@@ -218,7 +223,7 @@
     },
     {
       "path": "tools/operation-capture/generated.json",
-      "sha256": "30bdb41dc0a78e726e7c8239b8111399b2a686423a5befe756f116277528bb71",
+      "sha256": "ba4c688849a370c0ba8c53fd3189be15896cf11663bbf015c0326dff352e4509",
       "size": 392
     },
     {

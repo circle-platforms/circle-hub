@@ -4,6 +4,7 @@
 // not; a child with children is a step whose leaves are its expected results), the vague-expected phrase
 // list copied from the table source, and the defect ids of titles and ancestors. The gold script imports
 // nothing from hub/ or packs/; the tests hand-compute the expected counts and compare item by item.
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

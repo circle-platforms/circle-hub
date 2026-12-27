@@ -192,6 +192,7 @@ test('a brief holds the commands the record names with their entries word for wo
   assert.match(text, new RegExp(`## Other nodes cited by recomposition \\(2\\)\\n\\nPre-selected excerpt \\(locked knowledge-tree reference\\):\\n# \\/manual\\/guide\\/two words\\n${ENTRY_HEADING.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}tree:a{64}\\/manual\\/guide\\/two words@[0-9a-f]{64}\\n合成手册句：部件默认关闭。\\n`));
   assert.match(text, /# \/manual\/guide\/whole chapter\n\(not printed here; cmd-lookup\.ts --node '\/manual\/guide\/whole chapter' prints it\)\n/);
   assert.ok(!text.includes('到 knowledge/ 里搜') && !text.includes('knowledge/manual.txt 第') && !text.includes('knowledge/commands.txt 第'));
+  assert.doesNotMatch(text, /instead of (?:reading|searching)/, 'the task of a writer says where the manual is, for him to read');
   assert.ok(text.includes('## Cited paths absent from locked root\n- /commands/widget/gone\n\n## Plan file shell for this test case\n'));
 });
 
@@ -261,13 +262,13 @@ test('without a declared policy no inverse is stated; without a record there is 
   assert.ok(!plain.text.includes('Undo (') && !plain.text.includes('Read-only command under prefix /commands/show'));
   assert.equal(authoringBrief({ id: 'doc-1:c-2', fields: { title: '没有重组记录' } }, '01', knowledge, policyOf(POLICY)), null);
   const none = authoringBrief({ id: 'doc-1:c-3', fields: { title: '没有点到命令', recomposition: { record: { schema: 'recompose-record@2', test_case_identifier: { id: 'doc-1:c-3' }, traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: '合成步骤' }] }, test_inputs: { actions: [] }, preconditions: [], open_issues: [] } } } }, '02', knowledge, policyOf(POLICY))!;
-  assert.ok(none.text.includes("## Commands cited by recomposition (0)\n\nRecomposition cited no command-tree entries; query syntax with cmd-lookup.ts --heads '<prefix>' and --param '<command words>' instead of searching raw knowledge/ files."));
+  assert.ok(none.text.includes("## Commands cited by recomposition (0)\n\nRecomposition cited no command-tree entries; cmd-lookup.ts --heads '<prefix>' and --param '<command words>' give the syntax."));
   const wide = structuredClone(knowledge), parent = wide.nodes.get('/commands/widget')!;
   for (let at = 0; at < 10; at++) { const path = `/commands/widget/extra${at}`; parent.children.push({ name: `extra${at}`, path }); wide.nodes.set(path, { path, children: [], entries: [{ kind: 'definition', statement: `widget extra${at}`, reference: `tree:${ROOT}${path}@${entry}` }] }); }
   assert.match(authoringBrief(ITEM, '00', wide, policyOf(POLICY))!.text, /Sibling commands \(14 more under \/commands\/widget; query with cmd-lookup\.ts --heads 'widget'\):\n(?:· [^\n]+\n){8}\(6 more omitted; list with --heads\)\n/);
 });
 
-test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains inject bounds/refs while compile-writer logs 0 greps and 0 raw manual/commands reads', async () => {
+test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains inject bounds/refs, so that a compile-writer has them without a grep', async () => {
   const { renderAgentDefinition, SUBAGENT_ROLES } = await import('../functions/subagent-roles.ts');
   const { writeTaskBrief } = await import('./task-brief.ts');
   const { main: cmdLookupMain } = await import('../../../skill/command-tools/tools/cmd-lookup.ts');
@@ -391,6 +392,14 @@ test('authoringBrief and writeBriefs disclose what the executor clears and say t
   assert.match(written, /Executor auto-cleanup \(lib\/demo\/clear\.py@eeeeeeeeeeee\)/);
   assert.match(written, /The program writes the undo of every other state-changing device command, .*; a draft has no cleanup field\./);
   for (const brief of [withPolicy.text, withoutInverse.text, written]) assert.ok(!brief.includes('cleanup:true'), 'a draft has no such field');
+  // What the contract never sends is asked for no undo, in either form of the brief.
+  contractDoc.destructive = { source: 'lib/demo/never.py', sha256: 'e'.repeat(64), exact: ['/commands/demo/save'], prefixes: [], segments: [] };
+  contractDoc.contract_sha256 = runtimeDigest(contractDoc);
+  await writeFile(join(directory, 'contract.json'), JSON.stringify(contractDoc)); await rm(join(directory, 'briefs'), { recursive: true });
+  assert.deepEqual(await writeBriefs(directory), { briefs: 1, kept: 0, without_record: 0 });
+  assert.match(await readFile(join(directory, 'briefs', '00.md'), 'utf8'), /### demo save\n[\s\S]*?\nthe contract declares the command destructive: it is not sent, and a plan with it is refused\n/);
+  const { buildSingleCaseStructuredBrief, loadRunStructuredContext } = await import('./authoring-brief.ts'), ctx = (await loadRunStructuredContext(directory))!;
+  assert.deepEqual(buildSingleCaseStructuredBrief({ ctx, item: saveItem, index: '00', round: 1 })!.materials.commands_and_manual.named_commands.find((one) => one.words === 'demo save')!.inverse.kind, 'never_sent');
 });
 
 test('both writer brief formats retain declared paired inverses despite automatic runner clearing',async()=>{

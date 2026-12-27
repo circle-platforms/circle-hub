@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { adviceIn, auditHolds, earlierBriefDigest, isJudged, fidelityBrief, fidelityScope, fidelityState, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, placedAddresses, servicesReached, type FidelityBrief } from './fidelity.ts';
+import { adviceHeads, adviceIn, auditHolds, earlierBriefDigest, isJudged, fidelityBrief, fidelityScope, fidelityState, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, placedAddresses, servicesReached, type FidelityBrief } from './fidelity.ts';
 import { serviceFacts } from './bed.ts';
 import { planSubject } from './subject.ts';
 import { checkScenarioFidelity } from './checks.ts';
@@ -62,6 +62,9 @@ test('a check registered with the runner stands among the assertions of the bloc
   const brief = fidelityBrief('doc-1:c-1', record, bound, { execution_criteria: criteria })!;
   assert.deepEqual(brief.blocks[0].asserts, [{ op: 'registered', text }]);
   assert.deepEqual(fidelityState('doc-1:c-1', record, bound, { execution_criteria: criteria })!.blocks[0].asserts, [text], 'and the checks of the program have it too');
+  // Where the case has more than one expected result, the check says which it is for: all the sentences of the cell that the plan binds.
+  const several = { ...record, traceability: { source_atoms: [...record.traceability.source_atoms, { id: 'a5', kind: 'expectation', text: '合成的第二句', quote_ref: cited }, { id: 'a6', kind: 'expectation', text: '合成的另一格', quote_ref: cited + '6' }] } };
+  assert.deepEqual(fidelityBrief('doc-1:c-1', several, bound, { execution_criteria: criteria })!.blocks[0].asserts, [{ op: 'registered', text, for: ['a4', 'a5'] }]);
   // the run carries the checks to the member's side, and the brief is the one the Hub makes from the profile
   const run = { groups: [{ kind: 'case-compile', execution_criteria: criteria }] };
   assert.equal(fidelityBrief('doc-1:c-1', record, bound, fidelityScope({}, run))!.brief_sha256, brief.brief_sha256);
@@ -86,6 +89,14 @@ test('a verdict answers this brief, decides every action once from the closed se
   assert.deepEqual(code(verdict(brief, [['a2', 'preserved', [9]], ['a3', 'preserved', [2]]])), ['fidelity_shape'], 'a step the plan does not have');
 });
 
+test('the test steps that an audit found something at are read out of what it wrote, and no step that it only speaks of', () => {
+  const told = adviceIn({ fidelity: { steps: [{ n: 'a2', verdict: 'preserved', rationale: 'ok' }, { n: 'a3', verdict: 'changed', rationale: '设备不回应也通过；测试步骤 1：没有问题；测试步骤 3：没有问题' }, { n: 'a5', verdict: 'unrealized', rationale: '没有做' }] } })!;
+  assert.deepEqual(adviceHeads(told), ['测试步骤 2（设备做错了，自动化用例也会通过）', '测试步骤 3（自动化用例里没有对应的步骤）'], told);
+  // A judgment service gives no kind, and each step that it found something at is named all the same.
+  const row = (n: string, verdict: string) => ({ n, verdict, model_judgment: {}, rationale: '合成理由；测试步骤 1：没有问题' });
+  assert.deepEqual(adviceHeads(adviceIn({ fidelity: { steps: [row('a2', 'changed'), row('a3', 'preserved'), row('a5', 'changed'), row('a6', 'unrealized'), row('a7', 'changed')] } })!), ['测试步骤 1', '测试步骤 3', '测试步骤 4（自动化用例里没有对应的步骤）', '测试步骤 5']);
+});
+
 test('changed and unrealized actions and a preserved one that cites no step go back to authoring', () => {
   const brief = fidelityBrief('doc-1:c-1', RECORD, plan())!;
   const judged = fidelityProblems(brief, verdict(brief, [['a2', 'changed', [1]], ['a3', 'unrealized', []]]));
@@ -104,8 +115,8 @@ test('the check recomputes the brief from the frozen record and the submitted pl
     data.fidelity = verdict(brief, [['a2', 'preserved', [1]], ...found]);
     const [said, ...more] = checkScenarioFidelity(input), row = (data.fidelity as { steps: Array<{ n: string; verdict: string; rationale: string }> }).steps[1]!;
     assert.deepEqual([said!.verdict, more.length, (said as unknown as { data: { audit_advice: unknown } }).data.audit_advice], ['pass', 0, [{ n: 'a3', verdict: row.verdict, rationale: row.rationale }]]);
-    assert.match(said!.statement, /^测试步骤 2 条原句由审核逐条判断，对其中 1 条提了意见（测试步骤 a3）；审核只提意见，不拒绝自动化用例；/);
-    assert.deepEqual([isJudged(brief, data.fidelity), auditHolds(brief, data.fidelity), adviceIn(data)], [true, false, `测试步骤 3${row.verdict === 'unrealized' ? '（自动化用例里没有对应的步骤）' : '（设备做错了，自动化用例也会通过）'}：${row.rationale}`]);
+    assert.match(said!.statement, /^测试步骤 2 条原句由审核逐条判断，对其中 1 条提了意见（测试步骤 2）；审核只提意见，不拒绝自动化用例；/);
+    assert.deepEqual([isJudged(brief, data.fidelity), auditHolds(brief, data.fidelity), adviceIn(data)], [true, false, `测试步骤 2${row.verdict === 'unrealized' ? '（自动化用例里没有对应的步骤）' : '（设备做错了，自动化用例也会通过）'}：${row.rationale}`]);
   }
   data.fidelity = verdict(brief, [['a2', 'preserved', []], ['a3', 'changed', [2]]]);
   assert.deepEqual([checkScenarioFidelity(input).map((o) => o.code), isJudged(brief, data.fidelity)], [['case-compile.author_step_unbound'], false]);

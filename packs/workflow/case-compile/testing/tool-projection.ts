@@ -52,6 +52,12 @@ export function compileProjection(autoids: string[], extra: Record<string, Row> 
         late.push({ slot, run: recomposeRun });
         continue;
       }
+      // The specifications of the compile, each an original named by its digest.
+      if (slot === 'evidence') {
+        assert.ok(Array.isArray(binding) && binding.length > 0);
+        for (const { reference, artifact, ...rest } of binding as Row[]) { assert.deepEqual([rest, /^src:[0-9a-f]{64}$/.test(reference), typeof artifact], [{}, true, 'string']); inputs.push({ slot, sha256: reference.slice(4), media_type: 'text/markdown; charset=utf-8', parser: 'markdown@1', model: {} }); }
+        continue;
+      }
       const [key] = Object.values(binding);
       const form = slot === 'plan_result' ? 'run' : key.startsWith('src:') || key.startsWith('rec:') ? 'reference' : 'external';
       assert.deepEqual(binding, { [form]: key });

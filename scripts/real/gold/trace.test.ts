@@ -7,13 +7,14 @@
 // - traceGold: status determination, unreturned defect, record without status, closed counts, status_unknown
 // - interoperability with scripts/real/accept/traceability.ts
 // - main CLI: exit codes, JSON output
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import type { LoggedTurn } from '../lib/accept.ts';
 import traceabilityScenario from '../accept/traceability.ts';
+import { runTexts, turnsOf } from '../testing/hub-answer.ts';
 import {
   cleanDocId,
   compareCases,
@@ -313,25 +314,14 @@ describe('trace gold generator', () => {
 
     const scenario = traceabilityScenario(gold);
 
-    const startRunText = [
-      '运行 run_1 完成：任务包 traceability',
-      '完整结果 rec:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-      '条目（2 个；编号 | 名称 | 摘要）：',
-      '- plm:900001 | 缺陷 900001 | 发布说明：已修复；缺陷系统：closed；2 个用例',
-      '- plm:900002 | 缺陷 900002 | 发布说明：已修复；缺陷系统：active；无已索引用例（未知）',
-      '跨条目：缺陷 2 个：已追溯 1 个，未追溯 1 个；其中已关闭缺陷 1 个：已追溯 1 个，未追溯 0 个；缺陷系统状态未知 0 个（不算已关闭也不算未关闭），支持，traceability.counts',
-    ].join('\n');
-
-    const fullResultText = [
-      '陈述：缺陷 900001（发布说明：已修复；缺陷系统：closed）：2 个已索引用例追溯：9001:c1 用例1 验证缺陷 bug 900001；9001:c2 用例2 验证缺陷 bug 900001，支持，traceability.traced',
-      '陈述：缺陷 900002（发布说明：已修复；缺陷系统：active）：没有已索引的用例标出缺陷 900002，未知，traceability.traced',
-    ].join('\n');
-
-    const turns: LoggedTurn[] = [
-      { index: 0, toolResults: [], tools: ['mcp__hub__start_run'] },
-      { index: 1, toolResults: [{ id: 'r1', text: startRunText, isError: false }], tools: ['mcp__hub__get_nodes'] },
-      { index: 2, toolResults: [{ id: 'r2', text: fullResultText, isError: false }], tools: [] },
-    ];
+    const defect = (bug: string, status: string, cases: string[]) => ({
+      item: `plm:${bug}`,
+      claims: { traced: [{ ...(cases.length > 0 ? { verdict: 'pass' } : { verdict: 'inconc', reason: 'missing_input' }), data: { bug, systems: ['plm'], defect_system_status: status, case_count: cases.length, cases: cases.map((id) => ({ document: '9001', case: id })) } }] },
+    });
+    const turns = turnsOf(runTexts({
+      stored: [defect('900001', 'closed', ['c1', 'c2']), defect('900002', 'active', [])],
+      whole: { counts: [{ verdict: 'pass', data: { closed_defects: 1, closed_traced: 1, closed_untraced: 0, status_unknown: 0 } }] },
+    }));
 
     const checks = scenario.check(turns);
     assert.ok(checks.some(c=>!c.ok&&c.actual.includes('未知')),'the untraced row remains unfinished');

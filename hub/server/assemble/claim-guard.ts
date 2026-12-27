@@ -11,7 +11,7 @@
 // no executor covers is claimed as before, by whoever registers it first, and an administrator is never stopped. The registrations
 // made before this rule, whose owner was never given the executor that covers them, are reported by `lease list` (unassignedOwners).
 import type { ExecutorBinding } from '../../dispatch/api.ts';
-import type { ClaimGuard } from '../../leases/api.ts';
+import type { ClaimGuard, Reason } from '../../leases/api.ts';
 import { canUseEnvironment, isAdmin, type RecordsKit } from '../../records/api.ts';
 
 /**
@@ -32,18 +32,20 @@ export interface ClaimGuardSources {
   executors: { bindings(): Promise<ExecutorBinding[]> };
 }
 
-/** The sentence a member is told when the environment he names is covered by an executor that is not given to him. */
-export const notGivenSentence = (name: string): string =>
-  `测试环境 ${name === '' ? '这个前缀' : name} 是管理员登记的，没有分配给你，不能登记到你名下。请管理员把它分配给你；要登记你自己的环境，请换一个环境名`;
+/** What a member is told when the environment he names is covered by an executor that is not given to him. */
+export const notGiven = (name: string): Reason => ({
+  message: `测试环境 ${name === '' ? '这个前缀' : name} 是管理员登记的，没有分配给你，不能登记到你名下。请管理员把它分配给你；要登记你自己的环境，请换一个环境名`,
+  english: { message: `${name === '' ? 'This prefix' : `The test environment ${name}`} was registered by an administrator and is not assigned to you, so it cannot be registered in your name. Ask an administrator to assign it. To register an environment of your own, choose another name` },
+});
 
 export function createClaimGuard(sources: ClaimGuardSources): ClaimGuard {
   return async ({ prefix, declaredPrefix, by }) => {
     const user = await sources.records.principals.get(by);
-    if (user === null || user.disabled || user.deleted_at) return '这个账号现在不能登记环境';
+    if (user === null || user.disabled || user.deleted_at) return { message: '这个账号现在不能登记环境', english: { message: 'This account may not register an environment now' } };
     // An administrator is never stopped by what he administers (the lease service does not ask for him either).
     if (isAdmin(user)) return null;
     for (const executor of coveringExecutors(await sources.executors.bindings(), prefix, declaredPrefix)) {
-      if (!(await canUseEnvironment(sources.records, user, executor.id))) return notGivenSentence(environmentName(prefix, declaredPrefix));
+      if (!(await canUseEnvironment(sources.records, user, executor.id))) return notGiven(environmentName(prefix, declaredPrefix));
     }
     return null;
   };

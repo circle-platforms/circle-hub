@@ -7,6 +7,19 @@
 2. **怀疑论态度**：逐条核对真实代码与测试，不把“存在类型定义”当成“功能已交付”；表内所有路径均指向仓库中真实存在的文件；凡未经真实端到端断言证明的行为，如实标明**“没能验证”**。
 3. **真实效果证明**：测试必须断言真实效果（数据库持久化记录、返回结构、调用日志行、磁盘对象、控制台渲染页面），拒绝仅复读实现的浅层断言。
 
+场景编号对应 `tests/acceptance` 里以同一编号开头的文件。下面几个场景的检查在别的文件里：
+
+- 场景 03：`tests/acceptance/02-quote-mismatch.test.ts`
+- 场景 04：`tests/acceptance/02-quote-mismatch.test.ts`
+- 场景 05：`hub/runs/engine/submit.test.ts`
+- 场景 08：`tests/acceptance/T8-1-second-product.test.ts`
+- 场景 11：`hub/server/assemble/no-judgment.test.ts`
+- 场景 13：`tests/acceptance/77-results-after-acceptance.test.ts`
+- 场景 15：`tests/acceptance/01-normal-review.test.ts`
+- 场景 16：`tests/acceptance/01-normal-review.test.ts`
+- 场景 20：`scripts/real/benchmark/inject.test.ts`
+- 场景 22：`tests/acceptance/02-quote-mismatch.test.ts`
+
 ---
 
 ## 1. 覆盖审计汇总表 (73 元素)

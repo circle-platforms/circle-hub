@@ -8,6 +8,8 @@ export const PACK_DIR = fileURLToPath(new URL('./', import.meta.url));
 
 export * from './functions/reads.ts';
 export * from './types.ts';
+export { hostReadRefusal } from './readonly-linux.ts';
+export { sameProgramDocument } from './environment-documents.ts';
 export * from './precheck.ts';
 export * from './store.ts';
 export * from './mcp-server.ts';

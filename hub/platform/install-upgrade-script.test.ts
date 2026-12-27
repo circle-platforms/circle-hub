@@ -1,5 +1,6 @@
 // The installer's real unpack-to-deploy shell flow, with real tarballs and synthetic CLI/service effects in a scratch root.
 // No package installation, PostgreSQL, credentials, launchd or systemd is involved.
+import '../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync } from 'node:fs';

@@ -25,7 +25,7 @@ let consoleClient: ConsoleClient;
 
 before(async () => {
   postgres = await startPostgres();
-  bed = await openBed({ postgres });
+  bed = await openBed({ postgres, syncOneName: false, plm: false });
   client1 = await bed.connect(bed.reviewer, 'sess-s17-before');
   consoleClient = await openConsole(bed.hub, bed.reviewer.token);
 });
@@ -42,7 +42,7 @@ describe('scenario 17: hub process restart preserves runs and results', () => {
     run1 = await startReview(client1, {
       product: bed.product.names[0],
       version: bed.site.LINE,
-      inputs: { subject: { external: `agile:mindmap:${DOCUMENTS.review}` } },
+      inputs: { subject: { external: `agile:mindmap:${DOCUMENTS.tiny}` } },
     });
     assert.ok(run1.run);
 
@@ -131,7 +131,7 @@ describe('scenario 17: hub process restart preserves runs and results', () => {
       assert.equal(readResult.isError, false);
       const storedResult=JSON.parse(readResult.out.content!.text!);
       assert.equal(storedResult.run,run1.run);
-      assert.ok(run1.items.every(item=>readResult.text.includes(`测试用例 ${item.label}：`)));
+      assert.ok(run1.items.every(item=>readResult.text.includes(`Item ${item.id} `)));
 
       // Console on restarted Hub
       const reconnectedConsole = await openConsole(
@@ -186,7 +186,7 @@ describe('scenario 17: hub process restart preserves runs and results', () => {
     let run: RunSummary, refused: ReturnType<typeof draft>, stored: number, firstRounds: unknown;
     const older = await hubOf(null);
     try {
-      run = runOf(await older.call('start_run', { pack: 'case-review', product: bed.product.names[0], version: bed.site.LINE, inputs: { subject: { external: `agile:mindmap:${DOCUMENTS.review}` } } }));
+      run = runOf(await older.call('start_run', { pack: 'case-review', product: bed.product.names[0], version: bed.site.LINE, inputs: { subject: { external: `agile:mindmap:${DOCUMENTS.untagged}` } } }));
       refused = unbound(run, 0);
       const first = await older.call('submit_result', refused);
       assert.deepEqual([first.out.acceptance, first.out.errors[0]?.code], ['not_accepted', 'REFERENCE_UNRESOLVED'], first.text.slice(0, 800));

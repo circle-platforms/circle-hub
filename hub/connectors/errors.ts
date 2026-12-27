@@ -39,6 +39,7 @@ export const CONNECTOR_ERRORS = {
   RESOURCE_INVALID: '资源配置无效',
   ACCESS_DENIED: '只有管理员能做这件事',
   READER_INVALID: '读取者不是有效的 Hub 账号',
+  READ_ABANDONED: '发起这次读取的操作已经不需要它，没有再发出请求',
 } as const;
 
 export type ConnectorErrorCode = keyof typeof CONNECTOR_ERRORS;

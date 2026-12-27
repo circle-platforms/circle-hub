@@ -13,6 +13,7 @@ export interface EnvironmentReadinessSources {
   baseline(executor: string, probe: string): Promise<{ recorded_at: string } | null>;
   leases: Pick<LeaseService, 'view'>;
   now?(): Date;
+  copies?(executor: string): Promise<boolean | null | undefined>;
 }
 export interface EnvironmentReadinessCheck extends Pick<ReleaseCheck, 'condition' | 'label' | 'satisfied' | 'missing_fact' | 'next_action'> {
   observed_at: string;
@@ -41,6 +42,7 @@ export function createEnvironmentReadiness(
   leases: Pick<LeaseService, 'view'>,
   permission: EnvironmentPermission,
   now?: () => Date,
+  copies?: EnvironmentReadinessSources['copies'],
 ): (caller: Principal, target: string) => Promise<EnvironmentReadiness> {
   return (caller, target) => readEnvironmentReadiness({
     account: id => records.principals.get(id),
@@ -72,6 +74,7 @@ export function createEnvironmentReadiness(
     },
     leases,
     ...(now ? { now } : {}),
+    ...(copies ? { copies } : {}),
   }, caller, target);
 }
 
@@ -112,6 +115,12 @@ export async function readEnvironmentReadiness(sources: EnvironmentReadinessSour
     };
     const definition = candidate.definition;
     check('enabled', '执行器启用', definition.enabled, [], definition.enabled ? undefined : '执行器已停用', '检查执行器配置后启用或选择其他已分配环境');
+    const current = await sources.copies?.(candidate.id).catch(() => null);
+    if (current !== undefined) {
+      check('document_copies', '执行器规则和配置已同步', current, [],
+        current === null ? '没能确认副本是否最新' : current ? undefined : '副本与当前原件不同，可能是原件更新了，也可能是这套环境单独登记过规则或配置',
+        '先查看差异，需要使用原件的改动时，把改动登记到这份副本的名称下');
+    }
     await original('manifest', '清单原件可读且摘要一致', definition.manifest_sha256);
     check('manifest_freshness', '清单时效', null, [], '没有足以判定过期的版本或期限依据；未连接目标检查当前清单');
     // Owner decision: bed baseline registration is no longer required for dispatch readiness.

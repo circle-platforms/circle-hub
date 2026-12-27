@@ -6,18 +6,19 @@
 // documentation skill ("Hub 的文档技能", loaded into Circle), from which Circle answers what he asks. These tests have no model,
 // so they ask what Circle is given: a member who has been assigned nothing, has no run and holds no environment reads the skill
 // through list_task_packs and get_nodes, and what he reads must hold the facts each situation of the page needs.
-// Where the page promises a computed answer (S10-1: which original cases can be compiled with the devices he really has), the
-// automation platform computes it (its bed/match tool), and the test calls the platform as a member's Circle does.
+// The answer the page promises for the devices he really has (S10-1: which original cases can be compiled) is computed by the automation
+// platform (its bed/match tool) and tested there.
 //
-// The platform's tools take the caller's identity as an argument; S10-1 also asks whether that is enough to keep an environment
-// his, as the page says ("归他，默认只有他能用", step 11).
+// The words of the documentation skill are checked in this file for the other steps too: what step 08 (S08-1, he asks how to add a user,
+// connect PLM, build and connect a test environment) and step 09 (S09-1, how the component is reached) need of it.
 //
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-10-build.test.ts
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import type { McpClient } from '../acceptance/support/mcp.ts';
-import { caseNeeding, environmentOf, environmentWithModels, loadHubDoc, memberIdentity, readDocFile, sectionsUnder, startPlatform, verdictOf, type HubDoc, type ModelCase } from './support/hub-doc.ts';
+import { HOSTED_ID, noComponent, readDiscovery } from './support/hosted-component.ts';
+import { loadHubDoc, platformTools, readDocFile, sectionsUnder, type HubDoc } from './support/hub-doc.ts';
 import { lacks, openStoryHub, type StoryHub } from './support/story-hub.ts';
 
 let postgres: TemporaryPostgres;
@@ -73,6 +74,56 @@ async function jumpHostText(): Promise<string> {
   return parts.join('\n');
 }
 
+// ------------------------------------------------------------------------------------------------------------------ S08-1, S09-1
+
+test('S08-1 Circle 载入 Hub 自带的文档技能，查到确认再回答：技能的说明要求先读文档再回答，文档里没有写的直说没有写，不编', async () => {
+  const doc = await hubDoc();
+  assert.deepEqual(
+    lacks(doc.entry, {
+      '回答前先读文档': /Read before answering[\s\S]{0,500}verbatim[\s\S]{0,300}training memory/,
+      '用 get_nodes 读文档': /call `get_nodes`[\s\S]{0,240}references\/[A-Za-z0-9._-]+\.md/,
+      '文档里没有写的直说没有写': /随身文档未记载该项/,
+      '不编': /(invent|fabricate)[\s\S]{0,500}guess/,
+    }),
+    [],
+    '技能的说明没有要求这些。Circle 读到的说明：\n' + doc.entry,
+  );
+});
+
+test('S08-1 S09-1 他问的是通用组件怎么用：文档里写明怎么加 Hub 用户、怎么连 PLM、怎么搭和接自动化测试环境，写到的 bed 工具自动化平台上都有；也写明组件的地址、怎么列出和登记环境', async () => {
+  const doc = await hubDoc();
+  const found = await readDiscovery(story.hub);
+  const entry = found.components.find((component) => component.id === HOSTED_ID);
+  assert.ok(entry !== undefined, noComponent(found));
+  const path = new URL(entry.endpoint).pathname;
+  assert.deepEqual(
+    [
+      ...lacks(doc.all, {
+        '建账号的命令（circle-hub user create）': /circle-hub\s+user\s+create/,
+        '让用户连上 Hub 的办法（登录后确认连接）': /重新登录，再确认连接/,
+        '让用户连上 Hub 的办法（令牌）': /token\s+issue/,
+        'PLM 的接入命令（resource add plm）': /resource\s+add\s+plm\b/,
+        'PLM 的登录地址和数据地址': /plm-oauth[\s\S]*plm-api|plm-api[\s\S]*plm-oauth/,
+        '账号和密码放进密钥库（secret set）': /secret\s+set/,
+        '从头搭建环境': /从头搭建/,
+        '跳板机怎么准备': /跳板机/,
+        '线怎么接': /接线|连线/,
+        '地址怎么配': /(规划|配置|分配)[^\n]{0,10}(IP|地址|网段)|(IP|地址|网段)[^\n]{0,10}(规划|配置)/,
+        '接入已有的环境（登记）': /bed\/register|登记/,
+        '把自动化平台接到 Hub（resource add automation-platform）': /resource\s+add\s+automation-platform/,
+        '怎么列出已登记的环境（bed/list）': /bed\/list/,
+        '怎么把新环境登记进去（bed/register）': /bed\/register/,
+      }),
+      ...(doc.all.includes(path) || doc.all.includes('/.well-known/knowledge-sync') ? [] : ['组件的地址（' + path + '），或者去发现文档里找']),
+    ],
+    [],
+    '文档里没有写明这些。文档技能的说明和参考文档共 ' + doc.all.length + ' 个字符。',
+  );
+  const named = [...new Set(doc.all.match(/\bbed\/[a-z_]+/g) ?? [])];
+  const tools = await platformTools();
+  assert.deepEqual(named.filter((tool) => !tools.includes(tool)), [], '文档里写到、自动化平台上没有的工具（平台上有：' + tools.join('、') + '）');
+});
+
 // ------------------------------------------------------------------------------------------------------------------ S10-1
 
 // S10-1  The devices he has differ from the list (fewer of them, or another model).
@@ -98,167 +149,10 @@ test('S10-1 手里的设备和清单不一样（数量少，或者型号不同�
   );
 });
 
-test('S10-1 手里的设备和清单不一样（数量少）：他手里只有一台被测设备，把设备登记到平台以后，平台说明哪些原始用例能编，哪些不能，能编的不会被说成不能', async (t) => {
-  const platform = await startPlatform();
-  t.after(() => platform.close());
-  const him = memberIdentity('a');
-  const registered = await platform.call(him, 'bed/register', {
-    inventory: environmentOf('story-bed-1', [
-      { role: 'load-balancer', count: 1 },
-      { role: 'router', count: 1 },
-      { role: 'client', count: 1 },
-      { role: 'server', count: 1 },
-    ]),
-  });
-  assert.equal(registered.isError, false, registered.said);
-  // Three original cases of an invented mind map: one needs a single device under test, one needs a pair (high availability), one a router too.
-  const cases = [
-    { autoid: 'CASE-SINGLE', devices: { 'load-balancer': 1, client: 1, server: 1 } },
-    { autoid: 'CASE-HA-PAIR', devices: { 'load-balancer': 2, client: 1, server: 1 } },
-    { autoid: 'CASE-ROUTED', devices: { 'load-balancer': 1, router: 1 } },
-  ];
-  const matched = await platform.call(him, 'bed/match', { case_requirements: cases });
-  assert.equal(matched.isError, false, matched.said);
-  assert.deepEqual(
-    verdictOf(matched.data, cases.map((one) => one.autoid)),
-    { can: ['CASE-ROUTED', 'CASE-SINGLE'], cannot: ['CASE-HA-PAIR'] },
-    '平台的回答要说明：只要一台被测设备的两条原始用例能编，要两台的那条不能编。成员的 Circle 读到的回答：\n' + matched.said,
-  );
-});
-
-test('S10-1 他把实际有的告诉 Circle：登记在他名下的环境，别的成员报他的名字也看不到，平台要核对来的是谁，不能只听调用者自己说', async (t) => {
-  const platform = await startPlatform();
-  t.after(() => platform.close());
-  const owner = memberIdentity('a');
-  const other = memberIdentity('b');
-  const registered = await platform.call(owner, 'bed/register', { inventory: environmentOf('story-bed-1', [{ role: 'load-balancer', count: 1 }]) });
-  assert.equal(registered.isError, false, registered.said);
-  const own = await platform.call(owner, 'bed/list');
-  assert.ok(own.said.includes('story-bed-1'), '他自己列得到他登记的环境：\n' + own.said);
-  // The other member's Circle (its own connection, as the platform will know it) says it is the owner.
-  const named = await platform.call(owner, 'bed/list', {}, other);
-  assert.ok(!named.said.includes('story-bed-1'), '别的成员报了他的名字，平台就把他名下的环境列给了对方：\n' + named.said);
-});
-
-// S10-1 (型号不同). The devices he has are of another model than the list of the original cases asks for. He tells Circle what he really
-// has (the environment he registers, every device with its model); the platform says which original cases can be compiled with it and
-// which cannot, and it must say it both ways: a case that needs the model he does not have cannot be compiled, and a case that does not
-// care about the model, or needs the one he has, is not called uncompilable. A model is of one kind of device: the model of his router
-// does not make up for a load balancer. The platform reads a model written two ways in the need of a case; each test asks both.
-
-/** The model the list of the original cases asks for, and the models he really has. */
-const ASKED_MODEL = 'synthetic-model-a';
-const HIS_MODEL = { balancer: 'synthetic-model-b', router: 'synthetic-model-r' } as const;
-const HIS_DEVICES = [
-  { role: 'load-balancer', count: 1, model: HIS_MODEL.balancer },
-  { role: 'router', count: 1, model: HIS_MODEL.router },
-  { role: 'client', count: 1, model: 'synthetic-model-c' },
-  { role: 'server', count: 1, model: 'synthetic-model-s' },
-];
-const WRITTEN_AS = ['per-kind', 'list'] as const;
-const HIS_BED = 'story-bed-models';
-
-/** One member with his environment registered: the load balancer of another model than the list asked for. */
-async function hisEnvironment(t: { after(fn: () => unknown): void }, devices = HIS_DEVICES) {
-  const platform = await startPlatform();
-  t.after(() => platform.close());
-  const him = memberIdentity('a');
-  const registered = await platform.call(him, 'bed/register', { inventory: environmentWithModels(HIS_BED, devices) });
-  assert.equal(registered.isError, false, registered.said);
-  return { platform, him };
-}
-
-const idsOf = (cases: readonly { autoid: string }[]): string[] => cases.map((one) => one.autoid);
-
-test('S10-1 手里的设备和清单不一样（型号不同）：他手里的被测设备是另一个型号，Circle 说明要原来那个型号的原始用例不能编', async (t) => {
-  const { platform, him } = await hisEnvironment(t);
-  const cases: ModelCase[] = [
-    { autoid: 'CASE-ASKS-MODEL-A', devices: { 'load-balancer': 1, client: 1 }, models: { 'load-balancer': ASKED_MODEL } },
-    { autoid: 'CASE-ASKS-MODEL-B', devices: { 'load-balancer': 1, client: 1 }, models: { 'load-balancer': HIS_MODEL.balancer } },
-    { autoid: 'CASE-ANY-MODEL', devices: { 'load-balancer': 1, client: 1, server: 1 } },
-  ];
-  for (const form of WRITTEN_AS) {
-    const matched = await platform.call(him, 'bed/match', { case_requirements: cases.map((one) => caseNeeding(one, form)) });
-    assert.equal(matched.isError, false, matched.said);
-    const verdict = verdictOf(matched.data, idsOf(cases));
-    assert.ok(
-      verdict.cannot.includes('CASE-ASKS-MODEL-A'),
-      '清单要 ' + ASKED_MODEL + ' 的被测设备，他手里的是 ' + HIS_MODEL.balancer + '，这条原始用例不能编，回答没有这样说（型号按 ' + form + ' 写）。成员的 Circle 读到的回答：\n' + matched.said,
-    );
-  }
-});
-
-test('S10-1 手里的设备和清单不一样（型号不同）：不挑型号的原始用例，和要他手里这个型号的原始用例，Circle 说能编，没有说成不能编', async (t) => {
-  const { platform, him } = await hisEnvironment(t);
-  const cases: ModelCase[] = [
-    { autoid: 'CASE-ASKS-MODEL-A', devices: { 'load-balancer': 1, client: 1 }, models: { 'load-balancer': ASKED_MODEL } },
-    { autoid: 'CASE-ASKS-MODEL-B', devices: { 'load-balancer': 1, client: 1 }, models: { 'load-balancer': HIS_MODEL.balancer } },
-    { autoid: 'CASE-ANY-MODEL', devices: { 'load-balancer': 1, client: 1, server: 1 } },
-  ];
-  const fine = ['CASE-ASKS-MODEL-B', 'CASE-ANY-MODEL'];
-  for (const form of WRITTEN_AS) {
-    const matched = await platform.call(him, 'bed/match', { case_requirements: cases.map((one) => caseNeeding(one, form)) });
-    assert.equal(matched.isError, false, matched.said);
-    const verdict = verdictOf(matched.data, idsOf(cases));
-    assert.deepEqual(
-      fine.filter((id) => verdict.cannot.includes(id)),
-      [],
-      '这些原始用例用的是他手里有的设备，不能说成不能编（型号按 ' + form + ' 写）。成员的 Circle 读到的回答：\n' + matched.said,
-    );
-    assert.deepEqual(
-      fine.filter((id) => !verdict.can.includes(id)),
-      [],
-      '这些原始用例能编，回答里要说能编（型号按 ' + form + ' 写）。成员的 Circle 读到的回答：\n' + matched.said,
-    );
-  }
-});
-
-test('S10-1 手里的设备和清单不一样（型号不同）：他手里的设备正是清单要的型号，没有哪条原始用例因为型号被说成不能编', async (t) => {
-  const { platform, him } = await hisEnvironment(
-    t,
-    HIS_DEVICES.map((device) => (device.role === 'load-balancer' ? { ...device, model: ASKED_MODEL } : device)),
-  );
-  const cases: ModelCase[] = [
-    { autoid: 'CASE-ASKS-MODEL-A', devices: { 'load-balancer': 1, client: 1 }, models: { 'load-balancer': ASKED_MODEL } },
-    { autoid: 'CASE-ANY-MODEL', devices: { 'load-balancer': 1, client: 1, server: 1 } },
-  ];
-  for (const form of WRITTEN_AS) {
-    const matched = await platform.call(him, 'bed/match', { case_requirements: cases.map((one) => caseNeeding(one, form)) });
-    assert.equal(matched.isError, false, matched.said);
-    assert.deepEqual(verdictOf(matched.data, idsOf(cases)).cannot, [], '设备正是要的型号，没有哪条原始用例不能编（型号按 ' + form + ' 写）。成员的 Circle 读到的回答：\n' + matched.said);
-  }
-});
-
-test('S10-1 手里的设备和清单不一样（型号不同）：型号是按每一类设备说的，路由器正好是要求的型号，也顶替不了被测设备', async (t) => {
-  const { platform, him } = await hisEnvironment(t);
-  // The case asks for a load balancer of the model his router has; his load balancer is of another one.
-  const cases: ModelCase[] = [{ autoid: 'CASE-BALANCER-OF-ROUTER-MODEL', devices: { 'load-balancer': 1 }, models: { 'load-balancer': HIS_MODEL.router } }];
-  for (const form of WRITTEN_AS) {
-    const matched = await platform.call(him, 'bed/match', { case_requirements: cases.map((one) => caseNeeding(one, form)) });
-    assert.equal(matched.isError, false, matched.said);
-    assert.deepEqual(
-      verdictOf(matched.data, idsOf(cases)).cannot,
-      idsOf(cases),
-      '要的是 ' + HIS_MODEL.router + ' 型号的被测设备，他只有路由器是这个型号，被测设备是 ' + HIS_MODEL.balancer + '，这条原始用例不能编（型号按 ' + form + ' 写）。成员的 Circle 读到的回答：\n' + matched.said,
-    );
-  }
-});
-
-test('S10-1 他把实际有的告诉 Circle：别的成员拿同样的原始用例来问，得不到他这套环境的结果，报他的名字也一样', async (t) => {
-  const { platform, him } = await hisEnvironment(t);
-  const other = memberIdentity('b');
-  const need = { case_requirements: [{ autoid: 'CASE-ASKS-MODEL-A', devices: { 'load-balancer': 1 }, models: { 'load-balancer': ASKED_MODEL } }] };
-  const own = await platform.call(him, 'bed/match', need);
-  assert.equal(own.isError, false, own.said);
-  assert.ok(own.said.includes(HIS_BED), '他自己问，得到的是他登记的环境：\n' + own.said);
-  const leaked = (said: string): string[] => [HIS_BED, HIS_MODEL.balancer, HIS_MODEL.router].filter((fact) => said.includes(fact));
-  const asOther = await platform.call(other, 'bed/match', need);
-  assert.deepEqual(leaked(asOther.said), [], '别的成员问，回答里不该有他这套环境的东西：\n' + asOther.said);
-  // The other member's Circle says it is the owner: the platform must tell who calls from the credential.
-  const naming = await platform.call(him, 'bed/match', need, other);
-  assert.equal(naming.isError, true, '别的成员的 Circle 写上了他的名字，平台要拒绝：\n' + naming.said);
-  assert.deepEqual(leaked(naming.said), [], '报他的名字也不能得到他这套环境的东西：\n' + naming.said);
-});
+// S10-1. The devices he has are fewer than the list of the original cases asks for, or of another model. He tells Circle what he really
+// has (the environment he registers); the platform says which original cases can be compiled with it and which cannot. That is tested at
+// the platform's tools, in packs/system/automation-platform/argument-problems.test.ts; that another member gets nothing of his environment,
+// under his name either, in packs/system/automation-platform/component.test.ts and step-09-environments.test.ts.
 
 // ------------------------------------------------------------------------------------------------------------------ S10-2
 

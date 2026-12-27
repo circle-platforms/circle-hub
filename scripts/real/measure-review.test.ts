@@ -1,3 +1,4 @@
+import '../../hub/testing/own-folder.ts';
 import { canonicalJson } from './gold/compile-check.ts';
 import type { Attribution, Verdict, Reason } from '../../contracts/generated/vocabulary.ts';
 // Tests of the repeated measurement driver (task gold-review step 4) with fake sessions and a fake `run show`: no

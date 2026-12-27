@@ -13,7 +13,7 @@ import { ensureLayout, layoutAt, newSettingsFile, planRelease, readCurrentReleas
 import { freePort, socketPort } from '../platform/test-support.ts';
 import { canonicalize, currentRecordMigrations, newId, recordDigest, type RecordsSchemaCompatibility } from '../records/api.ts';
 import { osIsolationAvailable } from '../rules/api.ts';
-import { writePack } from '../runs/api.ts';
+import { writePack } from '../runs/packs/testing/builder.ts';
 import type { AssemblyModule } from './api.ts';
 import { createAssembly } from './assemble/hub.ts';
 import { memoryOperatorTokens } from './assemble/operator-token.ts';

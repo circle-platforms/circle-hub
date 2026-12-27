@@ -1,3 +1,4 @@
+import { clientOnlyActions } from '../functions/partition-route.ts';
 import { hostTimeProblems, leftRunning } from '../functions/host-time.ts';
 import { historyReferences } from '../functions/host-history.ts';
 import { turnedNetworks } from '../functions/turned-networks.ts';
@@ -20,12 +21,12 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { hostFileTexts } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
 import { namesScript } from '../functions/generated/skills/command-tools/plan-lowering/host-script.ts';
-import { writtenPlaces, type WrittenPlace } from '../functions/generated/skills/command-tools/plan-lowering/index.ts';
+import { writtenPlaces, type UndoLeftOut, type WrittenPlace } from '../functions/generated/skills/command-tools/plan-lowering/index.ts';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { writeOwnedRegularFile } from '../functions/source-cache.ts';
-import { loadRunObjects } from '../functions/source-materials.ts';
 import { keptWhileUnchanged } from '../functions/kept-knowledge.ts';
+/** With the texts of the specifications that the run is bound to: a plan can quote them. */
 export { loadRunObjects };
 import { expandValue, expansionsInEnglish } from '../functions/length-literals.ts';
 import { isItemHandling, ITEM_HANDLING, type ItemHandling } from '../functions/generated/vocabulary.ts';
@@ -34,7 +35,7 @@ import { blockPointer } from '../functions/blocks.ts';
 import { listedEnglish, listed, PLAN_DATA } from '../functions/refusal-form.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
-import { formProblems, isPlanIr, lowerPlanIrRecord } from '../functions/plan-ir.ts';
+import { expandForRun, formProblems, isPlanIr, loadRunLoweringInputs as loadRunObjects, lowerPlanIrRecord } from '../functions/plan-ir.ts';
 import { gather, unnamedBeside, wholeBytes, type Gathered } from '../functions/plan-files.ts';
 import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts';
 import { parsedPlanFile } from './submit-plans.ts';
@@ -46,8 +47,10 @@ import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { SCOPES } from '../functions/compile-schedule.ts';
 import { canonicalPath, commandPath, policyOf, type BriefKnowledge, type BriefNode } from '../functions/authoring-brief.ts';
 import { returnsDigest } from '../functions/device-runs.ts';
-import { absencesSeen, askedOf, outputTrial, pastRunsIn } from '../functions/output-trial.ts';
-import { missingNames, missingText, PYTHON_TREE, type ReadScript } from '../functions/script-names.ts';
+import { absencesSeen, askedOf, outputTrial, pastRunsIn, toldOfThem, withinRoom, type PastRun, type Places } from '../functions/output-trial.ts';
+import { resolvePlanWithRunDir } from '../functions/plan-ir.ts';
+import { refusedSoFar, sentAt, type RefusedFact } from '../functions/refused-each-time.ts';
+import { missingText, namesTaken, PYTHON_TREE, type ReadScript } from '../functions/script-names.ts';
 import { pythonHosts, type PythonHosts } from './host-packages.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 
@@ -111,6 +114,10 @@ export interface PlanCheckResult {
   advice?: string[];
   /** What this plan looks for and the devices never printed in the earlier runs of the compile (functions/output-trial.ts). */
   past_outputs?: string[];
+  /** Which commands of this plan the devices have refused in other cases of the compile, in how many they were refused and in how many carried out, with what the devices answered (functions/refused-each-time.ts). */
+  refused_before?: string[];
+  /** The places in the locked tree of those that were refused each time, as far as they are told: by them the pipeline tells a case of each once. A writer is not given them (main). */
+  refused_places?: string[];
   /** How often a text that the plan expects to be absent has stood in the answers other cases got: for the auditor of the plan, who reads it in the task. A writer is not given it (main). */
   absent_seen?: string[];
   /** Which addresses the plan puts on the other side of a network of the author (functions/turned-networks.ts): for the auditor as well. A writer reads it in advice. */
@@ -313,34 +320,57 @@ function hostFileProblems(ir: Record<string, unknown>): CheckProblem[] {
 
 /** A command that runs another Python than python3 of the host, or gives it packages from other folders. */
 const OTHER_PYTHON = /(?<![\w./~-])(?!(?:\/usr\/bin\/)?python3(?![\w.]))[\w./~-]*python[\d.]*(?![\w./-])|\bPYTHON(?:PATH|HOME)=|\bactivate\b/;
-/** The names that the Python of a plan takes from packages which do not have them on the test host it runs on (functions/script-names.ts). */
-function missingNameProblems(ir: Record<string, unknown>, { hosts }: PythonHosts, profile: ParsedProfile | null): CheckProblem[] {
-  const calls = callsOf(ir), scripts = (Array.isArray(ir.scripts) ? ir.scripts : []).flatMap((script, i) => (isRecord(script) && typeof script.program === 'string' && typeof script.name === 'string' ? [{ name: script.name, said: script.name, program: script.program, pointer: `/scripts/${i}` }] : []));
+/**
+ * The names that the Python of a plan takes from packages which do not have them on the test host it runs on (functions/script-names.ts), and in `open` one sentence on those that were compared with nothing: until 3.48.0 a script with such names
+ * passed like one whose names are all there.
+ */
+function scriptNames(ir: Record<string, unknown>, pythons: PythonHosts | null, profile: ParsedProfile | null): { problems: CheckProblem[]; open: string | null } {
+  const hosts = pythons?.hosts ?? new Map<string, never>(), calls = callsOf(ir), scripts = (Array.isArray(ir.scripts) ? ir.scripts : []).flatMap((script, i) => (isRecord(script) && typeof script.program === 'string' && typeof script.name === 'string' ? [{ name: script.name, said: script.name, program: script.program, pointer: `/scripts/${i}` }] : []));
   // The executor runs a script with python3. A file is run by a command of the plan.
-  const files = calls.some(([call]) => isRecord(call) && [...stringsIn(call.args), ...stringsIn(call.keywords)].some((text) => OTHER_PYTHON.test(text))) ? [] : calls.flatMap(([call, at]) => (isRecord(call) && isRecord(call.file) && typeof call.file.path === 'string' && call.file.path.endsWith('.py') && typeof call.file.content === 'string' ? [{ name: basename(call.file.path), said: call.file.path, program: call.file.content, pointer: `${at}/file/content`, call }] : []));
+  const other = calls.some(([call]) => isRecord(call) && [...stringsIn(call.args), ...stringsIn(call.keywords)].some((text) => OTHER_PYTHON.test(text))), files = calls.flatMap(([call, at]) => (isRecord(call) && isRecord(call.file) && typeof call.file.path === 'string' && call.file.path.endsWith('.py') && typeof call.file.content === 'string' ? [{ name: basename(call.file.path), said: call.file.path, program: call.file.content, pointer: `${at}/file/content`, call }] : []));
   // The host a call runs on is the one its object stands for, or one that it names. A script is given its host first (functions/script-method.ts): one behind that is an argument of the script.
-  const hostsIn = (call: Record<string, unknown>, given: readonly string[]): string[] => [profile?.hosts.find((row) => row.object === call.object && row.method === call.method)?.device, call.object, call.method, ...given].filter((word): word is string => typeof word === 'string' && hosts.has(word));
+  // Null stands for one that was not read.
+  const hostsIn = (call: Record<string, unknown>, given: readonly string[]): Array<string | null> => { const known = [profile?.hosts.find((row) => row.object === call.object && row.method === call.method)?.device, call.object, call.method, ...given].filter((word): word is string => typeof word === 'string' && hosts.has(word)); return known.length ? known : [null]; };
   // A script that no step names runs where the script that names it runs.
-  const runsOn = (name: string, seen: readonly string[] = []): string[] => [...calls.flatMap(([call]) => { if (!isRecord(call)) return []; const args = stringsIn(call.args), named = stringsIn(call.keywords); return [...args, ...named].includes(name) ? hostsIn(call, args.length ? args.slice(0, 1) : named) : []; }),
+  const runsOn = (name: string, seen: readonly string[] = []): Array<string | null> => [...calls.flatMap(([call]) => { if (!isRecord(call)) return []; const args = stringsIn(call.args), named = stringsIn(call.keywords); return [...args, ...named].includes(name) ? hostsIn(call, args.length ? args.slice(0, 1) : named) : []; }),
     ...scripts.flatMap((other) => (other.name !== name && !seen.includes(other.name) && namesScript(other.program, name) ? runsOn(other.name, [...seen, name]) : []))];
-  const beside = new Set([...scripts, ...files].map(({ name }) => name.replace(/\.py$/, '')));
-  return [...scripts.map((script) => ({ ...script, on: runsOn(script.name) })), ...files.map((file) => ({ ...file, on: hostsIn(file.call, [...stringsIn(file.call.args), ...stringsIn(file.call.keywords)]) }))].flatMap(({ said, program, pointer, on }) => {
-    const found = new Map<string, { text: (hosts: string[]) => string; hosts: string[] }>(), words = new Set(program.match(/\w+/g)), known = [...new Set(on)].filter((host) => hosts.get(host)!.packages.some(({ names }) => [...names.files].some((file) => words.has(file.split('.')[0]!))));
-    const read = known.length ? scriptTree(program) : null;
+  const beside = new Set([...scripts, ...files].map(({ name }) => name.replace(/\.py$/, ''))), open: string[] = [];
+  /** The other programs of the plan that import this one. */
+  const importing = (name: string): string[] => [...scripts, ...files].filter((other) => other.name !== name && new RegExp(`^\\s*(?:from|import)\\b.*(?<![\\w.])${name.replace(/\.py$/, '').replace(/[^\w]/g, '\\$&')}\\b`, 'm').test(other.program)).map((other) => other.program);
+  let unread = false;
+  const unanswered: string[] = [], problems = [...scripts.map((script) => ({ ...script, on: runsOn(script.name) })), ...files.map((file) => ({ ...file, on: other ? [null] : hostsIn(file.call, [...stringsIn(file.call.args), ...stringsIn(file.call.keywords)]) }))].flatMap(({ name, said, program, pointer, on }) => {
+    const found = new Map<string, { text: (hosts: string[]) => string; hosts: string[] }>(), left = new Map<string, Array<string | null>>(), read = /\bimport\b/.test(program) ? scriptTree(program) : null;
+    // A program that does not compile is refused for that, and is compared when it does.
+    if (read === 'no python3') { unread = true; return []; }
+    if (read === 'no answer') { unanswered.push(said); return []; }
     // A script or a listing that this cannot follow is not judged. It is no fault of the plan, and the rest of the check goes on.
     try {
-      if (read) for (const host of known) for (const one of missingNames(read, hosts.get(host)!, beside)) {
-        const key = JSON.stringify(one), same = found.get(key);
-        if (same) same.hosts.push(host); else found.set(key, { text: (all) => missingText(one, said, all), hosts: [host] });
+      if (read) for (const host of on.length ? new Set(on) : [null]) {
+        const taken = namesTaken(read, host === null ? null : hosts.get(host)!, beside, importing(name)), from = taken.open.join(' and ');
+        if (from) left.set(from, [...left.get(from) ?? [], host]);
+        for (const one of host === null ? [] : taken.missing) {
+          const key = JSON.stringify(one), same = found.get(key);
+          if (same) same.hosts.push(host!); else found.set(key, { text: (all) => missingText(one, said, all), hosts: [host!] });
+        }
       }
-    } catch { return []; }
+    } catch { left.set('its packages', []); found.clear(); }
+    for (const [from, at] of left) open.push(`${said}${open.length ? '' : ' takes'} from ${from}${at.length && !at.includes(null) ? ` on ${at.join(' and ')}` : ''}`);
     return [...found.values()].map(({ text, hosts: all }) => ({ code: 'script_name_missing', verdict: 'fail' as const, pointer, message: text(all) }));
   });
+  return { problems, open: unread ? `The names that the scripts take from packages of the test hosts were not compared: ${NO_PYTHON}.`
+    : [...(unanswered.length ? [`The names that ${unanswered.join(', ')} take${unanswered.length > 1 ? '' : 's'} from packages of the test hosts were not compared: ${NO_ANSWER} the script${unanswered.length > 1 ? 's' : ''}.`] : []),
+      ...(open.length ? [`Names not compared with the packages of the test hosts: those that ${open.join(', ')}. The reads of the hosts do not settle them, or the script says itself where its modules come from.`] : [])].join(' ') || null };
 }
-/** The tree that Python makes of a program, which is not run; null where there is no python3 here. */
-function scriptTree(program: string): ReadScript | null {
+/** The undos by hand that are not sent, for their writer: until 3.48.0 one was left out without a word, and the other device kept what it was to take back. */
+const leftOutText = (rows: readonly UndoLeftOut[]): string => `Not sent: ${rows.map(({ object, line, pointer }) => `the undo ${JSON.stringify(line)} on ${object} (${pointer})`).join(', ')}. The step that ${rows.length > 1 ? 'each' : 'it'} is written for needs no undo. An undo on another device is sent where it takes back or sets back what a command of the plan made or set on the first, and no command of the plan did the same on that device.`;
+/** What this machine did not do for a script. Such an answer is given again only as long as it is so: it is not kept (check-plan-cache.json). */
+const NO_PYTHON = 'there is no python3 here to read the scripts', NO_ANSWER = 'the python3 here did not read';
+/** The tree that Python makes of a program, which is not run; null of one that does not compile. A python3 that is there can fail for another reason too, or take too long. */
+function scriptTree(program: string): ReadScript | null | 'no python3' | 'no answer' {
   const ran = spawnSync('python3', ['-I', '-c', PYTHON_TREE], { input: program, encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024 * 1024 });
-  try { return ran.status === 0 ? JSON.parse(ran.stdout) as ReadScript : null; } catch { return null; }
+  if ((ran.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return 'no python3';
+  if (ran.status === 1 && /^(?:SyntaxError|IndentationError|TabError|ValueError)\b/m.test(ran.stderr)) return null;
+  try { return ran.status === 0 ? JSON.parse(ran.stdout) as ReadScript : 'no answer'; } catch { return 'no answer'; }
 }
 
 /**
@@ -393,10 +423,10 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
 
   let expanded: { value: unknown; expansions: ReturnType<typeof expandValue>['expansions'] };
   try {
-    expanded = expandValue(parsed);
+    expanded = expandForRun(parsed, run, catalog, objects);
   } catch (error) {
     problems.push({
-      pointer: '/slots/plan',
+      pointer: error instanceof CallFailure && error.path ? error.path : '/slots/plan',
       message: englishFact(error),
     });
     return { ok: false, file, item, handling, kind: null, expansions: [], counts: null, problems };
@@ -406,14 +436,17 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   let turned: string[] = [], again: string[] = [];
   let written: Record<string, unknown> | null = null, author: unknown = null;
   // A script that Python does not take, or a name that a package lacks, does not keep the rest of the plan from being checked. Its place is one of the file as the writer has it.
-  let missing: CheckProblem[] = [];
+  // alone: said of a plan that is accepted; a refusal says what is wrong with it.
+  let missing: CheckProblem[] = [], open: string | null = null, alone = '';
+  const also = (said: string): string => (open === null ? said : `${said} ${open}`);
   let addresses: Pick<PlanCheckResult, 'addresses'> = {};
   if (isPlanIr(expanded.value)) {
     written = expanded.value;
     const preProblems = [...notRead, ...formProblems(expanded.value)];
-    missing = [...hostFileProblems(expanded.value), ...(pythons ? missingNameProblems(expanded.value, pythons, cfg?.profile ?? null) : [])];
+    const names = scriptNames(expanded.value, pythons, cfg?.profile ?? null);
+    missing = [...hostFileProblems(expanded.value), ...names.problems]; open = names.open;
     if (preProblems.length) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, disclosure: notChecked('lowering', 'hub'), expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...preProblems, ...missing].map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, disclosure: also(notChecked('lowering', 'hub')), expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...preProblems, ...missing].map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
     if (!isRecord(run)) {
       return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...missing, { code: 'missing_input', pointer: '/run', message: 'plan-ir@1 requires --run <run dir> to lower address bindings, quote locators, and undo cleanup' }] };
@@ -423,8 +456,9 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     const lowered = lowerPlanIrRecord(expanded.value, { run, item: frozenItem, catalog, late, objects });
     if (Object.keys(lowered.addresses ?? {}).length) addresses = { addresses: lowered.addresses };
     if (!lowered.ok) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, ...addresses, disclosure: notChecked(...(lowered.problems.some((row) => row.code === 'missing_input') ? ['lowering' as const] : []), 'hub'), expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...lowered.problems, ...missing].map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, ...addresses, disclosure: also(notChecked(...(lowered.problems.some((row) => row.code === 'missing_input') ? ['lowering' as const] : []), 'hub')), expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...lowered.problems, ...missing].map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
+    if (lowered.left_out) open = [...(open === null ? [] : [open]), leftOutText(lowered.left_out)].join(' ');
     expanded = { value: lowered.value, expansions: expanded.expansions };
   }
 
@@ -502,6 +536,9 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     cleanupChecked = cfg.valid && cfg.contract!.cleanup !== undefined && catalog !== undefined && catalog.root === run.root && run.command_policy !== undefined && structureOk && authorityChecked;
     if (cfg.valid && checked.ok && catalog !== undefined) again = readAgainNote(checked.slots, repeatedInTree(cfg.contract!, cfg.profile!, checked.slots, catalog, run.command_policy).keys());
     if (cfg.valid && checked.ok) advice = [...adviceForRun(checked.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...advice];
+    const recomposed = isRecord(frozenItem) ? recompositionRecordOf(frozenItem, late ?? null) : null, scopes = isRecord(recomposed) ? (isRecord(recomposed.record) ? recomposed.record : recomposed).execution_parts : undefined;
+    const byClient = cfg.valid && checked.ok && Array.isArray(scopes) && !cfg.profile!.execution_contexts?.length ? clientOnlyActions(cfg.contract!, cfg.profile!, checked.slots.steps, scopes) : [];
+    if (byClient.length) alone = ` No line of this plan is sent inside the partition, and no call on a device names ${byClient.join(', ')}.`;
   }
   advice = [...turned, ...adviceOnRepeats(expandedRecord, priorRejections), ...advice];
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
@@ -530,9 +567,9 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       cleanup_checked: state.cleanupChecked,
       structure_ok: state.structureOk,
       authority_checked: state.authorityChecked,
-      disclosure: state.coverage !== undefined
+      disclosure: also(state.coverage !== undefined
         ? `Checked slot structure and local Hub checks (${ranNames.join(', ') || 'none'}) against the frozen run; deferred to Hub: ${[...notRun].map(([why, checks]) => `${checks.join(', ')} (${why})`).join('; ') || 'none'}${claimQuotes > 0 ? `; ${claimQuotes} top-level claim quote(s) are checked by Hub on submission` : ''}.`
-        : 'Structure checked only; frozen run authority not checked — pass --run <downloaded run dir> to run local Hub checks.',
+        : 'Structure checked only; frozen run authority not checked — pass --run <downloaded run dir> to run local Hub checks.') + (problems.length ? '' : alone),
       counts: slots === null ? null : { blocks: slots.blocks.length, steps: slots.steps.length, expects: slots.expects.length, cleanup_steps: cleanupSteps, replacements: slots.replacements.length },
       ...(advice.length > 0 ? { advice } : {}),
       ...(turned.length > 0 ? { turned_networks: turned } : {}),
@@ -543,19 +580,44 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     return made;
   }
 }
-/**
- * What a plan looks for in the output of a read-only device command, or expects to be absent from it, tried on what the devices printed for that command in the earlier runs of the compile. The runs are
- * read only for a plan that has such an assertion or cell.
- */
-async function triedOnPast(res: PlanCheckResult, key: string, root: string, directory: string, run: unknown, catalog: LockedTree, objects?: Readonly<Record<string, unknown>>): Promise<Pick<PlanCheckResult, 'past_outputs' | 'absent_seen'>> {
-  const plan = plansRead.get(res), cfg = plan && frozenConfig(run, objects), policy = policyOf(isRecord(run) ? run.command_policy : undefined);
-  if (!plan || !cfg?.valid || !policy || !isRecord(run)) return {};
+/** What says where a command stands in the tree of a run, and the earlier runs of its compile, which are read when they are first asked for. Null where the run does not say which commands only read. */
+function beforeNow(key: string, root: string, directory: string, run: unknown, catalog: LockedTree): { places: Places; runs: () => Promise<PastRun[]> } | null {
+  const policy = policyOf(isRecord(run) ? run.command_policy : undefined);
+  if (!policy) return null;
   const knowledge: BriefKnowledge = { root: catalog.root, nodes: new Map([...catalog.nodes.values()].map((node) => [canonicalPath(node.path), node as BriefNode])), lines: new Map() };
   const places = { of: (command: string) => commandPath(knowledge, command), reads: (place: string) => policy.read_only.some((prefix) => place === prefix || place.startsWith(`${prefix}/`)) };
-  const asked = askedOf(plan.slots, cfg.contract, cfg.profile, places), item = (Array.isArray(run.items) ? run.items : []).find((row) => isRecord(row) && row.id === res.item);
-  if (!(res.ok && (asked.texts.length || asked.cells.length)) && !asked.absent.length) return {};
-  const runs = await pastRunsIn({ root, run: directory, key, knowledge, places }), own = isRecord(item) && isRecord(item.fields) ? String(item.fields.autoid) : undefined, facts = res.ok ? outputTrial(asked, runs, own, plan.named) : [], seen = absencesSeen(asked, runs, own);
-  return { ...(facts.length ? { past_outputs: facts } : {}), ...(seen.length ? { absent_seen: seen } : {}) };
+  return { places, runs: () => pastRunsIn({ root, run: directory, key, knowledge, places }) };
+}
+/**
+ * What a plan looks for in the output of a read-only device command, or expects to be absent from it, tried on what the devices printed for that command in the earlier runs of the compile, and which of its commands they refused each time. The runs are
+ * read only for a plan that has such an assertion or cell, or that is accepted and sends a command.
+ */
+async function triedOnPast(res: PlanCheckResult, key: string, root: string, directory: string, run: unknown, catalog: LockedTree, objects?: Readonly<Record<string, unknown>>): Promise<Pick<PlanCheckResult, 'past_outputs' | 'refused_before' | 'refused_places' | 'absent_seen'>> {
+  const plan = plansRead.get(res), cfg = plan && frozenConfig(run, objects), before = beforeNow(key, root, directory, run, catalog);
+  if (!plan || !cfg?.valid || !before || !isRecord(run)) return {};
+  const { places } = before, asked = askedOf(plan.slots, cfg.contract, cfg.profile, places), sent = res.ok ? sentAt(plan.slots, cfg.contract, cfg.profile, places.of) : [], item = (Array.isArray(run.items) ? run.items : []).find((row) => isRecord(row) && row.id === res.item);
+  if (!(res.ok && (asked.texts.length || asked.cells.length)) && !asked.absent.length && !sent.length) return {};
+  const runs = await before.runs(), own = isRecord(item) && isRecord(item.fields) ? String(item.fields.autoid) : undefined, facts = res.ok ? outputTrial(asked, runs, own, plan.named) : [], refused = refusedSoFar(sent, runs, own), told = refused.slice(0, toldOfThem(refused)), seen = absencesSeen(asked, runs, own);
+  return { ...(facts.length ? { past_outputs: facts } : {}), ...(refused.length ? { refused_before: withinRoom(refused) } : {}), ...(told.some((one) => one.each) ? { refused_places: told.flatMap((one) => (one.each ? [one.place] : [])) } : {}), ...(seen.length ? { absent_seen: seen } : {}) };
+}
+
+/** A fact of a finished plan, with the place in the locked tree that it is about. */
+export type { RefusedFact } from '../functions/refused-each-time.ts';
+/**
+ * For the pipeline: which commands of these finished plans the devices refused so far, and which of them each time, by the case (`own`), the tree and the runs read once for all of them. A plan that is not in the form in which it is sent is lowered first, and one that cannot
+ * be read has none.
+ */
+export async function refusedInPlans(input: { run: string; plans: ReadonlyArray<{ file: string; own: string }> }): Promise<Array<{ own: string; facts: RefusedFact[] }>> {
+  const { directory, file } = resolveRun(input.run), run = parsedPlanFile('run.json', await readFile(file.lexical)), root = resolveCwdRoots().canonical;
+  const [past, catalog, objects] = [await returnsDigest(root), await downloadedTree(directory.lexical, run), await loadRunObjects(directory.lexical, run)], cfg = frozenConfig(run, objects);
+  const before = past === null || catalog === undefined || CODE_DIGEST === null ? null : beforeNow(sha256(JSON.stringify([CODE_DIGEST, past])), root, directory.canonical, run, catalog);
+  if (!before || !cfg?.valid) return [];
+  const runs = await before.runs(), out: Array<{ own: string; facts: RefusedFact[] }> = [];
+  for (const { file: path, own } of input.plans) try {
+    const sent = await resolvePlanWithRunDir(expandValue(parsedPlanFile(basename(path), await readFile(path))).value, input.run, run as Record<string, unknown>), read = sent.ok ? readSlots(planDataOf(sent.value)) : null;
+    if (read?.ok) out.push({ own, facts: refusedSoFar(sentAt(read.slots, cfg.contract, cfg.profile, before.places.of), runs, own) });
+  } catch { /* The merge says what is wrong with it. */ }
+  return out;
 }
 
 const treeOf=keptWhileUnchanged<LockedTree|undefined>();
@@ -873,7 +935,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
         const cfg = frozenConfig(run, objects);
         if (cfg?.valid && catalog !== undefined && isRecord(run)) {
           try {
-            const exp = expandValue(parsed);
+            const exp = expandForRun(parsed, run, catalog, objects);
             let rec: Record<string, unknown> = isRecord(exp.value) ? exp.value : {};
             if (isPlanIr(rec)) {
               const items = Array.isArray(run.items) ? run.items : [];
@@ -904,7 +966,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     const reply: CachedCheckReply = res.ok
       ? { code: 0, stdout, stderr: '' }
       : { code: 1, stdout, stderr: formatProblemError('invalid_parameters', `${name} failed local checks`, res.problems, planNextStep(res.problems)) + '\n' };
-    if (cachePath !== null && cacheKey !== null && compared) await writePlanCache(cachePath, cacheKey, reply);
+    if (cachePath !== null && cacheKey !== null && compared && ![NO_PYTHON, NO_ANSWER].some((why) => res.disclosure?.includes(why))) await writePlanCache(cachePath, cacheKey, reply);
     return told(reply);
   } catch (error) {
     return { code: 1, stdout, stderr: englishCallError(error) + '\n' };
@@ -912,14 +974,14 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
 }
 
 /**
- * The answer as a writer reads it: what is wrong stands first. What is for the auditor is left out, and so is the list of the checks, whose names and results disclosure has too: it was half of an answer without a problem.
+ * The answer as a writer reads it: what is wrong stands first. What is for the auditor or for the pipeline is left out, and so is the list of the checks, whose names and results disclosure has too: it was half of an answer without a problem.
  * The counts of a draft are those of the plan as it is sent, with the steps that the program adds, and are left out too. A pointer has /steps/15 where `after` has 16, which is said where an answer names a step so: the two
  * cost eight writers and analysts of 3.42.1 21,500 characters of thinking.
  */
 export function forWriter(stdout: string): string {
   const said = JSON.parse(stdout) as PlanCheckResult & { mode?: string };
   if (said.mode !== 'plan') return stdout;
-  const { mode, ok, problems, counts, absent_seen: _forTheAuditor, read_again: _forTheAuditorToo, turned_networks: _inAdvice, hub_checks: _inDisclosure, ...rest } = said, at = /\/steps\/(\d+)/.exec(JSON.stringify([problems, rest]))?.[1];
+  const { mode, ok, problems, counts, absent_seen: _forTheAuditor, read_again: _forTheAuditorToo, turned_networks: _inAdvice, refused_places: _forThePipeline, hub_checks: _inDisclosure, ...rest } = said, at = /\/steps\/(\d+)/.exec(JSON.stringify([problems, rest]))?.[1];
   return JSON.stringify({ mode, ok, problems, ...(at === undefined ? {} : { places: `A pointer counts from 0 and \`after\` from 1: /steps/${at} is step ${Number(at) + 1}.` }), ...rest, ...(said.ir_lowered ? {} : { counts }) }) + '\n';
 }
 

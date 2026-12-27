@@ -7,7 +7,7 @@ import { listedEnglish, shownEnglish, listed, shownValue } from './refusal-form.
 import { runtimeMethod, type RuntimeContract } from './runtime-contract.ts';
 import type { PlanStep } from './slots.ts';
 import { isRecord } from './text.ts';
-import { isLegacyGlobalRoute, isLegacyRoute, isPartitionRoute, legacyGlobalGaps, legacyGlobalSelected, legacyPartitionGaps, legacyPartitionSelected, type VerifiedScope, type VerifiedContext } from './partition-route.ts';
+import { isLegacyGlobalRoute, isLegacyRoute, isPartitionRoute, isRouteParts, legacyGlobalGaps, legacyGlobalSelected, legacyKinds, legacyPartitionGaps, legacyPartitionSelected, legacyPartsGaps, type VerifiedScope, type VerifiedContext } from './partition-route.ts';
 import type { AuthorityGap } from './typed-authority.ts';
 import type { ReadExecution } from './workbook.ts';
 
@@ -48,6 +48,15 @@ export function unmatchedClaimDetail(record: unknown, sessions?: readonly Manage
       allowed,
     };
   }
+}
+
+/** Whether the environment has no call at all for a scope that the record gives: no managed session of it, and no method of the executor for its kind. No plan of the case can pass then, whatever its writer does. */
+export function scopeWithoutCall(record: unknown, contract: RuntimeContract, profile: RuntimeProfile): boolean {
+  if (!isRecord(record)) return false;
+  if (profile.execution_contexts?.length) return unmatchedClaimDetail(record, profile.execution_contexts) !== undefined;
+  const kinds = legacyKinds(contract, profile);
+  return (Array.isArray(record.execution_parts) ? record.execution_parts : [record.execution_context]).some(part =>
+    isRecord(part) && (part.segment !== null && !unnamedSegment(part.segment) || !actorFromPlan(part.identity) || !kinds.has(part.segment !== null)));
 }
 
 export function unmatchedClaim(record: unknown, sessions?: readonly ManagedSession[]): string | undefined {
@@ -152,6 +161,12 @@ export function requiredContext(authored: unknown, recomposition: unknown, sessi
   if (isRecord(record) && record.execution_parts !== undefined) {
     if (authored !== undefined || claim !== undefined || !Array.isArray(record.execution_parts)) return null;
     const parts: unknown[] = [];
+    // Without managed sessions each action goes the way that a case of one scope goes: by the methods that the executor has for the global session and for a partition.
+    if (sessions.length === 0 && options?.contract && options.profile) {
+      const routes = record.execution_parts.flatMap(part => (isRecord(part) && Object.keys(part).every(key => ['atom_id', 'segment', 'identity', 'depth', 'quote'].includes(key)) && contextName(part.quote) && Number.isSafeInteger(part.depth) && actorFromPlan(part.identity) &&
+        citesContext(options.path, { segment: part.segment as null, identity: part.identity, depth: Number(part.depth), quote: part.quote }) ? [{ atom_id: part.atom_id, segment: part.segment, identity: part.identity }] : []));
+      if (routes.length === record.execution_parts.length && isRouteParts(routes) && legacyKinds(options.contract, options.profile).size > 0) return routes;
+    }
     for (const part of record.execution_parts) {
       if (!isRecord(part) || !Number.isSafeInteger(part.depth) || Number(part.depth) < 0 || !contextName(part.quote)) return null;
       const selected = unnamedSegment(part.segment) || actorFromPlan(part.identity)
@@ -331,6 +346,7 @@ function responderMaterialSplitGaps(
 export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: VerifiedScope | null | undefined, options?: ExecutionContextGapOptions): AuthorityGap[] {
   if (isPartitionRoute(required)) return legacyPartitionGaps(options?.contract, profile, steps, options?.globalOnlyStepIndexes, options?.globalOnlyChangeIndexes);
   if (isLegacyGlobalRoute(required)) return legacyGlobalGaps(options?.contract, profile, steps, options?.sourceAtoms);
+  if (isRouteParts(required)) return legacyPartsGaps(options?.contract, profile, steps, required, options?.sourceAtoms, options?.globalOnlyStepIndexes, options?.globalOnlyChangeIndexes);
   const missing = (message: string, english: string): AuthorityGap[] => [{ document: 'profile', pointer: '/execution_contexts', message, english, verdict: 'inconc' }];
   const unbound = (index: number): AuthorityGap[] => [{ document: 'profile', pointer: '/steps/' + index, message: '这一步设备调用没有对应到作者原动作的执行身份', english: 'the device call is not bound to the execution identity of the original action', verdict: 'fail' }];
   const seatDeviceOf = (object: string): string | undefined => profile.seats.find(seat => seat.object === object)?.device;

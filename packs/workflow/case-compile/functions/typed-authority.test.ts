@@ -59,7 +59,7 @@ test('each value that does not fit its declared type is refused with the value r
     [type('string', { maxLength: 2 }), 'abc', '文字有 3 个字符，超出声明范围；看到："abc"；允许：不大于 2 个字符', 'the text has 3 character(s), which is outside the declared range (got "abc"; allowed: at most 2 characters)'],
     [type('string', { pattern: '^[a-z]+$' }), 'A', '不符合声明的文字形状；看到："A"；允许：文字，整段符合 ^[a-z]+$', 'the text does not have the declared form (got "A"; allowed: characters that match ^[a-z]+$)'],
     [type('string', { minLength: 1, maxLength: 4, pattern: '^[a-z]+$' }), 'A', '不符合声明的文字形状；看到："A"；允许：1 到 4 个字符，整段符合 ^[a-z]+$', 'the text does not have the declared form (got "A"; allowed: 1 to 4 characters that match ^[a-z]+$)'],
-    [type('hostname'), '192.0.2.1', 'hostname 不能代替已声明 IP 类型；看到："192.0.2.1"', 'the parameter is declared as a hostname, and the value is an IP address (got "192.0.2.1")'],
+    [type('hostname'), '192.0.2.1', '声明的类型是 hostname，值是 IP 地址；看到："192.0.2.1"', 'the parameter is declared as a hostname, and the value is an IP address (got "192.0.2.1")'],
     [type('hostname'), '-a', '不符合声明的 DNS 标签语法；看到："-a"', 'the value does not have the declared syntax of DNS labels (got "-a")'],
     [type('some-other-type'), 'x', '未实现该声明类型的完整检查', 'there is no complete check for values of the declared type'],
   ];

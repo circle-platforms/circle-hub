@@ -3,6 +3,7 @@
 //   - errored calls are written with error clearly marked
 //   - screen output format remains unchanged
 //   - successive calls append to existing file content
+import '../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';

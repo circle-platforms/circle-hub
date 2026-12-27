@@ -1,4 +1,5 @@
 // Checks of the docs package against the repository: see docs-rules.ts for what each rule means.
+import '../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
@@ -382,5 +383,24 @@ describe('no protected build names in repository text', () => {
 
   it('no tracked text has a protected build name', () => {
     assert.deepEqual(TRACKED_TEXT.flatMap(({ path, text }) => buildNameProblems(path, text)), []);
+  });
+});
+
+describe('the coverage page of the first milestone', () => {
+  const PAGE = 'docs/hub-r4-coverage.md';
+  const page = read(PAGE);
+
+  it('names only paths that exist', () => {
+    const paths = new Set([...page.matchAll(/\b((?:contracts|hub|packs|tests|scripts|tools|docs)\/[A-Za-z0-9_\-./]+(?:\.[a-zA-Z0-9]+)?)\b/g)].map((match) => match[1]!.replace(/[),;:]+$/, '')));
+    assert.ok(paths.size > 20, `expected at least 20 paths, found ${paths.size}`);
+    assert.deepEqual([...paths].filter((path) => !existsSync(join(ROOT, path))), []);
+  });
+
+  it('names only scenarios that have a test: a file of that number, or the test file the page names for it', () => {
+    const scenarios = new Set([...page.matchAll(/场景\s*(\d{2})/g)].map((match) => match[1]!));
+    assert.ok(scenarios.size >= 22, `expected at least 22 scenarios, found ${scenarios.size}`);
+    const merged = new Map([...page.matchAll(/^- 场景 (\d{2})：`([^`]+\.test\.ts)`/gm)].map((match) => [match[1]!, match[2]!]));
+    const files = readdirSync(join(ROOT, 'tests/acceptance')).filter((file) => file.endsWith('.test.ts'));
+    assert.deepEqual([...scenarios].filter((number) => !files.some((file) => file.startsWith(`${number}-`)) && !existsSync(join(ROOT, merged.get(number) ?? 'none'))), []);
   });
 });

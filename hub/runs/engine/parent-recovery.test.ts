@@ -1,4 +1,5 @@
 // Parent observations, never pack-authored data, drive bounded accepted-result recovery.
+import '../../testing/real-sandbox.ts';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import {syncBuiltinESMExports} from 'node:module';

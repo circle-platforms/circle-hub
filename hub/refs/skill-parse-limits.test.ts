@@ -1,3 +1,4 @@
+import '../testing/own-folder.ts';
 // The sandbox limits of skill parsing (PARSE_SANDBOX_LIMITS in skills.ts). A parse waits on purpose here, then runs the
 // real xml-format parser in the sandbox: a slower machine than the one a document was tried on must not refuse it.
 import assert from 'node:assert/strict';

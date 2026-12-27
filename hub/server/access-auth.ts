@@ -3,6 +3,7 @@ import type { TokenScope } from '../../contracts/generated/vocabulary.ts';
 import {
   callErrorCategory,
   formatCallError,
+  formatCallErrorEnglish,
   PROTOCOL_CODES,
   type ProtocolCode,
 } from '../../contracts/generated/protocol.ts';
@@ -48,6 +49,9 @@ export function sendBotJson(
   if (response.headersSent || response.writableEnded || response.destroyed) return;
   sendJson(response, status, body, headers);
 }
+
+/** The refusal of a console session where a model or a program calls: the tools, the components, the downloads of a run and of local tools. */
+export const CONSOLE_TOKEN_REFUSED = formatCallErrorEnglish(callErrorCategory('BOT_CLIENT_FORBIDDEN')!, 'The sign-in of the console is no access token', 'Send an access token');
 
 export const CONSOLE_SESSION_REFUSED = formatCallError(
   callErrorCategory('BOT_CLIENT_FORBIDDEN')!,

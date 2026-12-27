@@ -74,9 +74,33 @@ test('what shows that the function took effect is what a device or a test host p
   assert.match(String((await settle('INFO widget has been opened.'))[1]), /names no lines of a device output/);
 });
 
+// Matrix row 761 (2026-12-26): the traceback of a client, from the session of its host, was the answer of the device, and the same from the log was what showed the function at work.
+test('what failed shows no function at work: neither the output that a finding gives as actual nor one that a failed check read, whole or in part, in whichever file; what stands elsewhere does', async () => {
+  const error = ['Traceback (most recent call last):', '  File "ask.py", line 9, in <module>', 'ConnectionError'], ask = 'python3 <internal-path> run 1-33cf3446 90 ask.py w1';
+  const log = ['#######   step2: 打开', '192.0.2.70 - sends command in enable: show widget log', '#### Success Num 1: successed to find opened in : ', 'show widget log', 'widget w1 opened', 'DUT#', '#######   step4: 访问', `host1 executes command: ${ask}`, '#### Fail Num 1: fail to find ANSWER in: ', ...error, '[脚本以退出码 1 结束]', '################# The failed check point num:   1   ####', '#### Fail Num 1: fail to find: ANSWER'].map((line) => `2026-12-26 08:00:02 ${line}`).join('\n');
+  const host = [ask, ...error, '[ask.py exit 1, call 1-33cf3446]', 'host1# '].join('\n'), here = { ...base, deviceTexts: [log, host], packet: buildFailurePacket({ pack: 'case-compile@0', autoid: AUTOID, round: 1, verificationRun: 'run_x', job: 'j', verdict: 'fail', log: { file: 'returns-1/j/log.txt', text: log }, sessions: [{ file: 'returns-1/j/host1.txt', text: host }], rejected: [], plan: null, commands: [], batch: null, rounds: [] }) };
+  const lines = (excerpt: string, from_line: number, to_line: number) => ({ excerpt, from_line, to_line }), settle = async (in_force: object, actual: object) => { const { given, left } = await settleNoteParts({ ...said, attribution: 'target_side', defect_candidate: { repro: '合成', expected: '打开成功', actual, in_force } }, here), found = given.defect_candidate as { expected: string; in_force: string | null }; assert.equal(found.expected, '打开成功', 'the finding stands'); return [found.in_force, ...left]; };
+  const [none, read] = ['is the output that it also gives as actual', 'is the output that a failed check read'].map((what) => [null, `defect_candidate.in_force: ${what}, and what failed does not show the function at work`]);
+  for (const [what, in_force] of [['whole, with what the executor says of the script', lines('log', 10, 13)], ['a part of it', lines('log', 12, 12)], ['from the same file', lines('host1', 2, 4)]] as const) assert.deepEqual(await settle(in_force, lines('host1', 1, 5)), none, what);
+  assert.deepEqual([await settle(lines('log', 10, 11), lines('log', 12, 12)), await settle(lines('host1', 2, 3), lines('log', 12, 12))], [read, read], 'other lines of the output that the failed check read');
+  assert.deepEqual(await settle(lines('log', 5, 5), lines('host1', 1, 5)), ['2026-12-26 08:00:02 widget w1 opened']);
+});
+
+test('what a failed check read is known for it in the session too, also where the log came back without that place, and a line of another answer there is not', async () => {
+  const session = ['DUT#show widget', 'w1  age 12', 'w1  down', 'DUT#show version', '9.9', 'DUT#'].join('\r\n'), log = ['(90000 characters before this line are left out)', '', '2026-12-26 08:00:02 ################# The failed check point num:   1   ####', '2026-12-26 08:00:02 #### Fail Num 1: fail to find: w1  up'].join('\n');
+  const settled = async (in_force: object, replies: Array<{ n: number; file: string; from_line: number; to_line: number }>) => { const packet = buildFailurePacket({ pack: 'case-compile@0', autoid: AUTOID, round: 1, verificationRun: 'run_x', job: 'j', verdict: 'fail', log: { file: 'returns-1/j/log.txt', text: log }, sessions: [{ file: 'returns-1/j/dut0.txt', text: session }], replies, rejected: [], plan: null, commands: [], batch: null, rounds: [] }); return ((await settleNoteParts({ ...said, attribution: 'target_side', defect_candidate: { repro: '合成', expected: '打开成功', actual: { excerpt: 'dut0', from_line: 3, to_line: 3 }, in_force } }, { ...base, deviceTexts: [session], packet })).given.defect_candidate as { in_force: string | null }).in_force; };
+  const line = (at: number) => ({ excerpt: 'dut0', from_line: at, to_line: at }), read = [{ n: 1, file: 'returns-1/j/dut0.txt', from_line: 2, to_line: 3 }];
+  assert.deepEqual([await settled(line(2), read), await settled(line(5), read), await settled(line(2), [])], [null, '9.9', 'w1  age 12'], 'a packet that does not say where that reply stands has the log alone');
+});
+
 test('a claim against the device takes the answer by its lines; what does not hold is left out and the conclusion stays', async () => {
   const claim = { repro: '执行 widget open', expected: '打开成功（原句）', actual: { excerpt: 'log', from_line: 2, to_line: 2 } };
   assert.deepEqual((await settleNoteParts({ ...said, defect_candidate: claim }, base)).given.defect_candidate, { repro: claim.repro, expected: '打开成功', actual: '% Unknown command: widget open' });
+  // A cell with several expected results that is quoted whole: which of them failed is not known here, so none of them is left out.
+  const cell = { ...base, authored: { all: [...LINES.all, '关闭以后，记录里有地址'], expected: ['1.打开成功\n', '2.关闭以后，记录里有地址\n', '3.可以再次打开'] } }, kept = async (expected: string) => ((await settleNoteParts({ ...said, defect_candidate: { ...claim, expected } }, cell)).given.defect_candidate as { expected: string }).expected;
+  assert.equal(await kept('1.打开成功\n2.关闭以后，记录里有地址\n3.可以再次打开'), '1.打开成功\n2.关闭以后，记录里有地址\n3.可以再次打开');
+  assert.equal(await kept('2.关闭以后，记录里有地址 / 3.可以再次打开（两句）'), '2.关闭以后，记录里有地址\n3.可以再次打开');
+  assert.equal(await kept('3.可以再次打开'), '3.可以再次打开', 'and of one sentence that one');
   const outside = await settleNoteParts({ ...said, evidence: { excerpt: 'log', from_line: 2, to_line: 2 }, defect_candidate: { ...claim, actual: { excerpt: 'log', from_line: 9, to_line: 9 } } }, base);
   assert.deepEqual([outside.given, outside.left.length], [{ ...said, evidence: '% Unknown command: widget open' }, 1]);
   const both = await settleNoteParts({ ...said, defect_candidate: claim, author_conflict: { author: LINES.all[1], manual, reference: REF } }, base);

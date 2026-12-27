@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import type { RunSummary } from '../../contracts/src/run.ts';
 import { actionsOf } from '../../hub/runs/engine/store.ts';
+import { forModel } from '../../hub/server/for-model.ts';
 import type { ValidationResult } from '../../contracts/src/validation.ts';
 import { DELIVERY_DISPOSITION } from '../../contracts/generated/vocabulary.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
@@ -44,9 +45,8 @@ describe('scenario 1: a normal review', () => {
   test('list_task_packs shows exactly assigned workflows and installed or bundled generic skills, never a product or system pack', async () => {
     const listed = await client.call('list_task_packs', {});
     assert.equal(listed.isError, false);
-    // The format skills the test Hub installs, the bundled ones, and the two that case-compile depends on: publishing a
-    // workflow installs the generic skills it depends on (decision 204).
-    const skillIds=['case-fidelity','failure-attribution','html-format','hub-doc','hub-observability','mindmap-format','workbook-format','write-agent-messages','xml-format'];
+    // The format skills the test Hub installs and the bundled ones.
+    const skillIds=['html-format','hub-doc','hub-observability','mindmap-format','workbook-format','write-agent-messages','xml-format'];
     assert.deepEqual(listed.out.packs.map((p) => p.id).sort(), [...Object.values(WORKFLOW),...skillIds].sort());
     assert.deepEqual(listed.out.packs.filter(p=>p.kind==='workflow').map(p=>p.id).sort(),Object.values(WORKFLOW).sort());
     assert.deepEqual(listed.out.packs.filter(p=>p.kind==='skill').map(p=>[p.id,p.version,p.requirements.length]).sort(),await Promise.all(skillIds.map(async id=>[id,await repositorySkillVersion(id),0])));
@@ -93,7 +93,7 @@ describe('scenario 1: a normal review', () => {
     assert.equal(run.unversioned_root,undefined);
     assert.equal(scopeBasis.statement.data?.root,null);
     assert.equal(scopeBasis.statement.data?.composition,null);
-    assert.equal(scopeBasis.statement.text,'这条产品线还没有不分版本的根；下一步：管理员同步这条产品线（circle-hub knowledge sync）');
+    assert.equal(scopeBasis.statement.text,'This product line has no unversioned root yet. Next: ask an administrator to sync this product line (circle-hub knowledge sync)');
     // Sources: the subject and explicitly declared story/bug; prose creates no search identities.
     const roles = run.sources.map((s) => [(s.external ?? '').split('@')[0].split(':').slice(0, 2).join(':'), s.role]);
     assert.deepEqual(roles.filter(([k]) => k === 'agile:mindmap'), [['agile:mindmap', 'subject']]);
@@ -210,30 +210,18 @@ describe('scenario 1: a normal review', () => {
     for (const item of run.items) assert.equal(staticLayer(result, item.id, 'findings').verdict, 'pass');
   });
 
-  test('the receipt text gives each original case a conclusion and keeps unknown judgments distinct from errors', () => {
-    const lines = receiptText.split('\n').filter(line => line.startsWith('测试用例 '));
-    assert.equal(lines.length, run.items.length);
-    for (const [index, item] of run.items.entries()) {
-      const id = item.fields.autoid;
-      const name = `测试用例 ${typeof id === 'string' || typeof id === 'number' ? `${id} ` : ''}${item.label}`;
-      const line = lines[index];
-      assert.ok(line.startsWith(name + '：'), line);
-      const rest = line.slice(name.length + 1);
-      if (rest.slice(0, rest.indexOf('；状态')).includes('下一步')) {
-        assert.match(rest, /；状态.+；原因[^；]+(?:；.+)?；决定者[^；]+$/, line);
-        assert.doesNotMatch(rest, /；原因[^；]+；下一步/, 'a next step the line already states is not said again');
-      } else {
-        assert.match(rest, /；原因[^；]+；下一步.+；决定者[^；]+$/, line);
-      }
-      if (line.includes('；判断错误；')) {
-        assert.match(line, /；状态已确认；判断错误；/);
-      } else {
-        assert.match(line, /；状态未知；/);
-        assert.doesNotMatch(line, /；判断正确；|；判断错误；/);
-      }
+  test('the receipt text gives each original case one line, with the requirements that failed apart from those without a conclusion', () => {
+    const [lead, ...lines] = receiptText.split('\n');
+    assert.match(lead!, new RegExp(`^Checked\\. ${run.items.length} items: `));
+    for (const item of run.items) {
+      const own = lines.filter((line) => line.startsWith(`Item ${item.id} `) || line.startsWith(`Item ${item.id}, case `));
+      assert.equal(own.length, 1, item.id);
+      const line = own[0]!;
+      assert.ok(line.includes(`“${item.label}”`), line);
+      const { verdict } = staticLayer(result, item.id, 'catalog');
+      assert.equal(/Requirement catalog: (?:failed|satisfied, with a finding that does not block)\./.test(line), verdict === 'fail', line);
+      assert.equal(line.includes('Requirement catalog: no conclusion'), verdict === 'inconc' || verdict === 'error', line);
     }
-    assert.ok(receiptText.startsWith('检查已完成。\n'), receiptText.slice(0, 200));
-    assert.doesNotMatch(receiptText, /回执：|分区：|本层不适用|静态：|动态：|rec:|src:/);
   });
 
   test('real effects: stored records, call log lines, and console HTML page', async () => {
@@ -247,7 +235,7 @@ describe('scenario 1: a normal review', () => {
     const resultRecords = await bed.hub.records.store.find({ key: 'runs.result.run', value: run.run });
     assert.equal(resultRecords.items.length, 1, 'validation result is stored in records package');
     assert.equal(resultRecords.items[0].schema, 'validation@1');
-    assert.deepEqual(resultRecords.items[0].body, result);
+    assert.deepEqual(forModel(resultRecords.items[0].body), result, 'the answer is the stored result with its sentences in English');
 
     const submissionRecords = await bed.hub.records.store.find({ key: 'runs.submission.run', value: run.run });
     assert.equal(submissionRecords.items.length, 1, 'submission record is stored');
@@ -270,6 +258,12 @@ describe('scenario 1: a normal review', () => {
     assert.ok(page.body.includes(run.run), 'console page mentions the run id');
     assert.ok(page.body.includes('已交付'), 'console page contains delivered partition group');
     assert.ok(page.body.includes(String(run.items.length)), 'console page shows delivered count');
+    assert.ok(page.body.includes(run.root!.slice(0, 16)), 'console page shows the locked root');
+
+    // 4. The root the run has locked can be read on the knowledge pages.
+    const tree = await consoleClient.get(`/console/knowledge/tree?root=${run.root}&path=/`);
+    assert.equal(tree.status, 200);
+    assert.ok(tree.body.includes(run.root!.slice(0, 16)));
   });
 });
 

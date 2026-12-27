@@ -12,12 +12,11 @@
 //   - the automation environment component, which the Hub hosts itself: it is found at <hub url>/components/automation-platform/mcp (the
 //     Hub's discovery document, GET /.well-known/knowledge-sync, lists it) and every member calls it with his own Hub token. The scene
 //     starts no component, no store and no server of its own, and it keeps no clock: the component tells time by the Hub.
-//   - the verification programs: for each environment of this file that is to be verified on (OWN_ENVIRONMENT and FREE_ENVIRONMENT) an
-//     administrator registered a program beforehand. A program is the executor definition of the story's world (its credential, its
-//     documents, its probes) made disabled and without devices, at an address of its own. The addresses are further listeners of the same
-//     stand-in, so whatever reaches any of them is counted in one place. One program serves one environment, which is why each of the two
-//     has its own. Every other environment of this file names an address nobody registered; the Hub registers it and says plainly that
-//     on-device verification is not possible yet.
+//   - the verification program: for the environment of this file that is to be verified on (FREE_ENVIRONMENT) an administrator registered
+//     a program beforehand. A program is the executor definition of the story's world (its credential, its documents, its probes) made
+//     disabled and without devices, at an address of its own. The address is a further listener of the same stand-in, so whatever reaches
+//     it is counted in the same place. Every other environment of this file names an address nobody registered; the Hub registers it and
+//     says plainly that on-device verification is not possible yet.
 //   - the members, with the two compile workflows (recompose, case-compile) assigned and nothing else: not the booking workflow
 //     (test-bed), no executor, no resource, no test environment. Taking an environment through the component is a run of the booking
 //     workflow with the member as the runner, and he need not have the workflow assigned. plainPerson (which the acceptance scenario 65
@@ -44,8 +43,9 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { sharedValidator } from '../../../hub/testing/shared-validator.ts';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { BED, COMPILE_SKIP, MANIFEST_DOC, autoids, closeCompileBed, mindmapOf, openCompileBed, standardCases, type CaseSpec, type CompileBed, type CompileDocuments, type Job, type McpClient, type TestUser, type Verification } from './compile.ts';
+import { COMPILE_SKIP, MANIFEST_DOC, autoids, closeCompileBed, mindmapOf, openCompileBed, standardCases, type CaseSpec, type CompileBed, type CompileDocuments, type Job, type McpClient, type TestUser, type Verification } from './compile.ts';
 import { hostedEndpoint } from './hosted-component.ts';
 
 export { COMPILE_SKIP as JOINED_SKIP, autoids, standardCases, type CaseSpec, type Job, type TestUser, type Verification };
@@ -59,7 +59,7 @@ interface ComponentSession {
 }
 
 async function connectComponent(url: string, token: string): Promise<ComponentSession> {
-  const client = new Client({ name: 'synthetic-circle', version: '0.0.0' });
+  const client = new Client({ name: 'synthetic-circle', version: '0.0.0' }, sharedValidator);
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: 'Bearer ' + token } } }));
   return { call: (name, args = {}) => client.callTool({ name, arguments: args }), close: () => client.close() };
 }
@@ -147,12 +147,8 @@ export interface Member {
 
 // ---------------------------------------------------------------- the scene
 
-/** The environment of the member of the first story of this file: an administrator registered a verification program for it before he came. */
-export const OWN_ENVIRONMENT = 'story-bed-own';
-/** The free environment of the story of the shared environments: an administrator registered a verification program for it too. */
+/** The environment a colleague registers and shares: an administrator registered a verification program for it before. Every other environment of this file has none. */
 export const FREE_ENVIRONMENT = 'story-bed-free';
-/** The environments an administrator registered a verification program for; every other environment of this file has none. */
-const VERIFIED_ON = [OWN_ENVIRONMENT, FREE_ENVIRONMENT] as const;
 /** What the registration of an environment names when no administrator registered a program for it: an address of the documentation range nobody listens at. */
 const NOBODYS_ADDRESS = 'http://192.0.2.200:8443/mcp';
 
@@ -160,8 +156,6 @@ export interface Joined {
   readonly bed: CompileBed;
   /** A new member with the compile workflows (recompose and case-compile) assigned and nothing else: not the booking workflow, no executor, no resource. */
   person(label: string): Promise<Member>;
-  /** A member of the step-12 world (the one an administrator assigned the executor to) as the component knows him. */
-  adopt(user: TestUser): Member;
   /**
    * What a member's Circle writes down when it onboards the environment of this name: the devices of the step-12 environment (the ones the
    * stand-in of the verification program knows), and the address of the verification program (addressOf) the environment is to be verified by.
@@ -171,8 +165,6 @@ export interface Joined {
   provide(member: Member, bed: string, options?: { duts?: number; build?: string; shareWith?: Member[] }): Promise<Inventory>;
   /** The Hub's own table of who holds the devices of an environment: what the administrator's lease list shows. */
   holders(prefix: string): Promise<Array<{ key: string; owner: string; holder: string; run: string }>>;
-  /** What the Hub shows this member of the devices he holds: the leases in the answer of his own list of workflows (list_task_packs). */
-  holdings(member: Member | TestUser): Promise<Array<{ key: string; run: string; mine: boolean }>>;
   /**
    * The verification program an environment names in its registration: where the program an administrator registered for it listens
    * (a listener of the stand-in of the story's verification program), or an address nobody registered.
@@ -213,21 +205,17 @@ export function plainPerson(bed: CompileBed, label: string): Promise<TestUser> {
 }
 
 /**
- * What an administrator did before the member came: registered the verification program of each environment that is to be verified on.
+ * What an administrator did before the member came: registered the verification program of the environment that is to be verified on.
  * A program is an executor definition (the one of the story's world: its credential, its documents, its probes) that is disabled and has
- * no devices, at an address of its own: one more listener of the same stand-in. The address of each program, by environment.
+ * no devices, at an address of its own: one more listener of the same stand-in. The address of the program.
  */
-async function registerPrograms(bed: CompileBed): Promise<Map<string, string>> {
+async function registerProgram(bed: CompileBed): Promise<string> {
   const registry = bed.world.hub.hub.dispatch!.registry;
   const world = await registry.readSource(bed.executor);
   if (world === null) throw new Error('the executor of the story\'s world is not registered: there is no program to register more of');
-  const addresses = new Map<string, string>();
-  for (const environment of VERIFIED_ON) {
-    const endpoint = await bed.anotherGatewayAddress();
-    await registry.add(bed.admin.principal, { ...world.source, enabled: false, resources: [], manifest_sha256: null, target: 'story-program-' + environment, endpoint }, undefined, '合成故事：管理员在成员到来之前登记的验证程序');
-    addresses.set(environment, endpoint);
-  }
-  return addresses;
+  const endpoint = await bed.anotherGatewayAddress();
+  await registry.add(bed.admin.principal, { ...world.source, enabled: false, resources: [], manifest_sha256: null, target: 'story-program-' + FREE_ENVIRONMENT, endpoint }, undefined, '合成故事：管理员在成员到来之前登记的验证程序');
+  return endpoint;
 }
 
 async function build(): Promise<Joined> {
@@ -235,7 +223,7 @@ async function build(): Promise<Joined> {
   const hub = bed.world.hub;
   // Where the Hub hosts the component, from its discovery document; a commit that does not host it fails here, saying so.
   const component = await hostedEndpoint(hub);
-  const programs = await registerPrograms(bed);
+  const program = await registerProgram(bed);
   const sessions: ComponentSession[] = [];
 
   const connect = (user: TestUser): (() => Promise<ComponentSession>) => {
@@ -263,11 +251,10 @@ async function build(): Promise<Joined> {
 
   const self: Joined = {
     bed,
-    adopt: memberOf,
     async person(label) {
       return memberOf(await personWith(bed, label, ['recompose', 'case-compile']));
     },
-    addressOf: (environment) => programs.get(environment) ?? NOBODYS_ADDRESS,
+    addressOf: (environment) => (environment === FREE_ENVIRONMENT ? program : NOBODYS_ADDRESS),
     inventory(id, options = {}) {
       // the devices of the step-12 environment, as the stand-in of the verification program knows them (it answers a probe of a seat by its place in
       // this list, and with these interface addresses): two load balancers, a router, a client, a server, a console, the load balancers cut to the number asked for
@@ -307,10 +294,6 @@ async function build(): Promise<Joined> {
         .map((line) => line.split('\t'))
         .filter((cols) => cols.length === 6 && (cols[0] ?? '').startsWith(prefix) && cols[2] !== '空闲')
         .map((cols) => ({ key: cols[0] ?? '', owner: cols[1] ?? '', holder: cols[2] ?? '', run: cols[3] ?? '' }));
-    },
-    async holdings(who) {
-      const user = 'user' in who && 'desk' in who ? who.user : (who as TestUser);
-      return (await heldBy(await bed.connect(user))).map((row) => ({ key: row.key, run: row.run, mine: row.mine }));
     },
     async close() {
       for (const session of sessions) await session.close().catch(() => undefined);
@@ -435,6 +418,3 @@ export function controlAttempt(bed: CompileBed): Promise<Attempt> {
   })();
   return controlled;
 }
-
-/** The environment of the step-12 world, and the member who is given it there. */
-export const CONTROL_BED = BED;

@@ -141,7 +141,7 @@ export function judgeCommand(command: SplitCommand, domains: Domains): DomainRes
   return outcomes.find(o => o.verdict === SUPPORT) ?? outcomes.find(o => o.verdict === UNKNOWN) ?? outcomes.find(o => o.category !== 'count') ?? result('count');
 }
 
-export interface LocatedDraft { item: string; draft: number; data: { title?: string; negative?: boolean; expects_refutation?: boolean; steps?: { command?: string }[]; expected?: { text?: string; quote?: { text?: string; reference?: string } }[] } }
+export interface LocatedDraft { item: string; draft: number; data: { id?: string; title?: string; negative?: boolean; expects_refutation?: boolean; steps?: { command?: string }[]; expected?: { text?: string; quote?: { text?: string; reference?: string } }[] } }
 export const object = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 export function locatedDrafts(submission: unknown): LocatedDraft[] {
   if (!object(submission) || !Array.isArray(submission.items)) return [];

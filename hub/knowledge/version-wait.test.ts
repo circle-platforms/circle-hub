@@ -623,10 +623,11 @@ test('a version the Hub holds is never told to wait: when the Hub is busy readin
   t.after(w.close);
   standardSite(w.external);
   // Reads pass until the test holds them.
-  let hold: Promise<void> | null = null;
+  const blocked = gated(w.external);
+  let hold = false;
   const external: ExternalReaderPort = {
     accepts: (id) => w.external.accepts(id),
-    read: async (id: string, ctx: ExternalReadContext): Promise<ExternalRead> => { if (hold !== null) await hold; return w.external.read(id, ctx); },
+    read: (id, ctx) => (hold ? blocked.external : w.external).read(id, ctx),
   };
   const k = createKnowledge({
     ...TEST_KNOWLEDGE_READ_PORTS,
@@ -647,9 +648,12 @@ test('a version the Hub holds is never told to wait: when the Hub is busy readin
   const root = first.root.root;
 
   // The source systems stop answering while the Hub reads another version of the product: readings of one product go one at a time.
-  let open!: () => void;
-  hold = new Promise<void>((resolve) => { open = resolve; });
-  const busy = await k.ensureVersionReady!(product, other, w.user);
+  // A timeout can see the first root while its reading is still finishing. A sync queues
+  // behind it, so that the gate below can be entered only by the other version.
+  await k.syncProduct(w.product, { by: w.admin, dryRun: true });
+  hold = true;
+  t.after(blocked.open);
+  const [busy] = await Promise.all([k.ensureVersionReady!(product, other, w.user), blocked.started]);
   assert.ok(busy.pending, 'the version the Hub does not hold is told to wait, as before');
 
   // A run of the version the Hub holds is behind that reading. Its wait runs out, and it goes on with the root there is.
@@ -661,8 +665,9 @@ test('a version the Hub holds is never told to wait: when the Hub is busy readin
   const third = await k.ensureVersionReady!(product, held, w.user);
   assert.equal(third.pending, undefined);
   assert.equal(third.root?.root, root);
+  assert.ok(second.reason && third.reason, 'each start that stopped waiting carries the reason for the administrator');
 
-  open();
+  blocked.open();
   let ended = await k.ensureVersionReady!(product, other, w.user);
   for (let asked = 0; ended.pending !== undefined && asked < 2000; asked++) ended = await k.ensureVersionReady!(product, other, w.user);
   assert.equal(ended.root, null, 'the other version does not exist, which the reading that was waited for says');

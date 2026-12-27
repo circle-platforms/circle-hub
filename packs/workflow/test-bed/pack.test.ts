@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 // The test-bed pack as files: pack.json lists exactly the pack's files, every declaration has its contract shape, the
 // samples cover the check in both polarities, and the staged pack passes the registry's validation and publish check
 // (offline; publish.test.ts publishes it for real).
@@ -24,7 +25,7 @@ describe('the pack files', () => {
   it('pack.json lists exactly the pack files with their digests (run pack-files.ts --write after a change)', async () => {
     assert.equal(text('pack.json'), manifestText(await computeManifest()));
     const manifest = PackManifest.parse(json('pack.json'));
-    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['test-bed', '1.5.2', 'workflow']);
+    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['test-bed', '1.5.3', 'workflow']);
     const files = await packFiles();
     assert.ok(files.includes('functions/project.ts') && files.includes('functions/check-bed.ts') && files.includes('samples/negative/acquire-mismatch.json') && files.includes('samples/negative/help-mismatch.json') && files.includes('samples/positive/help-support.json') && files.includes('samples/negative/read-mismatch.json') && files.includes('samples/positive/read-support.json') && files.includes('examples/start-run-read.json') && files.includes('examples/bed-topology.json'));
     assert.ok(!files.some((f) => f.endsWith('.test.ts') || f === 'functions/test-support.ts' || f === 'README.md' || f === 'pack-files.ts'));

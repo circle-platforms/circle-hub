@@ -4,7 +4,7 @@
 
 // ---------------------------------------------------------------- run engine (its own api.ts)
 export * from './engine/api.ts';
-export { findSubschema, renderExpected } from './engine/api.ts';
+export { findSubschema, renderShape } from './engine/api.ts';
 export {primaryRunResult,runPhase,runDisposition,runPendingCount,runStatistics} from './statistics.ts';
 
 // ---------------------------------------------------------------- pack registry (T01 T02 B04)
@@ -27,7 +27,7 @@ export { scanFunctions, SANDBOX_IMPORT_POLICY } from './packs/imports.ts';
 export type { FunctionEntry, ImportPolicy } from './packs/imports.ts';
 export { PackFileError } from './packs/load.ts';
 export type { TamperEvent } from './packs/extract.ts';
-export {sweepPackStages} from './packs/extract.ts';
+export {checkTreesOnce,sweepPackStages} from './packs/extract.ts';
 export { compareVersions, highestVersion, isCanonicalVersion, MAX_PACK_REF_LENGTH, packVersionKey, parsePackRef } from './packs/versions.ts';
 export { packChanges, type PackFileChange } from './packs/changes.ts';
 export type { PackRef } from './packs/versions.ts';
@@ -58,21 +58,6 @@ export type {
   ValidatedPack,
   WorkflowDeclarations,
 } from './packs/types.ts';
-
-// ---------------------------------------------------------------- test support (synthetic packs; never product content)
-export {
-  corruptByte,
-  editJson,
-  productPack,
-  signPack,
-  systemPack,
-  temporaryDirectory,
-  withFiles,
-  workflowPack,
-  writeManifest,
-  writePack,
-} from './packs/testing/builder.ts';
-export type { FileContent, PackDescription, WrittenManifest, WrittenPack } from './packs/testing/builder.ts';
 
 export {recheckEffectChecks} from './engine/recheck-effect.ts';
 export { packSchema } from './engine/slots.ts';

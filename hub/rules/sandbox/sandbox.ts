@@ -12,6 +12,7 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { extname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { addUsage, step } from '../../telemetry/usage.ts';
+import { batchInput, type BatchInput } from './batch-input.ts';
 import { SandboxError, isSandboxErrorCode, type SandboxErrorCode } from './errors.ts';
 import { BOOTSTRAP, declaredDependencies, isolatedCommand, osIsolationAvailable, osIsolationFailure, isolationFailureText } from './isolation.ts';
 import { ENTRY_EXTENSIONS } from './policy.ts';
@@ -53,6 +54,11 @@ export interface SandboxOptions {
   onAttempt?: (attempt: FunctionAttempt) => void;
   /** Read-only shared objects attached at request top level for batch calls instead of repeating per item. */
   objects?: Readonly<Record<string, unknown>>;
+  /**
+   * Batch calls only: a child that has used half its time, half of what it may answer or three quarters of its memory gives back what
+   * it has answered, at least one input and always the first ones; the caller hands the others to further children.
+   */
+  partial?: boolean;
 }
 
 export interface SandboxResult {
@@ -130,6 +136,14 @@ const UNOBSERVED_GRACE_MS = 1_000;
 const live = new Map<number, (code: SandboxErrorCode, detail: Record<string, unknown>) => void>();
 let exitHook = false;
 let stopEpoch = 0;
+
+/**
+ * For the tests alone, which keep the results of the calls of one test file for the others (hub/testing/sandbox-results.ts): a pack function is pure, so that a function of a published pack answers the same
+ * input with the same output. `about` is all the result follows from but the pack's own files, which the name of its directory stands for. Nothing in the Hub sets this.
+ */
+export type KeepCalls = (packDir: string, about: readonly (string | undefined)[], run: () => Promise<SandboxResult>) => Promise<SandboxResult>;
+let keptCalls: KeepCalls | undefined;
+export function keepCalls(keep: KeepCalls | undefined): void { keptCalls = keep; }
 
 /** Pids of the running children. */
 export function livePids(): number[] {
@@ -211,16 +225,23 @@ async function preparePack(target: PackFunctionTarget): Promise<PreparedPack> {
   return { dir, entry, exportName };
 }
 
-function serializeInput(input: unknown, limit: number): string {
+interface SerializedInput extends BatchInput {
+  bytes: number;
+}
+
+function serializeInput(input: unknown, limit: number, batch = false): SerializedInput {
   let text: string | undefined;
+  let parts: string | undefined;
   try {
-    text = JSON.stringify(input);
+    if (batch) ({ input: text, parts } = batchInput(input as readonly unknown[]));
+    else text = JSON.stringify(input);
   } catch {
     text = undefined;
   }
   if (text === undefined) throw new TypeError('包内函数的输入必须是 JSON 值');
-  if (Buffer.byteLength(text) > limit) throw new RangeError(`包内函数的输入超过 ${limit} 字节`);
-  return text;
+  const bytes = Buffer.byteLength(text) + (parts === undefined ? 0 : Buffer.byteLength(parts));
+  if (bytes > limit) throw new RangeError(`包内函数的输入超过 ${limit} 字节`);
+  return { input: text, parts, bytes };
 }
 
 interface Frame {
@@ -256,12 +277,12 @@ export async function callPackFunction(target: PackFunctionTarget, input: unknow
   return executePack(target, input, limits, options, false);
 }
 
-/** One pure module invocation per item inside one evaluation-scoped isolated process. */
+/** One pure module invocation per item inside one evaluation-scoped isolated process; with `partial`, of the first items it had the means for. */
 export async function callPackFunctionBatch(target: PackFunctionTarget, inputs: readonly unknown[], limits: Partial<SandboxLimits> = {}, options: SandboxOptions = {}): Promise<SandboxBatchItem[]> {
   if (!Array.isArray(inputs)) throw new TypeError('批量输入必须是数组');
   if (!inputs.length) return [];
   const batch = await executePack(target, inputs, limits, options, true);
-  if (!Array.isArray(batch.output) || batch.output.length !== inputs.length) throw new SandboxError('SANDBOX_VIOLATION', { reason: 'invalid_batch_frame' });
+  if (!Array.isArray(batch.output) || batch.output.length > inputs.length || batch.output.length < (options.partial ? 1 : inputs.length)) throw new SandboxError('SANDBOX_VIOLATION', { reason: 'invalid_batch_frame' });
   return batch.output.map((item: unknown): SandboxBatchItem => {
     if (item === null || typeof item !== 'object') throw new SandboxError('SANDBOX_VIOLATION', { reason: 'invalid_batch_item' });
     const row = item as Record<string, unknown>;
@@ -293,14 +314,15 @@ async function executePack(
       const started = performance.now();
       addUsage('sandbox.wait_ms', started - asked);
       try {
-        const objectsText = options.objects === undefined ? undefined : serializeInput(options.objects, lim.inputBytes);
-        const inputText = serializeInput(input, lim.inputBytes);
-        if (objectsText !== undefined && Buffer.byteLength(objectsText) + Buffer.byteLength(inputText) > lim.inputBytes) {
+        const objects = options.objects === undefined ? undefined : serializeInput(options.objects, lim.inputBytes);
+        const given = serializeInput(input, lim.inputBytes, batch);
+        if (objects !== undefined && objects.bytes + given.bytes > lim.inputBytes) {
           throw new RangeError(`包内函数的输入超过 ${lim.inputBytes} 字节`);
         }
         const pack = await preparePack(target);
         if (epoch !== stopEpoch) throw new SandboxError('SANDBOX_UNAVAILABLE', { reason: 'stopping' });
-        return await runChild(pack, inputText, lim, os, batch, objectsText);
+        const partial = batch && options.partial === true, run = (): Promise<SandboxResult> => runChild(pack, given, lim, os, batch, objects?.input, partial);
+        return await (keptCalls === undefined ? run() : keptCalls(pack.dir, [relative(pack.dir, pack.entry), pack.exportName, String(batch), String(partial), String(os), JSON.stringify(lim), given.input, given.parts, objects?.input], run));
       } finally {
         addUsage('sandbox.runs', 1);
         addUsage('sandbox.ms', performance.now() - started);
@@ -338,8 +360,8 @@ function spawnFailure(error: unknown): SandboxError {
   });
 }
 
-async function runChild(pack: PreparedPack, inputText: string, lim: SandboxLimits, os: boolean, batch: boolean, objectsText?: string): Promise<SandboxResult> {
-  if (!os || process.platform !== 'linux') return runChildWithProbe(pack, inputText, lim, os, batch, undefined, objectsText);
+async function runChild(pack: PreparedPack, given: BatchInput, lim: SandboxLimits, os: boolean, batch: boolean, objectsText: string | undefined, partial: boolean): Promise<SandboxResult> {
+  if (!os || process.platform !== 'linux') return runChildWithProbe(pack, given, lim, os, batch, undefined, objectsText, partial);
   let dir: string | undefined;
   const server = createServer(socket => socket.destroy());
   let listening = false;
@@ -350,7 +372,7 @@ async function runChild(pack: PreparedPack, inputText: string, lim: SandboxLimit
       server.once('error', reject);
       server.listen(join(dir!, 'probe.sock'), () => { listening = true; resolve(); });
     });
-    return await runChildWithProbe(pack, inputText, lim, os, batch, dir, objectsText);
+    return await runChildWithProbe(pack, given, lim, os, batch, dir, objectsText, partial);
   } catch (error) {
     if (error instanceof SandboxError) throw error;
     throw new SandboxError('SANDBOX_UNAVAILABLE', { reason: 'linux_isolation_selftest_unavailable' });
@@ -360,7 +382,7 @@ async function runChild(pack: PreparedPack, inputText: string, lim: SandboxLimit
   }
 }
 
-function runChildWithProbe(pack: PreparedPack, inputText: string, lim: SandboxLimits, os: boolean, batch: boolean, probeDir?: string, objectsText?: string): Promise<SandboxResult> {
+function runChildWithProbe(pack: PreparedPack, given: BatchInput, lim: SandboxLimits, os: boolean, batch: boolean, probeDir: string | undefined, objectsText: string | undefined, partial: boolean): Promise<SandboxResult> {
   const deps = declaredDependencies();
   const nonce = randomBytes(16).toString('hex');
   const dirUrl = (dir: string): string => `${pathToFileURL(dir).href}/`;
@@ -376,8 +398,9 @@ function runChildWithProbe(pack: PreparedPack, inputText: string, lim: SandboxLi
     dependencyDirs: deps.reads.map(dirUrl),
     outputBytes: lim.outputBytes,
     logBytes: lim.logBytes,
+    ...(partial ? { enough: { ms: lim.timeoutMs / 2, outputBytes: lim.outputBytes / 2, residentBytes: (lim.memoryMb + RESIDENT_HEADROOM_MB) * 1024 * 1024 * 0.75 } } : {}),
   });
-  const request = `${header.slice(0, -1)}${objectsText === undefined ? '' : `,"objects":${objectsText}`},"input":${inputText}}`;
+  const request = `${header.slice(0, -1)}${objectsText === undefined ? '' : `,"objects":${objectsText}`}${given.parts === undefined ? '' : `,"parts":${given.parts}`},"input":${given.input}}`;
   let command: ReturnType<typeof isolatedCommand>;
   try {
     command = isolatedCommand({

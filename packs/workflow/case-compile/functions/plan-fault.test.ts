@@ -1,4 +1,5 @@
 // What counts as a fault of a plan in the answer to the last question on it: the program finds the step by its name and the lines that show it, and everything else is an answer that names none.
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,8 +24,8 @@ const PLAN = { item: 'doc:1', slots: { plan: [{ data: { steps: [
 const OUTPUT = ['2026-12-25 08:00:00 #######   step3: ', '2026-12-25 08:00:00 192.0.2.70 - sends command in enable: show widget', '2026-12-25 08:00:01 rule r1   hits 0', '2026-12-25 08:00:01 state "down"'].join('\n');
 let made = 0;
 /** What is kept of an answer on this plan. */
-async function kept(answer: unknown, author: readonly string[] = [], shown = '') {
-  const c = { k: String(++made), plan: { index: '01' } }, plan = join(root, 'plan.json'); writeFileSync(plan, JSON.stringify(PLAN));
+async function kept(answer: unknown, author: readonly string[] = [], shown = '', sent: unknown = PLAN) {
+  const c = { k: String(++made), plan: { index: '01' } }, plan = join(root, 'plan.json'); writeFileSync(plan, JSON.stringify(sent));
   const run = { plan, work: 'what it sends', steps: stepsOf(parsePriorPlanSnapshot(PLAN, new Set(), 'the plan that ran')) } as Run, { work: _digest, ...fault } = await keepFault(c, answer, { runs: [run], outputs: [OUTPUT], author, shown }) as PlanFault;
   assert.deepEqual((await faultSaid(c, 'what it sends')), { work: _digest, ...fault }); assert.equal(await faultSaid(c, 'another plan'), undefined, 'an answer is about the plan it was given on');
   return fault;
@@ -51,6 +52,11 @@ test('a fault counts where its step has that name and one of its lines stands in
 test('the sentence for the user is kept where he can read it, and the next writer is given the fault as the cause of the run', async () => {
   const cause = async (root_cause: unknown, author: readonly string[] = []) => (await kept(said('1', ['rule r1 hits 0'], { root_cause }), author)).root_cause, unsaid = '自动化用例有错，没有改好。';
   assert.deepEqual([await cause('规则的条件写错了。'), await cause('The condition is wrong.'), await cause(''), await cause(undefined), await cause('脚本的条件写错了。'), await cause('脚本的条件写错了。', ['运行脚本，查看输出。'])], ['规则的条件写错了。', unsaid, unsaid, unsaid, unsaid, '脚本的条件写错了。']);
+  // Nor does an id that the writer gave a block say anything to him.
+  const blocks = structuredClone(PLAN) as any; blocks.slots.plan[0].data.blocks = [{ id: 'b_ask', kind: 'STEP', call: { object: 'dut0', method: 'cmd', args: ['show widget'], keywords: {} } }];
+  const told = async (sent: unknown) => (await kept(said('1', ['rule r1 hits 0'], { root_cause: 'b_ask 少写了端口。' }), [], '', sent)).root_cause;
+  assert.equal(await told(blocks), unsaid);
+  assert.equal(await told(PLAN), 'b_ask 少写了端口。');
   const { step, lines, why, root_cause } = await kept(said('1', ['rule r1 hits 0', 'state "down"']));
   assert.deepEqual(faultNote({ work: '', step: step!, lines: lines!, why: why!, root_cause: root_cause! }), { judged: 'A model that read this plan, its runs and the documents says that the plan is at fault, and names step 1: that step is wrong, or one is missing before it. The lines that it quotes: "rule r1 hits 0", "state \\"down\\"".', cause: 'The rule is not hit.', root_cause: '规则的条件写错了。', remedy: '-', evidence: 'rule r1 hits 0\nstate "down"', attribution: 'producer_error' });
   // He proposes nothing, and the program does not do it for him.

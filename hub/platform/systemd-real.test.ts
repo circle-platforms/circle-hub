@@ -1,4 +1,5 @@
 // The real user manager is exercised only by explicit opt-in on an isolated Linux test machine.
+import '../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {mkdtemp, rm} from 'node:fs/promises';

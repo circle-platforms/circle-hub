@@ -12,21 +12,7 @@ import type { CompositionRow, RootCatalog, TreeNodeBody } from '../../contracts/
 import type { Applicability } from '../../contracts/src/product.ts';
 import { TreePath } from '../../contracts/src/reference.ts';
 import { MAX_IMPACT_PATHS } from '../../contracts/src/views.ts';
-import type { EntryDiff, NodesPage, NodesQuery, NodeViews, RootDiff } from '../ports.ts';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-
-let feedingStructureText: string | null | undefined;
-/** The knowledge-structure@1 contract document this Hub serves on the root path; null when it cannot be read. */
-const FEEDING_STRUCTURE_TEXT: string | null = (() => {
-  if (feedingStructureText !== undefined) return feedingStructureText;
-  try {
-    feedingStructureText = readFileSync(fileURLToPath(new URL('../../contracts/generated/schemas/knowledge-structure.v1.schema.json', import.meta.url)), 'utf8');
-  } catch {
-    feedingStructureText = null;
-  }
-  return feedingStructureText;
-})();
+import type { EntryDiff, MissedPath, NodesPage, NodesQuery, NodeViews, PageRoom, RootDiff } from '../ports.ts';
 import {selectCatalog} from './catalog-selection.ts';
 import {emptyScopeNote} from './empty-scope.ts';
 import type { Principal } from '../records/api.ts';
@@ -194,16 +180,31 @@ export class TreeReading {
   // ------------------------------------------------------------ structure
 
   async nodeAt(root: string, segments: readonly string[]): Promise<{ digest: string; node: TreeNodeBody } | null> {
+    const at = await this.#locate(root, segments);
+    return typeof at === 'string' ? null : at;
+  }
+
+  /** The node at a path, or the first level of the path that the tree does not have. */
+  async #locate(root: string, segments: readonly string[]): Promise<{ digest: string; node: TreeNodeBody } | string> {
     let digest = root;
     let node = await this.#context.store.node(digest);
-    for (const segment of segments) {
-      if (node === null) return null;
-      const child = node.children.find((c) => c.name === segment);
-      if (child === undefined) return null;
+    for (const [at, segment] of segments.entries()) {
+      const child = node?.children.find((c) => c.name === segment);
+      if (child === undefined) return pathOf(segments.slice(0, at + 1));
       digest = child.digest;
       node = await this.#context.store.node(digest);
     }
-    return node === null ? null : { digest, node };
+    return node === null ? pathOf(segments) : { digest, node };
+  }
+
+  /** The paths that a tree does not have. */
+  async missing(root: string, paths: readonly string[]): Promise<MissedPath[]> {
+    const missed: MissedPath[] = [];
+    for (const path of paths) {
+      const at = await this.#locate(root, nodeSegments(path));
+      if (typeof at === 'string') missed.push({ path, code: 'SOURCE_ABSENT', level: at });
+    }
+    return missed;
   }
 
   /** The composition of the newest production of a root. */
@@ -256,12 +257,11 @@ export class TreeReading {
    * the entry records. Sorted by kind, statement, digest.
    */
   async #entriesAt(rows: ReadonlyMap<string, ReadRow> | null, digests: readonly string[]): Promise<EntryAt[]> {
-    const found = await mapLimited(digests, 16, async (digest) => {
-      const content = await this.#contentOf(rows, digest);
-      return content === null ? null : { digest, content };
-    });
-    return found
-      .filter((e): e is EntryAt => e !== null)
+    const inRows = new Map<string, EntryContent>();
+    for (const digest of digests) { const held = rows?.get(digest)?.content; if (held !== undefined && entryDigest(held) === digest) inRows.set(digest, held); }
+    const stored = await this.#context.store.entries(digests.filter((digest) => !inRows.has(digest)));
+    return digests
+      .flatMap((digest) => { const content = inRows.get(digest) ?? stored.get(digest); return content === undefined ? [] : [{ digest, content }]; })
       .sort((a, b) => compareText(a.content.kind, b.content.kind) || compareText(a.content.statement, b.content.statement) || compareText(a.digest, b.digest));
   }
 
@@ -279,9 +279,11 @@ export class TreeReading {
    * before anything of the request is read; at most MAX_NODE_PATHS distinct paths are examined (the rest are named in the
    * coverage note). A page ends at `pageNodes` nodes or once about `pageBytes` of statements, data and child lists are on
    * it; a node whose entries do not fit is split over pages by an entry offset in the cursor. A cursor is bound to its query
-   * and must point inside the walk; coverage is complete only on the last page.
+   * and must point inside the walk; coverage is complete only on the last page. Every page names the paths that the tree does
+   * not have. `room` is what is left of a page that holds more than this read, and `placed` gives a path of the tree as the reader
+   * knows it, for the notes.
    */
-  async getNodes(query: NodesQuery, reader: Principal, budget?:number): Promise<NodesPage | null> {
+  async getNodes(query: NodesQuery, reader: Principal, room: Partial<PageRoom> = {}, placed: (path: string) => string = (path) => path): Promise<NodesPage | null> {
     const root = query.root;
     if (typeof root !== 'string' || !SHA256.test(root)) return null;
     if (query.composition!=null&&!SHA256.test(query.composition))return null;
@@ -326,10 +328,10 @@ export class TreeReading {
       if(offset!==0||entryOffset!==0)throw new KnowledgeError('空根没有后续页；从首页重读',{code:'REFERENCE_UNRESOLVED',detail:{path:'/cursor'}});
       return {nodes:[],next:null,coverage:{complete:true,examined:0,total:0,note:emptyScopeNote(composition.body.empty_scope)!}};
     }
-    const { pageNodes } = this.#context.limits;
-    const pageBytes = budget ?? this.#context.limits.pageBytes;
+    const pageNodes = room.nodes ?? this.#context.limits.pageNodes;
+    const pageBytes = room.bytes ?? this.#context.limits.pageBytes;
 
-    const missing: string[] = [];
+    const missed = await this.missing(root, paths.map((path) => path.text));
     // Each node is emitted when it is first reached; the levels still to go when it was reached, at most.
     const reached = new Map<string, number>();
     const page: NodeViews = [];
@@ -383,7 +385,7 @@ export class TreeReading {
           walk.bytes += size;
           page.push(this.#nodeView(root, segments, digest, node, rows, entries.slice(start, taken),composition));
           if (taken < entries.length) {
-            walk.split = `节点 ${path} 的条目分在几页里：这一页给出第 ${start + 1} 到第 ${taken} 个（共 ${entries.length} 个），其余在下一页`;
+            walk.split = `节点 ${placed(path)} 的条目分在几页里：这一页给出第 ${start + 1} 到第 ${taken} 个（共 ${entries.length} 个），其余在下一页`;
             walk.next = { o: walk.position, e: taken };
             return false;
           }
@@ -407,17 +409,12 @@ export class TreeReading {
     };
     for (const path of paths) {
       const found = await this.nodeAt(root, path.segments);
-      if (found === null) {
-        missing.push(path.text);
-        continue;
-      }
-      if (!(await visit(path.segments, found.digest, found.node, depth))) break;
+      if (found !== null && !(await visit(path.segments, found.digest, found.node, depth))) break;
     }
     // A cursor that points past the walk (or into a node without such an entry) was not made by this query.
     if (walk.invalid || (walk.next === null && (offset > 0 || entryOffset > 0) && offset >= walk.position)) return badCursor('位置已经超出本次读取范围');
     const notes: string[] = [];
     if (walk.split !== null) notes.push(walk.split);
-    if (missing.length > 0) notes.push(`这些路径在这个根里不存在：${cutText(missing.join('、'), 1000)}`);
     if (skippedCount > 0) notes.push(`一次最多读 ${MAX_NODE_PATHS} 个路径，其余 ${skippedCount} 个没有读：${skipped.join('、')}${skippedCount > skipped.length ? '…' : ''}`);
     let relationRoom=Math.max(0,pageBytes-walk.bytes);
     let relationNoteShown=false;
@@ -433,12 +430,6 @@ export class TreeReading {
       }
     }
     for(const message of await relations?.pageNotes?.()??[])if(!notes.includes(message))notes.push(message);
-    // The root path of a page that starts there carries the feeding structure contract (kb-feeding): the one shape the
-    // model may feed against, shipped beside seedlings and served from this Hub's generated contracts, never hand-written.
-    if (page.length > 0 && page[0].path === '/') {
-      const structure = FEEDING_STRUCTURE_TEXT;
-      if (structure !== null && query.depth >= 1) page[0].feeding_structure = structure;
-    }
     const note = notes.length === 0 ? undefined : notes.join('；');
     const cursor = walk.next === null ? null : encodeCursor({ ...walk.next, q: queryKey, ...(cursorComposition?{c:cursorComposition}:{}) });
     const examined = walk.position;
@@ -447,8 +438,9 @@ export class TreeReading {
       next: cursor,
       coverage:
         cursor === null
-          ? { complete: missing.length === 0 && skippedCount === 0, examined, total: examined, ...(note ? { note } : {}) }
+          ? { complete: missed.length === 0 && skippedCount === 0, examined, total: examined, ...(note ? { note } : {}) }
           : { complete: false, examined, ...(note ? { note } : {}) },
+      ...(missed.length > 0 ? { missed } : {}),
     };
   }
 

@@ -1,14 +1,14 @@
 {
   "schema": "pack@1",
   "id": "plumb",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "kind": "skill",
   "title": "Plumb 判断客户端",
   "description": "在客户端查 Plumb 推理网关的模型与就绪状态、唤醒后端或提交判别题时使用；工具受 TLS 与主机锁定约束，另有供工作流内嵌的客户端模块，不代 Hub 调用模型。",
   "embeds": [
     {
       "pack": "run-tools",
-      "version": "1.0.8",
+      "version": "1.0.9",
       "module": "http-resilience"
     }
   ],
@@ -77,6 +77,11 @@
       "path": "skill.json",
       "sha256": "ccfa1f855aac91d47fc1afd27893b94fb78b0ec29310eeade779551bb41dadca",
       "size": 295
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "ff7e222fa63deb4fa74725282f8382369debb31a66d7b8f74fea2c7567a8a46c",
+      "size": 580
     },
     {
       "path": "tools/plumb.cli.json",

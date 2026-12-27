@@ -8,6 +8,7 @@ import { canonicalJson } from '../refs/api.ts';
 import { toolText } from './text.ts';
 
 const reference='rec:'+'a'.repeat(64);
+const NO_CHECK=/^Item doc-1:n9 “未改动的用例”: accepted\. Requirement catalog: no conclusion \(no check\)\.$/m;
 function legacy(){
   const value=structuredClone(accepted) as any;
   for(const items of Object.values(value.partitions) as any[][])for(const item of items)for(const requirement of item.requirements)for(const layer of requirement.layers){delete layer.exit;delete layer.missing;}
@@ -17,16 +18,16 @@ function legacy(){
 }
 function render(ref:string,value:unknown,cursor?:string){
   const answer=GetNodesOutput.parse({call_result:'ok',errors:[],content:{reference:ref,read_tier:'model_readable',readable:true,text:canonicalJson(value)},trace:TRACE});
-  return toolText('get_nodes',answer,{paging:true,itemLabel:'原始用例',...(cursor?{cursor}:{})});
+  return toolText('get_nodes',answer,cursor?{cursor}:{});
 }
 
 test('historical results retain each original case conclusion and its unknown state',()=>{
   const value=legacy();const original=canonicalJson(value);
   const text=render(reference,value);
-  assert.match(text,/^原始用例 端口越界：.*状态未确认；判断错误；原因编写模型的问题/m);
-  assert.match(text,/^原始用例 未改动的用例：还没有确认结论；状态未知；原因缺资料；下一步用户检查资料后重新交给 Hub 检查；决定者程序$/m);
-  assert.match(text,/^原始用例 已废弃：.*状态未知；原因还没查清/m);
-  assert.doesNotMatch(text,/doc-1:n9|rec:|要求项（|问题与未知|出口未写|缺失事实未写/);
+  assert.match(text,/^Item doc-1:n7 “端口越界”: accepted\. .*Requirement findings: failed\. “期望结果没有写清楚判定条件” .*A model judged this\. Nobody has confirmed it\.$/m);
+  assert.match(text,NO_CHECK);
+  assert.match(text,/^Item doc-1:n8 “已废弃”: pending \(declared skip\)\./m);
+  assert.doesNotMatch(text,/rec:/);
   assert.equal(canonicalJson(value),original);
 });
 
@@ -35,18 +36,16 @@ for(const [suffix,select] of [
   ['#/partitions/accepted/1',(v:any)=>v.partitions.accepted[1]],
 ] as const)test('historical partition pointer keeps item layout '+suffix,()=>{
   const value=select(legacy());const text=render(reference+suffix,value);
-  assert.match(text,/^原始用例 未改动的用例：还没有确认结论；状态未知；原因缺资料；下一步用户检查资料后重新交给 Hub 检查；决定者程序$/m);
-  assert.doesNotMatch(text,/doc-1:n9|catalog|出口未写|缺失事实未写/);
+  assert.match(text,NO_CHECK);
 });
 
  test('a large historical result gives every original case conclusion without truncation',()=>{
   const value=legacy();const item=value.partitions.accepted[1];
   value.partitions.accepted=Array.from({length:500},(_,i)=>({...structuredClone(item),item:'legacy:'+i,label:'合成历史条目'+i+'很'.repeat(200)}));
   const text=render(reference,value);
-  const lines=text.split('\n').filter(line=>line.startsWith('原始用例 合成历史条目'));
+  const lines=text.split('\n').filter(line=>line.startsWith('Item legacy:'));
   assert.equal(lines.length,500);
-  assert.ok(lines.every(line=>line.includes('状态未知；原因缺资料；下一步用户检查资料后重新交给 Hub 检查；决定者程序')));
-  assert.ok(lines[0].startsWith('原始用例 合成历史条目0很'));
-  assert.ok(lines[499].startsWith('原始用例 合成历史条目499很'));
-  assert.doesNotMatch(text,/legacy:|出口未写|缺失事实未写|下一页|个字符为限/);
+  assert.ok(lines.every(line=>line.includes('no conclusion (no check)')));
+  assert.ok(lines[0].startsWith(`Item legacy:0 “合成历史条目0${'很'.repeat(200)}”`));
+  assert.ok(lines[499].startsWith('Item legacy:499 “合成历史条目499很'));
 });

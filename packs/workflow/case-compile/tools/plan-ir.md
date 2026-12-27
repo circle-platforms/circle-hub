@@ -24,6 +24,7 @@ address_bindings: object — The addresses of the test environment that the plan
 cleanup_mode: "auto" | "none" | "manual" — Who writes the undo of the device commands. auto, also when it is left out: the program, at the end of the plan and in reverse order; what the executor clears by itself needs none, and for a command that the product gives no undo for it writes none: the plan gives that in manual_cleanup_blocks. The undo of on is off, and of off is on, where the tree has it with the arguments of the line, whatever the device had before; a plan whose last one takes back the one before gets none. manual: the same, and manual_cleanup_blocks gives the undo of a command for which check-plan.ts asks. none: the plan changes nothing that needs an undo
 manual_cleanup_blocks: array — With cleanup_mode manual: the undo of a command whose undo has more than one form in the command tree, and of one for which the product gives none and that the executor does not clear, unless it takes back what the plan has set before. check-plan.ts names both, items:
   step_or_block_id*: string (non-empty) — The id of the step or block that is undone; a step without an id is step_<its number>. Entries with one id are sent one right behind the other, such as an undo that asks on the device and its answer
+  input_register: string (non-empty) — In a plan of blocks, the register holding the selected value used by the undo command
   call*: object — The call that undoes it:
     object*: string (non-empty)
     method*: string (non-empty)
@@ -46,7 +47,7 @@ steps: array — The calls of the plan in their order. A plan has steps with exp
   keywords*: same as plan-ir.manual_cleanup_blocks[].call.keywords
   description: string (non-empty) — One short Chinese sentence for the people who read the workbook: what this step does
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty) — The author's actions that this step carries out, by their ids, such as ["a1"]. Each action is named by at least one step
-  precondition_locator: Quote locator (see section below) — For a step that neither the author nor the recomposition asks for: the place in the manual that does
+  precondition_locator: Quote locator (see section below) — For a step that neither the author nor the recomposition asks for: the place in the manual or in a specification that does
   file: Host file (see section below) — Puts a text on a test host, with args []: only where the executor runs no scripts, or for a file that is no program
 execution_requirements: array (minItems 1) — Only where the task lists criteria that the executor measures on a managed call: {after: the number of the step, or of the block, which then has output; expectation: the reference of the expected result; criterion: its id}, one entry for every expected result. Such a plan has expects [] and no assertions, items:
   after*: integer (1..)
@@ -105,7 +106,7 @@ block_context: object — With blocks: how the blocks belong together:
   preconditions: array — [] where there is none. Otherwise {id, state: present, absent or unmet, for: the id of the block it holds for, established_by: ids of earlier blocks that show it, locator}; with unmet also missing and next_action, items:
     object; additional keys allowed:
       locator: Quote locator (see section below)
-  causal_links: array — One row for each block that configures the device: {from: its id, to: the id of an observation block at or after it (OBSERVE_ONLY counts), locator: the words of the manual that say the setting shows there}, items:
+  causal_links: array — One row for each block that configures the device: {from: its id, to: the id of an observation block at or after it (OBSERVE_ONLY counts), locator: the words of the manual or of a specification that say the setting shows there}, items:
     object; additional keys allowed:
       locator: same as plan-ir.block_context.preconditions[].locator
   responders: array — One row for each block that runs a shell command on a test host and returns its output (OBSERVE_ASSERT, OBSERVE_ONLY, CAPTURE, STEP with output): {output: the id of that block, kind, ref, locator}. kind fixture: an earlier step of this plan answers, or wrote the file that is read, and ref is its id; device: ref is the name of the device; bed_service: ref is the host of the registered service; undetermined: with missing and next_action. An observation on a device and a script run by the executor need none, items:
@@ -136,7 +137,7 @@ scripts: array (minItems 1, maxItems 16) — The Python programs of this case fo
 one of — Names a source; the program takes the words from it
   · variant 1: object:
     reference*: string (non-empty) — A reference of the task file or of a look-up (tree:... or src:...). Each hash in it may be cut to its first 12 characters
-    line_range: array (minItems 2, maxItems 2) of integer (1..) — [first, last]: lines of the text of the reference itself, from 1. Without line_range and span the whole text is quoted
+    line_range: array (minItems 2, maxItems 2) of integer (1..) — [first, last]: lines of the text of the reference itself, from 1; of a specification, those of its file. Without line_range and span the whole text is quoted
     span: array (minItems 2, maxItems 2) of integer (0..) — [start, end]: characters of the text, from 0, end not included
   · variant 2: object:
     atom_id*: string (non-empty) — The id of a sentence of the author, such as a2

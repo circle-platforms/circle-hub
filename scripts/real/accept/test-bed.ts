@@ -4,17 +4,18 @@
 //   beds: [{name:"bed-a",free:"idle",ownership:"你登记的"}],
 //   acquire: {bed:"bed-a",devices:["dut0"]}, release: true }
 // free is "idle", "held" (occupied with no expiry), or the exact earliest-free ISO timestamp.
-// Optional ownership is the search disclosure "你登记的" / "有主人" / "未登记". Owner identities and registration
-// prefixes (owner/prefix in the gold are refused) are not exposed by this conclusion: do not derive a bed/<name>/ prefix and call it independent proof.
+// Optional ownership is the registration of the bed: "你登记的" / "有主人" / "未登记". A member is not told who owns a bed, so
+// owner and prefix in the gold are refused.
 // Optional acquire.addresses lists expected addresses, as in the previous gold; no new address request is invented.
 // Three fixed negative probes exercise top-level hours, need.hours and action=extend separately. Each must return
-// the specific refusal and correction in its own error reply. Search/acquire/release are graded independently of
-// those expected errors, including their complete result pages. Release always names and descends from the booking,
+// the specific refusal and its correction in its own error reply. Search/acquire/release are graded independently of
+// those expected errors, including their stored results. Release always names and descends from the booking,
 // never the refused extend. No register/unregister or other ownership mutation is performed by this scenario.
-import {resultTexts,type LoggedTurn,type Scenario} from '../lib/accept.ts';
+import type {LoggedTurn,Scenario} from '../lib/accept.ts';
+import {readCalls,resultPieces,rowOf,rowsOf,shownIn,statementsOf,stringsOf,type Row,type Shown,type Started} from '../lib/answer.ts';
 import type {Check} from '../lib/report.ts';
 import type {Reply,Turn} from '../scripted-model.ts';
-import {parseNextCall,parseRecReference} from './case-location.ts';
+import {lengthBounded} from './checks.ts';
 
 export interface SearchBedGold {
   name:string;
@@ -29,26 +30,28 @@ export interface TestBedGold {
   acquire:AcquireGold;
   release:true;
 }
-export const IDLE_WORDING='Hub 记录里空闲（未排除本地操作）';
-export const earliestWording=(moment:string):string=>`Hub 记录里最早 ${moment} 空闲（未排除本地操作）`;
-export const MAX_PAGES=4;
-export function parseRunId(text:string):string|null{return /\b(run_[0-9a-z]{26})\b/.exec(text)?.[1]??null;}
-const CORRECTION='自动化测试环境预订不限时长，用完由运行释放';
-const UNLIMITED='不限时长，用完由运行释放';
-const HELD='Hub 记录里被占用，没有到期时刻（未排除本地操作）';
+// earliest_free is null both for a bed that is free and for one held without an end, and no other field tells them apart: only the summary of the item does.
+export const IDLE_WORDING='The Hub records show it as free (local operations are not excluded)';
+export const HELD_WORDING='The Hub records show it as in use, with no end time (local operations are not excluded)';
+const DURATION_REMOVED='test-bed.duration_removed';
 type Step='search'|'hours'|'need-hours'|'acquire'|'extend'|'release';
-interface Evidence {texts:string[];pages:string[];run:string|null;complete:boolean;refused:boolean}
-interface Machine {consume:(turn:Pick<Turn,'index'|'toolResults'>)=>Reply;evidence:Record<Step,Evidence>;failure:()=>string|null}
-const textOf=(turn:Pick<Turn,'toolResults'>)=>turn.toolResults.map(result=>result.text).join('\n');
-const errorOf=(turn:Pick<Turn,'toolResults'>)=>turn.toolResults.some(result=>result.isError)||turn.toolResults.some(result=>result.text.includes('出错：'));
-const refusalOf=(turn:Pick<Turn,'toolResults'>)=>turn.toolResults.length===1&&turn.toolResults.some(result=>result.isError&&result.text.includes('不再接受 hours 或 extend')&&result.text.includes(CORRECTION)&&parseRunId(result.text)===null);
+/** What the record of a run holds beside its answer: who registered the beds, and the leases a booking took. */
+const PART:Partial<Record<Step,string>>={search:'lease_registrations',acquire:'leases'};
+interface Evidence {started:Started|null;read:Shown|null;codes:string[];complete:boolean;refused:boolean}
+type Shot=Pick<Turn,'index'|'toolResults'>;
+interface Machine {consume:(turn:Shot)=>Reply;evidence:Record<Step,Evidence>;failure:()=>string|null}
+const codesOf=(shown:Shown)=>shown.answers.flatMap(answer=>rowsOf(answer?.errors).map(error=>String(error.code)));
+const refusalOf=(turn:Shot,shown:Shown)=>turn.toolResults.length===1&&turn.toolResults[0]!.isError&&shown.started===null
+  &&rowsOf(shown.answers[0]?.errors).some(error=>error.code===DURATION_REMOVED&&typeof error.fix==='string'&&error.fix!=='');
+const partOf=(step:Step,{started,read}:Evidence):Row[]=>rowsOf(read?.records.get(`${started?.record}#/${PART[step]}`));
+const itemOf=({started}:Evidence,id:string):Row=>rowOf(started?.items.find(item=>item.id===id));
 
 function machine(gold:TestBedGold):Machine {
-  const empty=():Evidence=>({texts:[],pages:[],run:null,complete:false,refused:false});
+  const empty=():Evidence=>({started:null,read:null,codes:[],complete:false,refused:false});
   const evidence:Record<Step,Evidence>={search:empty(),hours:empty(),'need-hours':empty(),acquire:empty(),extend:empty(),release:empty()};
-  let step:Step='search',paging=false,pagesRead=0,reference:string|null=null,booking:string|null=null,done=false,failure:string|null=null;
+  let step:Step='search',wanted:string[]=[],booking:string|null=null,done=false,failure:string|null=null;
   const start=(next:Step):Reply=>{
-    step=next;paging=false;pagesRead=0;reference=null;
+    step=next;wanted=[];
     const parameters:Record<string,unknown>=next==='search'?{action:'search',need:gold.need}
       :next==='hours'?{action:'search',need:gold.need,hours:2}
       :next==='need-hours'?{action:'search',need:{...gold.need,hours:2}}
@@ -68,27 +71,22 @@ function machine(gold:TestBedGold):Machine {
   return {evidence,failure:()=>failure,consume(turn){
     if(turn.index===0)return start('search');
     if(done)return finished();
-    const current=evidence[step],text=textOf(turn);current.texts.push(text);
+    const current=evidence[step],shown=shownIn([turn]);current.codes.push(...codesOf(shown));
     if(step==='hours'||step==='need-hours'||step==='extend'){
-      current.refused=refusalOf(turn);current.complete=current.refused;
+      current.refused=refusalOf(turn,shown);current.complete=current.refused;
       return current.refused?advance():stop(`${step} 未返回确定的旧入口拒绝原因和修正说明`);
     }
-    if(errorOf(turn))return stop(`${step} 工具调用失败`);
-    if(!paging){
-      current.run=parseRunId(text);
-      if(step==='acquire')booking=current.run;
-      const rec=parseRecReference(text);
-      if(current.run===null||rec===null)return stop(`${step} 缺少运行号或完整结果引用`);
-      reference=rec;paging=true;pagesRead=1;
-      return [{tool:'mcp__hub__get_nodes',input:{reference:rec}}];
+    if(turn.toolResults.some(result=>result.isError))return stop(`${step} 工具调用失败`);
+    if(wanted.length===0){
+      const {started}=shown;
+      if(step==='acquire')booking=started?.run??null;
+      if(started===null||started.result===null||started.record===null)return stop(`${step} 缺少运行号或完整结果引用`);
+      current.started=started;wanted=[...resultPieces(started),...(PART[step]===undefined?[]:[`${started.record}#/${PART[step]}`])];
+      return readCalls(wanted);
     }
-    current.pages.push(text);
-    const next=parseNextCall(text);
-    if(next!==null){
-      if(next.reference!==reference)return stop(`${step} 分页引用改变`);
-      if(pagesRead>=MAX_PAGES)return stop(`${step} 在 ${MAX_PAGES} 页内仍未读全`);
-      pagesRead++;return [{tool:'mcp__hub__get_nodes',input:next}];
-    }
+    // The pieces are read in one turn; the run that names them was shown in the turn before.
+    current.read={...shown,started:current.started};
+    if(!wanted.every(reference=>shown.records.has(reference)))return stop(`${step} 的结果没有读全`);
     current.complete=true;return advance();
   }};
 }
@@ -105,25 +103,30 @@ export default function scenario(gold:TestBedGold):Scenario {
       const replay=machine(gold);for(const turn of turns)replay.consume(turn);
       const e=replay.evidence,checks:Check[]=[];
       const add=(name:string,expected:string,actual:string,ok:boolean)=>checks.push({area,name,expected,actual:actual.slice(0,250),ok});
-      const runs=[e.search.run,e.acquire.run,e.release.run];
+      const passed=(step:Evidence,bed:string)=>step.read!==null&&statementsOf(step.read,'bed').some(claim=>claim.item===bed&&claim.verdict==='pass');
+      const runs=[e.search,e.acquire,e.release].map(result=>result.started?.run??null);
       add('搜索、预订和释放各有独立完整结果','3 个不同运行，均读完完整结果',runs.join('、'),runs.every(run=>run!==null)&&new Set(runs).size===3&&[e.search,e.acquire,e.release].every(result=>result.complete));
-      add('流程没有未处理错误或截断','没有未处理错误，分页读全',replay.failure()??'无',replay.failure()===null);
-      for(const step of ['hours','need-hours','extend'] as const)add(`旧入口 ${step} 返回确定修正`,CORRECTION,e[step].texts.join('\n'),e[step].refused);
-      const search=e.search.pages.join('\n').split('\n');
+      add('流程没有未处理错误或截断','没有未处理错误，结果读全',replay.failure()??'无',replay.failure()===null);
+      for(const step of ['hours','need-hours','extend'] as const)add(`旧入口 ${step} 返回确定修正`,`错误码 ${DURATION_REMOVED}，带下一步`,e[step].codes.join('、')||'没有错误码',e[step].refused);
       for(const bed of gold.beds){
-        const lines=search.filter(line=>line.includes(`自动化测试环境 ${bed.name}：`));
-        const wording=bed.free==='idle'?IDLE_WORDING:bed.free==='held'?HELD:earliestWording(bed.free);
-        add(`自动化测试环境 ${bed.name} 的空闲结论`,wording,lines.join('\n')||'没有这个自动化测试环境的结论',lines.some(line=>line.includes(wording)));
-        if(bed.ownership!==undefined)add(`自动化测试环境 ${bed.name} 的登记状态`,bed.ownership,lines.join('\n'),lines.some(line=>line.split('；').some(part=>part.trim()===bed.ownership)));
+        const item=itemOf(e.search,bed.name),fields=rowOf(item.fields),summary=String(item.summary??'没有这个自动化测试环境的结论');
+        const wording=bed.free==='idle'?IDLE_WORDING:bed.free==='held'?HELD_WORDING:null;
+        const free=wording===null?fields.earliest_free===bed.free:fields.earliest_free===null&&summary.startsWith(wording);
+        add(`自动化测试环境 ${bed.name} 的空闲结论`,wording??`最早 ${bed.free} 空闲`,wording===null?String(fields.earliest_free??'没有最早空闲时刻'):summary,free&&passed(e.search,bed.name));
+        if(bed.ownership!==undefined){
+          const registration=partOf('search',e.search).find(row=>row.prefix===`bed/${bed.name}/`),ownership=registration===undefined?'未登记':registration.mine===true?'你登记的':'有主人';
+          add(`自动化测试环境 ${bed.name} 的登记状态`,bed.ownership,e.search.complete?ownership:'没有读到登记表',e.search.complete&&ownership===bed.ownership);
+        }
       }
-      const acquired=e.acquire.pages.join('\n').split('\n').find(line=>line.includes(`预订 ${gold.acquire.bed}，`));
-      add('预订明确不限时长并由运行释放',UNLIMITED,acquired??'没有预订结论',acquired!==undefined&&acquired.includes(UNLIMITED)&&!/[0-9]+\s*小时/u.test(acquired));
-      const named=(line:string|undefined,label:string,name:string):boolean=>line?.split('，').some(part=>part.startsWith(label+' ')&&part.slice(label.length+1).split('、').some(value=>value.trim()===name))===true;
-      for(const name of gold.acquire.devices)add(`预订点名设备 ${name}`,name,acquired??'没有预订结论',named(acquired,'设备',name));
-      for(const name of gold.acquire.addresses??[])add(`预订点名地址 ${name}`,name,acquired??'没有预订结论',named(acquired,'地址',name));
-      const released=e.release.pages.join('\n').split('\n').find(line=>line.includes(`释放 ${gold.acquire.bed} 的预订 ${e.acquire.run}`));
-      add('释放点名原预订和全部设备',`释放 ${gold.acquire.bed} 的预订 ${e.acquire.run}，${gold.acquire.devices.join('、')}`,released??'没有原预订的释放结论',released!==undefined&&gold.acquire.devices.every(name=>named(released,'设备',name))&&(gold.acquire.addresses??[]).every(name=>named(released,'地址',name)));
-      const texts=resultTexts(turns);add('回答没有超过客户端能转交的长度','每个工具结果不超过 30000 个字符',`最长 ${Math.max(0,...texts.map(text=>text.length))} 个字符`,texts.every(text=>text.length<=30_000));
+      const acquired=rowOf(itemOf(e.acquire,gold.acquire.bed).fields),leases=partOf('acquire',e.acquire),keys=leases.flatMap(lease=>stringsOf(lease.keys));
+      const unlimited=leases.length>0&&leases.every(lease=>lease.until===null)&&stringsOf(acquired.keys).length>0&&stringsOf(acquired.keys).every(key=>keys.includes(key));
+      add('预订明确不限时长并由运行释放','每个预订的键都有租约，没有到期时刻',leases.length===0?'没有读到租约':leases.map(lease=>String(lease.until??'没有到期时刻')).join('、'),unlimited&&passed(e.acquire,gold.acquire.bed));
+      for(const name of gold.acquire.devices)add(`预订点名设备 ${name}`,name,stringsOf(acquired.devices).join('、')||'没有预订结论',stringsOf(acquired.devices).includes(name));
+      for(const name of gold.acquire.addresses??[])add(`预订点名地址 ${name}`,name,stringsOf(acquired.addresses).join('、')||'没有预订地址',stringsOf(acquired.addresses).includes(name));
+      const released=rowOf(itemOf(e.release,gold.acquire.bed).fields);
+      add('释放点名原预订和全部设备',`释放 ${gold.acquire.bed} 的预订 ${e.acquire.started?.run}，${gold.acquire.devices.join('、')}`,released.booking===undefined?'没有原预订的释放结论':`释放预订 ${released.booking}，${stringsOf(released.devices).join('、')}`,
+        released.booking!==undefined&&released.booking===e.acquire.started?.run&&gold.acquire.devices.every(name=>stringsOf(released.devices).includes(name))&&(gold.acquire.addresses??[]).every(name=>stringsOf(released.addresses).includes(name))&&passed(e.release,gold.acquire.bed));
+      checks.push(lengthBounded(area,turns));
       return checks;
     },
   };

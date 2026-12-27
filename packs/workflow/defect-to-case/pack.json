@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "defect-to-case",
-  "version": "1.6.30",
+  "version": "1.6.31",
   "kind": "workflow",
   "title": "缺陷转用例",
   "description": "从缺陷（现象、修复说明）起草回归测试用例，Hub 检查命令和参数合法性、预期结果引文依据、用例结构及重复用例",
@@ -207,6 +207,11 @@
       "size": 873
     },
     {
+      "path": "tables/english.json",
+      "sha256": "ebbae8cfc02d43749935666fdfac0ece84afcf8853ddafd2119af8958a52b357",
+      "size": 37005
+    },
+    {
       "path": "tables/expected-quote-identity.schema.json",
       "sha256": "4d44ebbf967e38b9ad5f35e3615d6f53396c00dd41defd5007e40dc95a7836b5",
       "size": 1461
@@ -228,8 +233,8 @@
     },
     {
       "path": "workflow.json",
-      "sha256": "5dc66b34d455fed05b19c4cc409f90bef686e823ac3d48f990f8c626360825fc",
-      "size": 2098
+      "sha256": "df88e85017c6cfd22ffd34e123a8fa9fea128c9d34c59ed2c78754f01c61c5a5",
+      "size": 2115
     }
   ]
 }

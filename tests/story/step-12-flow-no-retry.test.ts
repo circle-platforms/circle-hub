@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
 import { stopWords, type StopKind } from '../../packs/workflow/case-compile/functions/stop-words.ts';
-import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
+import { COMPILE_SKIP, autoids, SPACED_PAGE, standardCases } from './support/compile.ts';
 import { bed, json } from './support/flow-bed.ts';
 import { runCompileFlow, type FlowRun } from './support/flow.ts';
 
@@ -34,8 +34,12 @@ test('S12 a refused record and a skipped plan end their own cases with what they
       [missingAudit]: 'missing_verdict',
       [changed]: 'changed_verdict',
     },
+    picks: [SPACED_PAGE.path.slice(1)],
   });
   assert.equal(run.result.status, 'done', JSON.stringify(run.result));
+  // The user named no specification: the workflow looked for one in the list that the Hub gives, and the one that was picked has nothing in common with this mind map.
+  const reply = String(run.result.reply);
+  assert.ok(reply.startsWith('这次编译没有带规格书。\n') && reply.includes('照标题挑到的《合成需求 90638 v1.2》和这份脑图的标题没有足够特别的相同的词'), reply);
   // A plan goes back to its writer when two auditors refuse it, the second without knowing of the first. It is written once more with the reasons of both and audited in the same way:
   // what they name is new to the writer, so this is no repeat of a failed task (decision 396). The second plan sent back ends the round for the case. In its third round the last plan goes to
   // the devices all the same, for an audit advises and refuses nothing (the owner, 2026-12-25): six plans, twelve audits. A plan its own check refuses goes to one more writer in the same way, who mends it here. An auditor that ends without its verdict has judged
@@ -76,7 +80,8 @@ test('S12 a refused record and a skipped plan end their own cases with what they
   }
   assert.deepEqual([plan, missingAudit, changed, ready].map(id => receipt.cases.find((one: { autoid: string }) => one.autoid === id)).map(row => [row.status, row.audit_advice]), [['accepted', undefined], ['accepted', undefined], ['accepted', rows[4].audit_advice], ['accepted', undefined]]);
   const report = readFileSync(join(deliveryOf(run), 'delivery_report.md'), 'utf8');
-  assert.ok(report.includes('\n## 审核提了意见、没有改掉的 1 条\n') && report.includes(`\n- ${changed} 合成健康检查 4：${rows[4].audit_advice}\n`), report);
+  assert.ok(report.includes('\n## 审核提了意见、没有改掉的 1 条\n') && report.includes(`\n- ${changed} 合成健康检查 4：${rows[4].audit_advice.split('：')[0]}\n`), report);
+  assert.ok(!report.includes('合成审计：'), 'the words of an auditor are for the writer; the report names the test steps');
   assert.ok(existsSync(join(deliveryOf(run), 'case.xlsx')));
 });
 
@@ -98,7 +103,7 @@ test('S12 自检后 Hub 发现计划引文不实：其余的先执行，这一�
   assert.ok(run.mergeRefusals[0]!.every(row => row.words.trim()));
   assert.deepEqual([again.stage, again.unwritten_rounds, again.device_rounds], ['ready', 1, undefined]);
   const tasks = join(run.folder, 'tasks', 'write'), told = readdirSync(tasks).filter(name => name.startsWith(again.k + '-')).map(name => readFileSync(join(tasks, name), 'utf8'));
-  assert.deepEqual([told.length, told.filter(text => /At the merge the Hub judged the plan wrong: plan: QUOTE_MISMATCH at \/items\/\d+\/slots\/plan\/0\/quotes\/\d+\/text/.test(text)).length], [2, 1], 'the second writer is told which check refused the plan, and where');
+  assert.deepEqual([told.length, told.filter(text => /At the merge the Hub judged the plan wrong: plan: \/items\/\d+\/slots\/plan\/0\/quotes\/\d+\/text: The quotation is not in the passage that it cites: “合成引文不在来源中”/.test(text)).length], [2, 1], 'the second writer is told which check refused the plan, and where');
   assert.ok(run.mergeRefusals[0]!.every(row => told.every(text => !text.includes(row.words))), 'the words of the Hub are for people');
   const plan = json(join(run.folder, 'cases', again.k, 'plan', again.plan.index + '.json'));
   assert.ok(!JSON.stringify(plan).includes('合成引文不在来源中'));

@@ -2,20 +2,19 @@
 // (1) every document's a and b copies; (2) the c copies (one per outermost case); (3) the d, e and f copies built
 // from phase (2)'s answers, written into the work directory and uploaded there. Every reply carries at most `batch`
 // hub_upload_file calls, one hub_start_run per batch of documents. Answers are matched without trusting order:
-// refused upload or start, or a summary that cannot be read in full, is recorded as unknown with its fixed reason
+// refused upload or start, or an item that does not judge every category, is recorded as unknown with its fixed reason
 // and never counts as agreement. A request after the start with no tool results (Circle compacting the
 // conversation) gets one line of text; nothing restarts or advances, and the compaction check fails.
 import { PROTOCOL_CODES } from '../../../contracts/generated/protocol.ts';
-import { labelOf } from '../../../contracts/generated/vocabulary.ts';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Turn } from '../scripted-model.ts';
 import { type Scenario } from '../lib/accept.ts';
+import { NO_FIELDS, partsOf, rowOf, rowsOf, shownIn, stringsOf, type Row } from '../lib/answer.ts';
 import type { Check, ReportSection } from '../lib/report.ts';
 import { caseCountOf, typeNamesInCase, expectedMissing, outerCaseKeysOf as outerCaseIdsOf, planCopies, premiseOf, type MindTree, type TemplateCategory, type SkipReason } from '../gold/gap-metamorphic.ts';
 import { readCategories } from '../gold/gap-metamorphic.ts';
-import { contentHeader } from './content-header.ts';
 
 const skipActions: Record<SkipReason['reason'],string> = {
   '前提不成立':'下一步换用保持用例边界且满足该变换前提的文档或类别后重新生成副本',
@@ -30,111 +29,21 @@ export interface GapCircleGold {
   batch: number;
 }
 
-const MACHINE_MARKER = '\n供模型引用\n';
-const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
-
-function machineAnswer(result: string): Record<string, unknown> | null {
-  let text = result;
-  if (text.trimStart().startsWith('"')) {
-    try { const value: unknown = JSON.parse(text); if (typeof value !== 'string') return null; text = value; } catch { return null; }
-  }
-  const at = text.lastIndexOf(MACHINE_MARKER);
-  if (at < 0) return null;
-  try { const value: unknown = JSON.parse(text.slice(at + MACHINE_MARKER.length)); return object(value) ? value : null; } catch { return null; }
-}
-
-/** One item row: "<item> | <label> | 位置 <path> | <summary>" — the summary holds no ' | ', a title may. */
-export function parseItemLine(line: string): { item: string; summary: string } | null {
-  const parts = line.replace(/^- /, '').split(' | ');
-  if (parts.length < 2) return null;
-  const item = parts[0] ?? '';
-  if (!/^upload-[0-9a-f]{12}$/.test(item)) return null;
-  const rest = parts.slice(1);
-  if (rest.length > 0 && (rest[rest.length - 1] ?? '').startsWith('位置 ')) rest.pop();
-  const summary = rest.pop();
-  return summary === undefined ? null : { item, summary };
-}
-
-/** The case count and the missing category ids of an item summary ('（只列编号）' and the covered form included). */
-export function parseSummary(summary: string, categories: readonly TemplateCategory[]): { caseCount: number | null; missing: Set<string>; valid: boolean } {
-  const missing = new Set<string>(); const count = /用例 (\d+) 个/.exec(summary);
-  const list = /缺 (\d+) 个模板类别[^：]*：([^；]+)/.exec(summary.replace('（只列编号）', ''));
-  const known = new Set(categories.map(category => category.id)); let valid = false;
-  if (list) {
-    const tokens = list[2]!.split('、').map(token => /^[^（]+（([^）]+)）$/.exec(token.trim())?.[1] ?? token.trim());
-    tokens.forEach(id => { if (known.has(id)) missing.add(id); });
-    valid = tokens.every(id => known.has(id)) && tokens.length === Number(list[1]) && missing.size === Number(list[1]);
-  } else {
-    const covered = /([0-9]+) 个模板类别都已覆盖/.exec(summary);
-    valid = covered !== null && Number(covered[1]) === categories.length;
-  }
-  const caseCount = count ? Number(count[1]) : null;
-  return { caseCount, missing, valid: valid && caseCount !== null && Number.isSafeInteger(caseCount) && !summary.includes('…（共') };
-}
-
-/** The reference a clipped summary names for the full text (hub/server/text.ts writes it at the clip). A summary
- * that shows the clipped, id-only form but no readable '全文 <引用>' is a format this script does not recognize:
- * that is an error to fix here and now, not an unknown. */
-export class SummaryReadRefusal extends Error {
-  readonly reason = 'summary_reference_missing' as const;
-  constructor(){super('摘要已截断但认不出全文引用；下一步重读该运行记录的条目摘要，补全文引用格式后重新读取');this.name='SummaryReadRefusal';}
-}
-
-export function truncationReference(summary: string): string | null {
-  const at = /全文 (rec:[0-9a-f]{64}#\/items\/[0-9]+)(?=）)/.exec(summary);
-  if (at !== null) return at[1]!;
-  if (/…（共 [0-9]+ 个字符/.test(summary)) {
-    throw new SummaryReadRefusal();
-  }
-  return null;
-}
-
-/** The summary out of a hub_get_nodes answer ('内容 <引用>：<text>'; the answer may arrive JSON-encoded). */
-export function summaryOfGetNodes(result: string, expectedReference?: string): string | null {
-  return readSummary(result, expectedReference).summary;
-}
-
-function readSummary(result: string, expectedReference?: string): { summary: string | null; missing: string } {
-  const refuse = (missing: string) => ({ summary: null, missing });
-  const answer = machineAnswer(result);
-  if (answer === null && result.includes(MACHINE_MARKER)) return refuse('缺少可解析的完整机器答复');
-  if (answer !== null) {
-    const content = object(answer.content) ? answer.content : null;
-    if (answer.call_result !== 'ok' || content === null) return refuse('缺少成功的摘要读取结果');
-    if (expectedReference !== undefined && content.reference !== expectedReference) return refuse('缺少所请求摘要引用的读取结果');
-    if (content.readable !== true || content.read_tier !== 'model_readable' || typeof content.text !== 'string') return refuse('缺少模型可读的摘要全文');
-    let summary = content.text;
-    if (summary.startsWith('"')) {
-      try { const value: unknown = JSON.parse(summary); if (typeof value !== 'string') return refuse('缺少可解析的摘要字符串'); summary = value; } catch { return refuse('缺少可解析的摘要字符串'); }
-    }
-    return summary.startsWith('用例 ') ? { summary, missing: '' } : refuse('缺少以用例计数开头的摘要全文');
-  }
-  const head = contentHeader(result);
-  if (!head) return refuse('缺少仅带已知客户端前言的 Hub 内容头');
-  if (expectedReference !== undefined && head.reference !== expectedReference) return refuse('缺少所请求摘要引用的读取结果');
-  if (head.tier !== labelOf('read_tier', 'model_readable')) return refuse('缺少模型可读的摘要全文');
-  const lines = head.lines;
-  const count = /^原文（([0-9]+) 个字符）：$/.exec(lines[1] ?? '');
-  if (count) {
-    const end = lines.findIndex((line, index) => index > 1 && line.startsWith('追踪 '));
-    if (end < 0) return refuse('缺少摘要全文结束的追踪标记');
-    const summary = lines.slice(2, end).join('\n');
-    if (!Number.isSafeInteger(Number(count[1])) || summary.length !== Number(count[1])) return refuse(`缺少与原文声明 ${count[1]} 个字符一致的完整摘要（实际 ${summary.length} 个字符）`);
-    return summary.startsWith('用例 ') ? { summary, missing: '' } : refuse('缺少以用例计数开头的摘要全文');
-  }
-  const candidates: string[] = [];
-  for (const line of lines.slice(1)) {
-    if (line.startsWith('追踪 ')) break;
-    if (line.startsWith('"')) { try { const value: unknown = JSON.parse(line); if (typeof value === 'string') candidates.push(value); } catch { return refuse('缺少可解析的摘要字符串'); } }
-    else if (line.startsWith('用例 ')) candidates.push(line);
-  }
-  return candidates.length === 1 ? { summary: candidates[0]!, missing: '' } : refuse('缺少唯一的摘要全文');
+/** What the item of a document says; `counts` is the same for two documents with the same cases in another order. */
+export interface Counted { caseCount: number; missing: Set<string>; counts: string }
+/** Null while an item does not judge every category: a case without a class, or a map that was not read whole, leaves them open. */
+export function countedOf(item: Row | undefined, categories: readonly TemplateCategory[]): Counted | null {
+  const { caseCount, categories: rows, missing: absent, classification_status, scope_complete, untagged, marked_only } = rowOf(item?.fields);
+  const judged = rowsOf(rows), missing = new Set(stringsOf(absent));
+  const whole = classification_status === 'classified' && scope_complete === true && judged.length === categories.length
+    && categories.every(({ id }) => judged.some((row) => row.id === id && row.present === !missing.has(id))) && [...missing].every((id) => categories.some((category) => category.id === id));
+  return whole && typeof caseCount === 'number' && Number.isSafeInteger(caseCount) ? { caseCount, missing, counts: JSON.stringify([caseCount, untagged, marked_only, judged.map(({ id, count }) => [id, count])]) } : null;
 }
 
 export const sha256Of = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 export const uploadIdOf = (sha: string): string => `upload-${sha.slice(0, 12)}`;
 export const srcOf = (result: string): string | null => {
-  const answer = machineAnswer(result);
+  const answer = partsOf(result).fields;
   return answer?.call_result === 'ok' && answer.acceptance === 'accepted' && typeof answer.reference === 'string' && /^src:[0-9a-f]{64}$/.test(answer.reference) && answer.reference === `src:${answer.sha256}` ? answer.reference : null;
 };
 
@@ -183,12 +92,9 @@ export default function scenario(gold: GapCircleGold): Scenario {
   const notDoneChecks = new Set<string>();
   const uploaded = new Map<string, string>(); // copy key -> sha
   const uploadVerdicts = new Map<string, boolean>();
-  const answerOf = new Map<string, { caseCount: number | null; missing: Set<string>; fullSummary: string }>();
+  const answerOf = new Map<string, Counted>();
   const unknown = new Map<string, string>(); // copy key -> fixed reason
-  const truncated = new Map<string, string>(); // copy key -> reference to read
   let compacted = false;
-  let fatal: { key: string; run: number; item: number } | null = null;
-  const halted = () => `核对停止：第 ${fatal!.run} 次运行，第 ${fatal!.item} 项摘要缺少可识别全文引用；下一步修复读取解析后重跑`;
 
   const plans = trees.map((tree, d) => planCopies(tree, `doc${d + 1}`, { categories, singleMisses: new Map() }));
   const singleCounts = plans.map((plan, document) => new Map(outerIds[document]!.map((key, at) => [key, caseCountOf(plan.c[at]!)])));
@@ -204,7 +110,7 @@ export default function scenario(gold: GapCircleGold): Scenario {
         list.push({ key: `b-${d}`, name: `d${d}-b.json`, tree: plan.b, kind: 'b', contains: outerIds[d]!.map((caseId) => ({ document: d, caseId })), premise: premiseOf(plan.b, outerIds[d]!, singleCounts[d]) });
       } else {
         const original = answerOf.get(`a-${d}`);
-        if (!original || unknown.has(`a-${d}`) || original.caseCount !== caseCountOf(trees[d]!)) { unknown.set(`phase2-${d}`, `第 ${d + 1} 份原件用例数未与独立计数核对一致；没有运行单用例副本；下一步重读原件条目摘要并核对独立计数，仍不一致交集成者修正后重跑第2段`); continue; }
+        if (!original || unknown.has(`a-${d}`) || original.caseCount !== caseCountOf(trees[d]!)) { unknown.set(`phase2-${d}`, `第 ${d + 1} 份原件用例数未与独立计数核对一致；没有运行单用例副本；下一步重读原件条目并核对独立计数，仍不一致交集成者修正后重跑第2段`); continue; }
         for (const [i, id] of outerIds[d]!.entries()) {
           list.push({ key: `c-${d}-${i}`, name: `d${d}-c${i}.json`, tree: plan.c[i]!, kind: 'c', contains: [{ document: d, caseId: id }], premise: premiseOf(plan.c[i]!, [id], singleCounts[d]) });
         }
@@ -275,37 +181,24 @@ export default function scenario(gold: GapCircleGold): Scenario {
   };
 
   const respond = (turn: Turn): Array<{ tool: string; input: Record<string, unknown> } | { text: string }> => {
-    if (fatal) return [{ text: halted() }];
     if (turn.toolResults.length === 0 && turn.index > 0) {
       compacted = true;
       return [{ text: '继续。' }];
     }
     // Absorb the results of the calls this driver made last (same order).
     if (openRun !== null) {
-      const answer = machineAnswer(turn.toolResults[0]?.text ?? '');
+      const { answers, started } = shownIn([turn]), answer = answers[0] ?? null;
       if (turn.toolResults.some((r) => r.isError) || answer?.call_result === 'error') {
-        const code = (Array.isArray(answer?.errors) ? answer.errors : []).filter(object).map(error => error.code).find(code => typeof code === 'string' && Object.hasOwn(PROTOCOL_CODES, code));
+        const code = rowsOf(answer?.errors).map(error => error.code).find(code => typeof code === 'string' && Object.hasOwn(PROTOCOL_CODES, code));
         for (const { key } of openRun) unknown.set(key, `开始运行被拒${code ? `（${code}）` : ''}；下一步核对开始运行应答的错误码和运行回执，修正输入后重跑该批`);
       } else {
-        const items = new Map<string, string>();
-        const run = answer?.call_result === 'ok' && object(answer.run) ? answer.run : null;
-        for (const item of Array.isArray(run?.items) ? run.items : []) {
-          if (object(item) && typeof item.id === 'string' && /^upload-[0-9a-f]{12}$/.test(item.id) && typeof item.summary === 'string') items.set(item.id, item.summary);
-        }
-        if (items.size !== openRun.length) {
-          for (const { key } of openRun) unknown.set(key, '条目数与这一批的份数不符；下一步用 get_nodes 重读该运行记录的 items，核对完整条目后缩小 batch 重跑');
-        }
+        const items = new Map((started?.items ?? []).map(item => [String(item.id), item]));
         for (const { key, sha } of openRun) {
-          if (unknown.has(key)) continue;
-          const summary = items.get(uploadIdOf(sha));
-          if (summary === undefined) {
-            if (!unknown.has(key)) unknown.set(key, '条目数与这一批的份数不符；下一步用 get_nodes 重读该运行记录的 items，核对完整条目后缩小 batch 重跑');
-            continue;
-          }
-          let reference: string | null;
-          try { reference = truncationReference(summary); } catch (error) { if(!(error instanceof SummaryReadRefusal))throw error; unknown.set(key, error.message); if (!fatal) fatal = { key, run: runsOfPhase.reduce((a, b) => a + b, 0), item: openRun.findIndex(copy => copy.key === key) + 1 }; continue; }
-          if (reference !== null) truncated.set(key, reference);
-          else { const parsed = parseSummary(summary, categories); if (!parsed.valid) unknown.set(key, '缺少可解析的用例数或完整类别集合；下一步重读对应条目的完整 summary，并核对计数与类别集合格式'); else answerOf.set(key, { caseCount: parsed.caseCount, missing: parsed.missing, fullSummary: summary }); }
+          const counted = countedOf(items.get(uploadIdOf(sha)), categories);
+          if (answer === null) unknown.set(key, NO_FIELDS);
+          else if (items.size !== openRun.length || !items.has(uploadIdOf(sha))) unknown.set(key, '条目数与这一批的份数不符；下一步用 get_nodes 重读该运行记录的 items，核对完整条目后缩小 batch 重跑');
+          else if (counted === null) unknown.set(key, '条目没有给出用例数和全部类别的判断；下一步重读该条目的 fields，核对 caseCount、categories 和 missing');
+          else answerOf.set(key, counted);
         }
       }
       openRun = null;
@@ -322,31 +215,8 @@ export default function scenario(gold: GapCircleGold): Scenario {
       }
       lastUploaded = [];
     }
-    if (fatal) return [{ text: halted() }];
-    if (pendingGetNodes !== null && turn.toolResults.length > 0) {
-      const read = readSummary(turn.toolResults[0]?.text ?? '', pendingGetNodes.reference);
-      const full = read.summary;
-      if (turn.toolResults.some(result => result.isError) || full === null) unknown.set(pendingGetNodes.key, `${turn.toolResults.some(result => result.isError) ? '缺少成功的摘要读取结果' : read.missing}；下一步用已记录的引用 ${pendingGetNodes.reference} 调用 mcp__hub__get_nodes 重读，核对原文字符数与全文一致后重跑本场景`);
-      else {
-        const parsed = parseSummary(full, categories);
-        if (!parsed.valid) unknown.set(pendingGetNodes.key, '全文缺少可解析的用例数或完整类别集合；下一步重读已保存的全文引用并核对完整计数与类别集合，仍不符交集成者修正读取解析');
-        else answerOf.set(pendingGetNodes.key, { caseCount: parsed.caseCount, missing: parsed.missing, fullSummary: full });
-      }
-      pendingGetNodes = null;
-    }
-    const [truncatedKey, reference] = [...truncated.entries()][0] ?? [];
-    if (truncatedKey !== undefined && reference !== undefined) {
-      truncated.delete(truncatedKey);
-      {
-        pendingGetNodes = { key: truncatedKey, reference: reference.endsWith('/summary') ? reference : `${reference}/summary` };
-        // The clip names the full text's reference; the summary is read at that reference's /summary (a reference
-        // that already ends in /summary is used as it is).
-        const normalized = reference.endsWith('/summary') ? reference : `${reference}/summary`;
-        return [{ tool: 'mcp__hub__get_nodes', input: { reference: normalized } }];
-      }
-    }
     // Advance: upload the next batch, start the next run, or close the phase.
-    if (lastUploaded.length === 0 && openRun === null && pendingGetNodes === null) {
+    if (lastUploaded.length === 0 && openRun === null) {
       if (queue.length > 0) {
         const batchNow = queue.slice(0, gold.batch);
         queue = queue.slice(batchNow.length);
@@ -383,7 +253,6 @@ export default function scenario(gold: GapCircleGold): Scenario {
   };
   let phaseUploaded: string[] = [];
   let lastUploaded: Pending[] = [];
-  let pendingGetNodes: { key: string; reference: string } | null = null;
   let phaseRunsQueued = 0;
 
   let categoryScores: Array<{ key: string; expected: Set<string>; actual: Set<string> }> = [];
@@ -443,7 +312,7 @@ export default function scenario(gold: GapCircleGold): Scenario {
       put('上传字节', own, copy => uploadVerdicts.get(copy.key) === true, '上传引用等于写下字节的摘要', copy => `${digest(copy)} ${unknown.get(copy.key) ?? '上传摘要未核实；下一步重读上传应答并核对写入字节的摘要'}`);
       put('原件用例数', ofKind('a'), copy => !unknown.has(copy.key) && answerOf.get(copy.key)?.caseCount === copy.premise.expected, '用例数等于独立计数', copy => unknown.has(copy.key) ? `${digest(copy)} ${unknown.get(copy.key)}` : `${digest(copy)} 用例 ${answerOf.get(copy.key)?.caseCount ?? '缺结果'}/${copy.premise.expected}`);
       put('单用例副本用例数', ofKind('c'), copy => !unknown.has(copy.key) && answerOf.get(copy.key)?.caseCount === copy.premise.expected, '用例数等于该副本独立计数', copy => unknown.has(copy.key) ? `${digest(copy)} ${unknown.get(copy.key)}` : `${digest(copy)} 用例 ${answerOf.get(copy.key)?.caseCount ?? '缺结果'}/${copy.premise.expected}`);
-      put('换序', ofKind('b'), copy => scores.get(copy.key)?.ok === true && answerOf.get(copy.key)?.fullSummary === answerOf.get(`a-${document}`)?.fullSummary, 'b 与 a 缺失集合和摘要逐字相同', copy => `${details(copy)}；${answerOf.get(copy.key)?.fullSummary === answerOf.get(`a-${document}`)?.fullSummary ? '摘要相同' : '摘要不同'}`);
+      put('换序', ofKind('b'), copy => scores.get(copy.key)?.ok === true && answerOf.get(copy.key)?.counts === answerOf.get(`a-${document}`)?.counts, 'b 与 a 的缺失集合、用例数和各类别用例数相同', copy => `${details(copy)}；${answerOf.get(copy.key)?.counts === answerOf.get(`a-${document}`)?.counts ? '计数相同' : '计数不同'}`);
       put('拆分', ofKind('a'), copy => scores.get(copy.key)?.ok === true, 'a 的缺失集合等于全部 c 的交集');
       const typed = ofKind('c').filter(copy => requiredTypes(document, copy.contains[0]!.caseId).size > 0);
       put('类型名标签', typed, copy => {
@@ -451,9 +320,8 @@ export default function scenario(gold: GapCircleGold): Scenario {
       }, '类型名标签对应类别必须为有');
       for (const [kind, name] of [['d','删去'],['e','加回'],['f','加入']] as const) put(name, ofKind(kind), copy => scores.get(copy.key)?.ok === true && (kind === 'd' ? answerOf.get(copy.key)!.missing.has(copy.category!) : !answerOf.get(copy.key)!.missing.has(copy.category!)), '全缺失集合相同，且目标类别按变换改变');
     }
-    if (fatal) checks.push(verdict('摘要读取格式', false, '截断摘要提供可识别的全文引用', `${uploaded.get(fatal.key)?.slice(0, 12)}；${halted()}`));
     const missing = [...attempted.keys()].filter(key => !answerOf.has(key) || unknown.has(key));
-    checks.push(verdict('副本回答完整', attempted.size > 0 && !missing.length, '每份副本给出完整条目结果', missing.length ? missing.map(key => `${uploaded.get(key)?.slice(0, 12)} ${unknown.get(key) ?? '缺结果；下一步重读对应运行的完整条目摘要并核对解析'}`).join('；') : '完整'));
+    checks.push(verdict('副本回答完整', attempted.size > 0 && !missing.length, '每份副本给出完整条目结果', missing.length ? missing.map(key => `${uploaded.get(key)?.slice(0, 12)} ${unknown.get(key) ?? '缺结果；下一步重读对应运行的条目'}`).join('；') : '完整'));
     const completed = trees.filter((_tree, document) => [['a','b'],['c'],['d','e','f']].every(kinds => scored.some(row => ownerOf(row.key) === document && kinds.includes(attempted.get(row.key)!.kind)))).length;
     checks.push(verdict('至少两份文档走完三段', completed >= 2, '至少 2 份', `${completed} 份；上传 ${uploadsOfPhase.join('、')}；运行 ${runsOfPhase.join('、')}`));
     const targetGroups = new Set(scored.filter(row => ['d','f'].includes(attempted.get(row.key)!.kind)).map(row => categories.find(category => category.id === attempted.get(row.key)!.category)?.group));

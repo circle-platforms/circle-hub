@@ -26,6 +26,8 @@ export function wordsOfDocument(document: unknown): string {
   if (!isRecord(document)) return JSON.stringify(said(document));
   return JSON.stringify(said({ ...without(document, LEFT_OUT), ...(isRecord(document.runtime) ? { runtime: without(document.runtime, RUNTIME_LEFT_OUT) } : {}) }));
 }
+/** Whether the documents that a plan run is bound to can be read from its folder. */
+export const documentsRead = async (dir: string): Promise<boolean> => (await Promise.all(DOCUMENT_SLOTS.map((slot) => readFile(join(dir, 'sources', `${slot}.json`), 'utf8').then((text) => { JSON.parse(text); return true; }).catch(() => false)))).every(Boolean);
 /** Whether the documents that two plan runs are bound to say the same. One that cannot be read says nothing, and is not the same. */
 export async function sameDocuments(before: string, now: string): Promise<boolean> {
   for (const slot of DOCUMENT_SLOTS) {

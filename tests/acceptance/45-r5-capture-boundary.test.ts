@@ -1,17 +1,28 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import { fixtureText } from '../fixtures/mindmaps/index.ts';
-import { startPostgres } from '../../hub/testing/postgres.ts';
+import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { newId } from '../../hub/records/api.ts';
 import { putRun } from '../../hub/runs/engine/store.ts';
 import { RunRecord } from '../../contracts/src/run.ts';
-import { openBed } from './support/hub.ts';
-import { draft, finding, startReview } from './support/review.ts';
+import { openBed, type Bed } from './support/hub.ts';
+import { draft, finding } from './support/review.ts';
 
-test('a client_captured original cannot become the ground of another workflow', async t => {
-  const postgres = await startPostgres();
-  const bed = await openBed({ postgres, syncOneName: false });
-  t.after(async () => { await bed.close(); await postgres.stop(); });
+let postgres: TemporaryPostgres;
+let bed: Bed;
+
+before(async () => {
+  postgres = await startPostgres();
+  bed = await openBed({ postgres, syncOneName: false, plm: false });
+});
+
+after(async () => {
+  await bed?.close();
+  await postgres?.stop();
+});
+
+// It comes first: here the bytes have only been captured, the next test also declares them.
+test('a client_captured original cannot become the ground of another workflow', async () => {
   const client = await bed.connect(bed.reviewer, 'sess-capture-boundary');
   const text = fixtureText('review-150.km.json');
   const uploaded = await client.call('upload_file', {
@@ -24,7 +35,7 @@ test('a client_captured original cannot become the ground of another workflow', 
     inputs: { subject: { reference: `src:${sha}` } },
   });
   if (started.isError) {
-    assert.match(started.text, /client_captured|决定 73|客户端捕获/);
+    assert.match(started.text, /client captured/);
     return;
   }
   const run = started.out.run;
@@ -34,13 +45,10 @@ test('a client_captured original cannot become the ground of another workflow', 
   const claim = finding(item);
   const answer = await client.call('submit_result', draft(run, new Map([[item.id, [claim]]])));
   assert.equal(answer.out.acceptance, 'not_accepted', answer.text);
-  assert.match(JSON.stringify(answer.out.errors), /client_captured|决定 73|客户端捕获/);
+  assert.match(JSON.stringify(answer.out.errors), /client captured/);
 });
 
-test('a persisted ordinary run with a captured input keeps the declaration-grade refusal', async t => {
-  const postgres = await startPostgres();
-  const bed = await openBed({ postgres, syncOneName: false });
-  t.after(async () => { await bed.close(); await postgres.stop(); });
+test('a persisted ordinary run with a captured input keeps the declaration-grade refusal', async () => {
   const client = await bed.connect(bed.reviewer, 'sess-legacy-capture-boundary');
   const text = fixtureText('review-150.km.json');
   const file_path = Buffer.from(text).toString('base64');
@@ -75,6 +83,6 @@ test('a persisted ordinary run with a captured input keeps the declaration-grade
     assert.ok(item);
     const answer: Awaited<ReturnType<typeof client.call>> = await client.call('submit_result', draft({...template, run:old.run}, new Map([[item.id, [finding(item)]]])));
     assert.equal(answer.out.acceptance, 'not_accepted', answer.text);
-    assert.match(JSON.stringify(answer.out.errors), /client_captured|决定 73|客户端捕获/);
+    assert.match(JSON.stringify(answer.out.errors), /client captured/);
   }
 });

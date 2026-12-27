@@ -41,13 +41,15 @@ export function docIdOf(name: string, sha256?: string): string {
   return `doc:doc:${name}${sha256 === undefined ? '' : `@${sha256}`}`;
 }
 
-/** A refusal of this module, in Chinese, mapped to a CliError by the CLI. */
+/** A refusal of this module: in Chinese for the CLI, which maps it to a CliError, and in English for what a hosted component tells a model. */
 export class DocsError extends Error {
   readonly hint: string | null;
-  constructor(message: string, hint: string | null = null) {
+  readonly english: { message: string };
+  constructor(message: string, english: string, hint: string | null = null) {
     super(message);
     this.name = 'DocsError';
     this.hint = hint;
+    this.english = { message: english };
   }
 }
 
@@ -122,10 +124,10 @@ export function createDocs(deps: DocsDeps): Docs {
   const now = deps.now ?? (() => new Date());
 
   async function put(admin: Principal, name: string, bytes: Uint8Array, options: { fileName?: string; mediaType?: string; note?: string } = {}): Promise<DocPutResult> {
-    if (!isAdmin(admin)) throw new DocsError(`没有叫 ${name.slice(0, 80)} 的命名文档`);
-    if (!DOC_NAME.test(name)) throw new DocsError(`命名文档的名字要写成小写字母开头的字母、数字或连字符，1 到 64 个字符：${name.slice(0, 80)}`);
+    if (!isAdmin(admin)) throw new DocsError(`没有叫 ${name.slice(0, 80)} 的命名文档`, `There is no named document ${name.slice(0, 80)}`);
+    if (!DOC_NAME.test(name)) throw new DocsError(`命名文档的名字要写成小写字母开头的字母、数字或连字符，1 到 64 个字符：${name.slice(0, 80)}`, `The name of a document starts with a lower-case letter and has lower-case letters, digits and hyphens, 1 to 64 characters: ${name.slice(0, 80)}`);
     if (!(bytes instanceof Uint8Array)) throw new TypeError('bytes must be a Uint8Array');
-    if (bytes.byteLength > MAX_DOC_BYTES) throw new DocsError(`文件有 ${bytes.byteLength} 字节，超过命名文档的上限 ${MAX_DOC_BYTES} 字节（2 MiB），没有保存`);
+    if (bytes.byteLength > MAX_DOC_BYTES) throw new DocsError(`文件有 ${bytes.byteLength} 字节，超过命名文档的上限 ${MAX_DOC_BYTES} 字节（2 MiB），没有保存`, `The file has ${bytes.byteLength} bytes, more than the ${MAX_DOC_BYTES} bytes (2 MiB) of a named document, and was not saved`);
     const sha256 = sha256Hex(bytes);
     const pointer = docPointerName(name);
     const current = await records.pointers.get(pointer);
@@ -148,7 +150,7 @@ export function createDocs(deps: DocsDeps): Docs {
       if (moved.moved) {
         return { name, sha256, size: bytes.byteLength, version: moved.pointer.version, created: true, findings: stored.body.scan.findings.length, ...(before ? { previous: before.target } : {}) };
       }
-      if (attempt + 1 >= MOVE_ATTEMPTS) throw new DocsError(`命名文档 ${name} 正在被另一个发布改动，这一份没有存上`, '重新运行这条命令');
+      if (attempt + 1 >= MOVE_ATTEMPTS) throw new DocsError(`命名文档 ${name} 正在被另一个发布改动，这一份没有存上`, `Another publication is changing the named document ${name}, and this one was not saved`, '重新运行这条命令');
     }
   }
 

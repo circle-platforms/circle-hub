@@ -25,7 +25,6 @@ import { agileOptions, agileRoots, ROOTS, type AgileTreeNode } from '../../fixtu
 import {
   COMMAND_CHANGES,
   askVersion,
-  buildSiteWithNewerTree,
   heard,
   lineManualFiles,
   makeVersionAnswerable,
@@ -54,13 +53,11 @@ export interface Person {
 
 export interface NoManualScene {
   bed: Bed;
-  /** The earlier build, and the new one: both have a command tree on the build site and neither has a manual on the document server. */
-  older: string;
+  /** The new build: it has a command tree on the build site and no manual on the document server. */
   newer: string;
-  /** The member who goes on without the manual, another member, and the administrator. */
+  /** The member who goes on without the manual, and another member. */
   he: Person;
   other: Person;
-  admin: Person;
 }
 
 const NO_KNOWLEDGE_FLOW = '这个提交上没有 knowledge-flow（packs/workflow/knowledge-flow），没有地方把 spec 文档设成知识库源';
@@ -68,26 +65,17 @@ const NO_KNOWLEDGE_FLOW = '这个提交上没有 knowledge-flow（packs/workflow
 /** Whether this commit has the knowledge-flow workflow. */
 export const hasKnowledgeFlow = (): boolean => existsSync(fileURLToPath(repositoryFile('packs', 'workflow', 'knowledge-flow', 'pack.json')));
 
+/** The spec document as a file of the document server. */
+export const specFile = (): Record<string, string> => ({ ['/' + SPEC.file]: '# 新版本规格\n\n' + SPEC.text + '。\n' });
+
 /**
- * A Hub with a new version that has a command tree and no manual, the development's spec document on the document server, and three
- * people connected the way Circle connects: the member with the knowledge-flow workflow, another member with it, and the administrator.
+ * Two members on an open bed whose new version has a command tree and no manual, and whose document server holds the spec document
+ * (specFile): the one who goes on without the manual and another one, both with the knowledge-flow workflow, connected as Circle connects.
  */
-export async function openNoManualScene(on: Pick<Cleanup, 'after'>, postgres: TemporaryPostgres): Promise<NoManualScene> {
+export async function noManualScene(bed: Bed, newer: string): Promise<NoManualScene> {
   if (!hasKnowledgeFlow()) throw new Error(NO_KNOWLEDGE_FLOW);
-  const site = await buildSiteWithNewerTree();
   const packs = ['case-location', 'knowledge-flow'];
-  const bed = await openKnowledgeBed(on, {
-    postgres,
-    packs,
-    buildSite: site.files,
-    webdav: { ['/' + SPEC.file]: '# 新版本规格\n\n' + SPEC.text + '。\n' },
-    syncTwoName: { includeUnreleased: true },
-    syncOneName: false,
-  });
-  const connect = async (user: TestUser, session: string): Promise<Person> => ({ user, circle: await bed.connect(user, session) });
-  const he = await memberOf(bed, 'synthetic-member-a', packs);
-  const other = await memberOf(bed, 'synthetic-member-b', packs);
-  return { bed, older: site.older, newer: site.newer, he, other, admin: await connect(bed.hub.admin, 'session-synthetic-admin') };
+  return { bed, newer, he: await memberOf(bed, 'synthetic-member-goes-on', packs), other: await memberOf(bed, 'synthetic-member-colleague', packs) };
 }
 
 /** The manual and command tree of the new version, asked the way a member's Circle asks: the run that locks that version. */
@@ -172,14 +160,6 @@ export async function readSpecSource(scene: NoManualScene, who: Person): Promise
   } finally {
     await open.close().catch(() => undefined);
   }
-}
-
-/** What a member's model reads of a workflow: its entry text (SKILL.md), through get_nodes. */
-export async function readSkillText(circle: McpClient, pack: string): Promise<string> {
-  const answer = await circle.call('get_nodes', { pack });
-  const text = answer.out.content?.text ?? answer.out.skill_file?.text;
-  if (answer.isError || typeof text !== 'string') throw new Error('读不到工作流 ' + pack + ' 的说明（SKILL.md）：' + answer.text);
-  return text;
 }
 
 // ---------------------------------------------------------------- S15-3: the automation cases of the previous version
@@ -273,14 +253,21 @@ export interface TwoLineScene {
   he: Person;
 }
 
-/** A member's run that locks the old build and reads the case document: the cases of the document go into the Hub. It is asked again while the Hub says it is still taking them in. */
-async function useCaseDocument(circle: McpClient, build: string): Promise<Heard> {
+/**
+ * A member's run that locks the old build and reads the case document: the cases of the document go into the Hub. While the Hub says it is
+ * still taking them in, it is asked again as soon as the Hub has them, and after a second at the latest.
+ */
+async function useCaseDocument(bed: Bed, he: Person, build: string): Promise<Heard> {
+  const feeding = bed.hub.hub.knowledge.feeding;
   let last: Heard | null = null;
   for (let attempt = 0; attempt < 15; attempt++) {
-    last = heard(await circle.call('start_run', { pack: 'case-location', product: 'FAMX', build, inputs: { documents: [{ external: 'agile:mindmap:' + COMPILED.document }] } }));
+    last = heard(await he.circle.call('start_run', { pack: 'case-location', product: 'FAMX', build, inputs: { documents: [{ external: 'agile:mindmap:' + COMPILED.document }] } }));
     const pending = Array.isArray(last.out.feeding_pending) ? (last.out.feeding_pending as unknown[]) : [];
     if (!last.isError && pending.length === 0) return last;
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const run = (last.out.run as { run?: string } | undefined)?.run;
+    const second = Date.now() + 1000;
+    do await new Promise((resolve) => setTimeout(resolve, 50));
+    while (Date.now() < second && (run === undefined || feeding === undefined || (await feeding.pending(he.user.principal, run)).length > 0));
   }
   return last!;
 }
@@ -296,7 +283,7 @@ export async function openTwoLineScene(on: Pick<Cleanup, 'after'>, postgres: Tem
     throw new Error('这个提交上，管理员给旧版本线 ' + site.oldLine + ' 育苗没有成功：' + (error instanceof Error ? error.message : String(error)));
   }
   const he = await memberOf(bed, 'synthetic-member-a', packs);
-  const used = await useCaseDocument(he.circle, site.older);
+  const used = await useCaseDocument(bed, he, site.older);
   if (used.isError) throw new Error('他的运行读不了旧版本线的用例文档：' + used.said.slice(0, 600));
   return { bed, older: site.older, newer: NEW_BUILD, he };
 }

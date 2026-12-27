@@ -63,6 +63,11 @@ export interface TreeReader {
    * is a mistake in the reference, REFERENCE_UNRESOLVED like a src selector that locates nothing, not an unavailable source.
    */
   hasRoot?(root: string, reader: ReaderIdentity): Promise<boolean> | boolean;
+  /**
+   * Optional: what keeps a path of a visible root from this reader, or null when it was looked up for him. `read` gives null for both, and
+   * only the second is a mistake in the reference. `exists` is null where the answer does not say whether it is there (D05 R[3]).
+   */
+  withheld?(root: string, path: string, reader: ReaderIdentity): Promise<{ what: string; exists: true | null } | null>;
   /** Optional: whether the Hub holds this root, or this entry, at all, whoever may read it (D05 R[3]). */
   /** null for a root that is no product's knowledge (a knowledge space root): the answer stays neutral (D05 R[3]). */
   rootExists?(root: string): Promise<boolean | null> | boolean | null;
@@ -164,6 +169,8 @@ export type Unresolved = {
    * so JSON and object spread leave it out; the public code and recovery instructions distinguish the fault.
    */
   readonly reason?: UncheckedReason;
+  /** Internal, and not enumerable like the reason: the reference leads back to itself. */
+  readonly circular?: true;
 };
 
 export type ResolveResult = Resolved | Unresolved;
@@ -407,7 +414,7 @@ export async function resolveReference(input: string | Reference, ctx: ResolveCo
     }
   }
   if (ctx.visited?.has(canonical)) {
-    return unresolved(canonical, `成环的引用：${canonical}`);
+    return Object.defineProperty(unresolved(canonical, `成环的引用：${canonical}`), 'circular', { value: true });
   }
   ctx.visited?.add(canonical);
   const consumer = ctx.consumer ?? 'model';
@@ -431,6 +438,12 @@ export async function resolveReference(input: string | Reference, ctx: ResolveCo
         return unavailable(canonical, ctx, error instanceof IntegrityError ? 'integrity_unproven' : 'check_error');
       }
       if (read === null) {
+        /** An answer that does not say whether the object is there has its cause in the administrator's log (D05 R[3]), without the path: it may be a name in somebody's own space. */
+        const hidden = async (what: string, probe?: () => Promise<boolean | null> | boolean | null): Promise<Unresolved> => {
+          const answer = await missingOrHidden(canonical, ctx, what, probe);
+          if (answer.code === 'SOURCE_UNAVAILABLE') ctx.onDiagnostic?.({ reference: ref.scheme === 'tree' ? `tree:${ref.root}` : canonical, scheme: ref.scheme, message: `not there, not shared with ${ctx.reader.user ?? 'the reader'}, or not given by the run` });
+          return answer;
+        };
         if (ref.scheme === 'tree' && trees.hasRoot) {
           const hasRoot = trees.hasRoot.bind(trees);
           const visible = await settle(() => hasRoot(ref.root, ctx.reader), ctx.retryReads);
@@ -438,11 +451,19 @@ export async function resolveReference(input: string | Reference, ctx: ResolveCo
             diagnose(`tree reader failed: ${String(visible.error)}`);
             return unavailable(canonical, ctx, 'check_error');
           }
-          if (visible.value === true) return unresolved(canonical, ref.entry ? '知识树里没有这个路径，或这个路径上没有所指的条目' : '知识树里没有这个路径');
+          if (visible.value === true) {
+            const withheld = await settle(async () => (await trees.withheld?.(ref.root, ref.path, ctx.reader)) ?? null, ctx.retryReads);
+            if (withheld.error !== null) {
+              diagnose(`tree reader failed: ${String(withheld.error)}`);
+              return unavailable(canonical, ctx, 'check_error');
+            }
+            if (withheld.value !== null) return hidden(withheld.value.what, () => withheld.value!.exists);
+            return unresolved(canonical, ref.entry ? '知识树里没有这个路径，或这个路径上没有所指的条目' : '知识树里没有这个路径');
+          }
         }
         return ref.scheme === 'tree'
-          ? missingOrHidden(canonical, ctx, `知识树根 ${ref.root}`, trees.rootExists ? () => trees.rootExists!(ref.root) : undefined)
-          : missingOrHidden(canonical, ctx, `知识条目 ${ref.entry}`, trees.entryExists ? () => trees.entryExists!(ref.entry) : undefined);
+          ? hidden(`知识树根 ${ref.root}`, trees.rootExists ? () => trees.rootExists!(ref.root) : undefined)
+          : hidden(`知识条目 ${ref.entry}`, trees.entryExists ? () => trees.entryExists!(ref.entry) : undefined);
       }
       const seen = visibility(read.readTier, consumer, read.text, () => null);
       const grounds = (read.grounds ?? []).filter((ground) => {

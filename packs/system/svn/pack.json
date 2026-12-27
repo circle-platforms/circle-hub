@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "svn",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "kind": "system",
   "title": "SVN 只读系统包",
   "description": "按修订号读取仓库原件",
@@ -15,6 +15,11 @@
       "path": "system.json",
       "sha256": "f6f26bb49f60dcb9b8c12b7622b910a539f5d7f2644a797becf074fb80abc9b4",
       "size": 3369
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "3dc6069330bf9dda0906d04953db86a02465f38c59c4d3cb6916ff8df0472219",
+      "size": 1893
     }
   ]
 }

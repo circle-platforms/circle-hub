@@ -2,8 +2,14 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { activeDispatchRuns } from './read-runs.ts';
 import { eventOf } from './journal.ts';
 import { observationLockFree, setup } from './testing/context.ts';
+import { setupOwned } from './testing/owned.ts';
+import { DispatchService } from './service.ts';
+import { resumeOpenJobs } from './resume-open.ts';
+import { LeaseService } from '../leases/api.ts';
+import { createPool, Database } from '../records/db.ts';
 
 async function worker(c: Awaited<ReturnType<typeof setup>>) {
   const child = spawn(process.execPath, [fileURLToPath(new URL('./testing/worker.ts', import.meta.url))], { stdio: ['pipe', 'pipe', 'pipe', 'ipc'] });
@@ -23,6 +29,32 @@ test('two independent processes dispatching identical bytes produce exactly one 
   assert.equal(outcomes.filter(o => o.code === 0).length, 1, JSON.stringify(outcomes));
   assert.equal(c.calls.filter(n => n === 'send_blob').length, 1);
   assert.ok(c.sawIntentAtSubmit);
+});
+
+test('a restart closes only abandoned checks before intent and lets the same input run once', { timeout: 30000 }, async t => {
+  let child: ChildProcess | undefined;
+  const c = await setup({ alter: (name, reply) => {
+    if (name === 'inspect_slot' && child) child.kill('SIGKILL');
+    return reply;
+  } });
+  t.after(() => c.close());
+  const w = await worker(c);
+  child = w.child;
+  t.after(() => w.child.kill('SIGKILL'));
+  child.send('go');
+  assert.equal((await w.exited).signal, 'SIGKILL');
+  child = undefined;
+  const [job] = (await activeDispatchRuns(c.kit.store)).get(c.run) ?? [];
+  assert.ok(job);
+  await observationLockFree(c, job);
+  assert.deepEqual(await resumeOpenJobs(c.kit, c.service), [], 'do not close a reservation from this start');
+  c.clock.ms += 1000;
+  const started = new DispatchService(c.service.options);
+  assert.deepEqual(await resumeOpenJobs(c.kit, started), [job]);
+  assert.equal((await started.status(c.admin, job)).not_sent, true);
+  const retried = await started.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(retried.outcome, 'effective');
+  assert.equal(c.calls.filter(call => call === 'send_blob').length, 1);
 });
 
 test('a process killed during submission is recovered as unknown and never submits again', { timeout: 30000 }, async t => {
@@ -72,6 +104,35 @@ test('an accepted job resumes status reads after restart without a new submissio
   const state = await c.service.resume(c.admin, job);
   assert.equal(state.outcome, 'effective'); assert.equal(state.frozen, false);
   assert.equal(c.calls.filter(n => n === 'send_blob').length, 1);
+});
+
+test('a Hub that is stopped while its devices are at work reads the job on after its start, and the result counts', { timeout: 30000 }, async t => {
+  let state = 'working'; let reads = 0;
+  const c = await setupOwned({ state: () => { reads++; return state; } }); t.after(() => c.close());
+  const until = async (met: () => boolean | Promise<boolean>) => { while (!await met()) await new Promise(resolve => setTimeout(resolve, 10)); };
+  assert.deepEqual(await resumeOpenJobs(c.kit, c.service), [], 'nothing is at work yet');
+  // The assembly closes the pool of the leases with the service.
+  const pool = new Database(createPool(c.kit.database, 4));
+  Object.assign(c.service.options, { leases: new LeaseService(pool, { now: async () => c.now() }), close: () => pool.end() });
+  const dispatched = c.service.dispatch(c.admin, c.run, c.executor.id);
+  await until(() => reads > 0);
+  await c.service.close();
+  const { job } = await dispatched;
+  const phases = async () => (await c.service.journal.events(job)).map(event => event.body.detail);
+  assert.deepEqual((await phases()).filter(detail => detail.phase === 'read_pending' || detail.lease_interrupted === true), [], 'a stop says nothing of the job or its lease');
+
+  const db = new Database(createPool(c.kit.database, 4)); t.after(() => db.end());
+  const started = new DispatchService({ ...c.service.options, close: undefined, leases: new LeaseService(db, { now: async () => c.now() }) });
+  await observationLockFree(c, job);
+  assert.deepEqual(await resumeOpenJobs(c.kit, started), [job]);
+  reads = 0; await until(() => reads > 0);
+  assert.equal((await started.status(c.admin, job)).outcome, 'issued', 'the start does not wait for the end of a job');
+  state = 'ended';
+  await until(async () => (await started.status(c.admin, job)).outcome === 'effective');
+  assert.equal(c.calls.filter(name => name === 'send_blob').length, 1);
+  const result = (await phases()).findLast(detail => detail.phase === 'result')!;
+  assert.equal(result.unresolved, 0, 'the lease was held all the time, so every case has its verdict');
+  assert.deepEqual(await resumeOpenJobs(c.kit, started), [], 'a job that has ended is not read again');
 });
 
 test('transient status and result read failures retry only reads and do not turn an accepted submission into unknown', async t => {
@@ -173,4 +234,40 @@ test('a lease that broke while the run was still on the devices is not made good
   state = await c.service.resume(c.admin, state.job);
   assert.equal(state.outcome, 'effective');
   assert.deepEqual(await integrityOf(c, state.job), { continuity: false, lease_interrupted: true });
+});
+
+test('a decision on a frozen job and a read of it do not run side by side: whoever comes second is told so or gets the state, and writes nothing', { timeout: 60_000 }, async t => {
+  type Gate = { entered: PromiseWithResolvers<void>; open: PromiseWithResolvers<void> };
+  let gate: Gate | undefined;
+  const c = await setupOwned({ mode: 'disconnect', word: 'other', before: async name => { const held = gate; if (name !== 'read_blob' || held === undefined) return; gate = undefined; held.entered.resolve(); await held.open.promise; } });
+  t.after(() => c.close());
+  const holdNextRead = (): Gate => (gate = { entered: Promise.withResolvers<void>(), open: Promise.withResolvers<void>() });
+  // The target does not say that the result is its own, so the job stays unknown and waits for a decision.
+  const { job, frozen } = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(frozen, true);
+  const written = async () => (await c.service.journal.events(job)).length;
+
+  // A read is on its way, as that of the maintenance pass was on 2026-12-25, and the administrator decides.
+  const first = holdNextRead(), reading = c.service.resume(c.admin, job);
+  await first.entered.promise;
+  const before = await written();
+  for (const decision of [{ choice: 'reconcile', remote_id: 'synthetic-remote' }, { choice: 'keep_unknown' }, { choice: 'mark_failed', reason: '合成原因', acceptPossibleDuplicateEffects: true }] as const) {
+    await assert.rejects(c.service.dispose(c.admin, job, decision), /正在读取中/, decision.choice);
+  }
+  assert.equal(await written(), before);
+  first.open.resolve();
+  assert.equal((await reading).frozen, true);
+
+  // The administrator decides, and the maintenance pass comes to the job meanwhile.
+  const second = holdNextRead(), deciding = c.service.dispose(c.admin, job, { choice: 'reconcile', remote_id: 'synthetic-remote' });
+  await second.entered.promise;
+  const during = await written();
+  await c.service.resume(c.admin, job);
+  assert.equal(await written(), during);
+  c.setWord('staging_directory');
+  second.open.resolve();
+  const decided = await deciding;
+  assert.deepEqual([decided.outcome, decided.frozen], ['effective', false]);
+  assert.equal((await c.service.status(c.admin, job)).frozen, false);
+  assert.equal(c.calls.filter(name => name === 'send_blob').length, 1);
 });

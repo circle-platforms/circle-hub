@@ -93,9 +93,9 @@ test('a long run of items that were not reached is named by its first few', () =
   assert.match(first, /其后 8 条（synthetic-2、synthetic-3、synthetic-4、synthetic-5、synthetic-6 等）没有/);
 });
 
-test('a report that is incomplete without an execution that ended keeps the advice to read it again later', () => {
+test('an incomplete report that does not show where the execution ended says that the job ended, and what one more reading can tell', () => {
   const kept = (checks: ReportCheck[], why: string) => {
-    for (const check of checks) { assert.equal(check.missing_fact, OLD_FACT, why); assert.equal(check.next_action, OLD_NEXT, why); }
+    for (const check of checks) { assert.equal(check.missing_fact, OLD_FACT, why); assert.match(check.next_action!, /^执行已结束，报告在补读时限内仍不完整：.*读到的仍是同一份就不会再有新内容；/, why); }
   };
   kept(run(report(ITEMS.map(id => ({ case_id: id, result: 'PASS', log: closed(id) })))), 'every item reached');
   kept(run(report([])), 'no item in the report');
@@ -123,8 +123,9 @@ test('a complete report is read as before', () => {
 
 test('device_down resolves cleanly finished items and names device and the minute, in the Hub\'s own time zone, on unfinished ones', () => {
   const down = { device: 'dut1', since: '2026-11-27T03:47:09.000Z' };
-  // The text gives the minute as the Hub's own clock shows it: the same instant read in the zone this process runs in.
-  const at = new Date(down.since), minute = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  // The Hub knows when it received the report. The remote clock cannot tell it when the outage started.
+  const received = '2026-11-26T22:17:09.000Z';
+  const at = new Date(received), minute = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
   const value = {
     ...report([
       { case_id: ITEMS[0], result: 'PASS', log: closed(ITEMS[0]) },
@@ -133,8 +134,9 @@ test('device_down resolves cleanly finished items and names device and the minut
     ]),
     device_down: down,
   };
-  const parsed = parseDeviceDown(value);
-  assert.deepEqual(parsed, down);
+  const parsed = parseDeviceDown(value, received);
+  assert.deepEqual(parsed, { device: down.device, received });
+  assert.deepEqual(parseDeviceDown({ ...value, device_down: { device: down.device, since: 'clock unavailable' } }, received), parsed);
   const stop = runStop(value, declared(), ITEMS);
   const checks = ITEMS.map(id => reportOutcome(value, declared(), id, stop, parsed).check);
   assert.equal(checks[0].resolved, true);

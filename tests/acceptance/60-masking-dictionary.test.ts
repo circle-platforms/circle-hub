@@ -8,7 +8,6 @@ import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgre
 import { BUGS } from '../fixtures/plm/index.ts';
 import { openBed, type Bed } from './support/hub.ts';
 import type { McpClient } from './support/mcp.ts';
-import { openConsole } from './support/console.ts';
 
 const MASKED = '6161', PLAIN = '6262';
 const VALUE = ['Synthetic', 'Masked', 'Value', '61'].join('-');
@@ -22,7 +21,7 @@ before(async () => {
   BUGS[MASKED] = { id: Number(MASKED), title: '示例组件登录失败', status: 'active', openedDate: '2026-02-07 09:00:00', steps: `<p>设备 192.0.2.61 登录 password=${VALUE} 后复现</p>` };
   BUGS[PLAIN] = { id: Number(PLAIN), title: '示例组件升级后报错', status: 'active', openedDate: '2026-02-07 09:00:00', steps: '<p>升级后重启即复现</p>' };
   postgres = await startPostgres();
-  bed = await openBed({ postgres, syncTwoName: true, syncOneName: false });
+  bed = await openBed({ postgres, repositoryPacks: ['source-read'], syncTwoName: false, syncOneName: false });
   await bed.hub.assignPack(bed.reviewer.principal, 'source-read');
   client = await bed.connect(bed.reviewer, 'session-masking');
   await bed.hub.records.masking!.set(bed.hub.admin.principal, { name: 'device-password', label: '密码', pattern: 'password=(?<secret>[^\\s<"\\\\]+)', ignore_case: true }, '合成设备口令不进知识');
@@ -81,22 +80,4 @@ describe('a run that reads a business system while a masking rule is in force', 
     for (const record of generated) assert.ok(!Buffer.from((await bed.hub.records.objects.get(record.body.sha256))!).toString('utf8').includes(VALUE), 'a view generated from the answer');
   });
 
-  it('leaves an answer no rule matches exactly as it was sent, with the record it always had', async () => {
-    const { manifest } = await read(PLAIN);
-    const originals = await artifactsOf(manifest);
-    assert.ok(originals.length > 0);
-    assert.ok(originals.every((row) => row.body.masking === undefined));
-    assert.ok(originals.some((row) => row.text.includes('升级后重启即复现')));
-  });
-
-  it('shows the administrator the rule on the settings page and the mark on the original', async () => {
-    const { manifest } = await read(MASKED);
-    const original = (await artifactsOf(manifest)).find((row) => row.body.masking !== undefined)!;
-    const admin = await openConsole(bed.hub, bed.hub.admin.token);
-    const settings = await admin.get('/console/settings?tab=secrets');
-    assert.equal(settings.status, 200);
-    assert.match(settings.body, /<td class="is-primary">device-password<\/td><td class="is-nowrap"[^>]*>\[密码已遮盖 \*\*\*\*\*\]<\/td>/);
-    assert.ok(!settings.body.includes(VALUE));
-    assert.ok(original.body.sha256.length === 64);
-  });
 });

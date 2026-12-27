@@ -10,15 +10,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
-import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
-import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
+import { COMPILE_SKIP, SMALL_BATCH, autoids, standardCases } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
 import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts';
 
 test('S12 whole flow: one case of each batch fails in round one and only those two run in round two; a case that had passed fails in each of three runs of all cases, and then each batch runs once as a whole with the plans that had passed, and both are delivered', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
-  const size = DISPATCH.batch_items, count = size + 2, ids = autoids(count);
-  const ran = await runCompileFlow(bed, { cases: standardCases(ids), width: 12, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }, { batch: 1, at: 5, passes: 1, rounds: 3 }] });
+  const size = SMALL_BATCH, count = size + 2, ids = autoids(count);
+  const ran = await runCompileFlow(bed, { cases: standardCases(ids), width: 5, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }, { batch: 1, at: 5, passes: 1, rounds: 3 }] });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], 'one launch reaches the delivery and no command fails: ' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual(ran.result.totals, all(count));

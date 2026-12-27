@@ -26,7 +26,7 @@ test('a retracted feeding record read by its rec: reference is not recovered as 
   const original = await client.call('get_nodes', query), trace = original.structuredContent.trace as string;
   assert.equal((original.structuredContent.content as FeedingContent).structure?.feeding_state?.validity, 'valid');
   const cached = await client.call('get_nodes', { call_query: { get_nodes: query, trace } });
-  assert.match(JSON.stringify(cached.structuredContent.content), /历史快照/);
+  assert.match(JSON.stringify(cached.structuredContent.content), /may have changed since/);
   // The same check on the saved reply itself, without the transport.
   const deps = { records: w.kit, knowledge: w.knowledge, runs: {} } as unknown as ServerDeps;
   const saved = { call_result: 'ok', errors: [], trace, content: original.structuredContent.content };
@@ -35,7 +35,7 @@ test('a retracted feeding record read by its rec: reference is not recovered as 
   assert.equal(await recoverRead(deps, w.user, query, saved, trace, '2035-01-01T00:00:00.000Z'), null, 'a retracted feeding record is not recovered as current');
   const afterRetraction = await client.call('get_nodes', { call_query: { get_nodes: query, trace } });
   assert.equal(afterRetraction.structuredContent.content, undefined);
-  assert.match(JSON.stringify(afterRetraction.structuredContent.call_status), /未能按当前权限或来源状态检查/);
+  assert.match(JSON.stringify(afterRetraction.structuredContent.call_status), /may not be given again/);
   // A new read states the retraction.
   const reread = await client.call('get_nodes', query);
   assert.equal((reread.structuredContent.content as FeedingContent).structure?.feeding_state?.validity, 'invalid');

@@ -28,6 +28,10 @@ test('passwords stay salted and private, reset revokes browser sessions, and cha
   const user=await kit.principals.createUser(admin,'合成成员','user',{password:initial,mustChange:true});
   const other=await kit.principals.createUser(admin,'合成其他成员','user',{password:initial,mustChange:false});
   const db=new pg.Client({...kit.database,ssl:false});await db.connect();t.after(async()=>{await db.end();await kit.close();await postgres.stop();});
+  // The rules are for a password a person chooses: a generated one that holds the name of its account by chance is taken.
+  const lucky='x7Kp-quartz-9Lm2-Vd81';assert.match(passwordPolicyProblem(lucky,{username:'quartz'})??'',/当前用户名/);
+  await kit.principals.createUser(admin,'quartz','user',{password:lucky,mustChange:true});
+  assert.ok((await kit.principals.verifyPassword('quartz',lucky))?.mustChange);
   const rows=(await db.query('SELECT password_hash FROM users WHERE id = ANY($1)',[[user.id,other.id]])).rows;
   assert.notEqual(rows[0].password_hash,rows[1].password_hash);
   assert.ok(rows.every(row=>!String(row.password_hash).includes(initial)));
@@ -94,6 +98,7 @@ test('NIST SP 800-63B password policy accepts passphrases without forced charact
     assert.equal(passwordPolicyProblem(synthetic, { username: '合成测试账户' }), null, synthetic);
   }
   assert.match(passwordPolicyProblem('short-pass', { username: 'alice' }) ?? '', /12 至 256/);
+  assert.match(passwordPolicyProblem('Ab3$xY9!qZ7', { username: 'alice' }) ?? '', /12 至 256/, '11 characters');
   assert.match(passwordPolicyProblem('a' + 'b'.repeat(256), { username: 'alice' }) ?? '', /12 至 256/);
   assert.match(passwordPolicyProblem('line-one\nline-two', { username: 'alice' }) ?? '', /12 至 256/);
   // Rule 2: all-same character or simple sequential runs.

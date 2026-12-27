@@ -1,0 +1,16 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "回注清单必须有最多 1000 个 items，每项有 id 和 title": "The contribution manifest must have items: at most 1000, each with id and title",
+    "按 examples/manifest.json 修正清单后重开运行": "Correct the manifest to follow examples/manifest.json, then start the run again",
+    "Circle 整合 skill 回注，Hub 按锁定根验证原文和归位，不改变原文或根": "The integration skill of Circle hands in contributions to the knowledge. The Hub checks their original text and their placement against the locked root. It changes neither the originals nor the root",
+    "Circle 回注条目清单（JSON）：items 中每项有 id 和 title；不是知识根据": "The list of the items that Circle contributes (JSON). Each entry of items has id and title. The list is no ground for the knowledge",
+    "回注引用的锁定根已有原文；src: 须绑定本槽，tree: 由锁定根约束。rec: 只用于定位输入记录，本版不能作为回注原文根据，应改引原始源文件或树片段": "The originals that the contributions cite and that are already in the locked root. A src: reference must be bound to this slot. A tree: reference is limited by the locked root. A rec: reference only locates an input record. In this version it cannot be the original text on which a contribution rests. Cite the original source file or a tree fragment instead",
+    "Circle 整合后的回注": "Contribution integrated by Circle",
+    "整合陈述由 Circle 判断，保留为判断，不因存在引文而变为 Hub 观察": "Circle judges the integrated statement, and it stays a judgment. That it has a quotation does not turn it into an observation of the Hub",
+    "回注原文与归位": "Original text and placement of the contribution",
+    "边界验证根、路径、来源和逐字引文；要求验证产物结构和引文；全部满足才入回注层": "At its boundary, the Hub checks the root, the path, the source and the word-for-word quotation. The requirement checks the structure and the quotations of the submitted contribution. Only a contribution that meets all of this enters the contribution layer",
+    "回注结构": "Contribution structure",
+    "回注引文": "Contribution quotations"
+  }
+}

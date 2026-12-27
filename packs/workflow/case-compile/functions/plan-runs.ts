@@ -1,13 +1,17 @@
 // The runs of a case that a compile has on record: the plan that ran in each, its log and what came of it, also of those under an earlier version of the pack.
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { concludes } from './delivery.ts';
+import { concludes, ranJob } from './delivery.ts';
 import { buildOf, planIn } from './device-runs.ts';
+import { failedOutputs } from './failure-packet.ts';
 import { misreadChecks } from './host-reply.ts';
-import { stepsOf, type RunStep } from './last-round.ts';
-import { parsePriorPlanSnapshot } from './rework-history.ts';
+import { failedReplies, stepsOf, type RunStep } from './last-round.ts';
+import { deviceLineOf } from './profile.ts';
+import { extractCaseDeviceEvidence, parsePriorPlanSnapshot, type DeviceReturnEvidence, type PriorPlanSnapshot } from './rework-history.ts';
 import { DELIVER_PREFIX, roundDirectories, roundReturns, roundRows, type CaseView, type StateView } from './round-position.ts';
 import { workOf } from './same-plan.ts';
+import { callFacts } from './step-text.ts';
+import { isRecord } from './text.ts';
 
 type Rounds = Pick<StateView, 'plan_dir' | 'plan_history'>;
 type Case = Pick<CaseView, 'autoid' | 'plan'>;
@@ -32,6 +36,29 @@ async function runIn(round: string, c: Case, rows?: Rows): Promise<Run | null> {
   if (kept === null || work === null || passed && misreadChecks(log, 'passed').length) return null;
   return { returns: found.dir, round, merge: String(found.index.run), passed, plan: kept.file, work, steps: stepsOf(parsePriorPlanSnapshot(kept.plan, new Set(), 'the plan that ran')), log, delivery: basename(round).startsWith(DELIVER_PREFIX), older: await openedBefore(round) };
 }
+const json = async (file: string): Promise<unknown> => { try { return JSON.parse(await readFile(file, 'utf8')); } catch { return null; } };
+interface CameBack { evidence: DeviceReturnEvidence; plan: PriorPlanSnapshot; sessions: ReadonlyMap<string, { path: string; text: string }> }
+const READ = new WeakMap<Run, Promise<CameBack | null>>();
+/** What came back of a run, held against the plan that ran: from the returns and the plan of its round, whoever analysed it and under which version. Null where that cannot be read. */
+async function cameBack({ round, plan }: Run, c: Case): Promise<CameBack | null> {
+  const found = (await rowsIn(round)).get(c.autoid), [kept, profile, record] = await Promise.all([plan, join(round, 'plan-run', 'sources', 'profile.json'), join(round, 'plan-run', 'run.json')].map(json));
+  if (!found || !isRecord(kept) || !isRecord(profile) || !Array.isArray(profile.allowed)) return null;
+  const read = async (name: unknown): Promise<string | null> => (typeof name === 'string' ? readFile(join(found.dir, name), 'utf8').catch(() => null) : null), sessions = new Map<string, { path: string; text: string }>(), allowed = profile.allowed.filter(isRecord) as never;
+  for (const [name, file] of Object.entries(isRecord(found.row.sessions) ? found.row.sessions : {})) { const text = await read(file); if (text !== null) sessions.set(name, { path: String(file), text }); }
+  const job = ranJob((found.index.jobs as unknown[]).filter(isRecord));
+  try {
+    const sent = { ...parsePriorPlanSnapshot(kept, new Set(), 'the plan that ran'), planRun: String(job?.plan_run ?? '') };
+    const evidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: found.index, caseIds: new Set([String(found.row.item)]), sessionTexts: sessions, logText: await read(found.row.log), priorPlan: sent, deviceLine: deviceLineOf({ allowed }), facts: callFacts(allowed, isRecord(record) ? record.command_policy : undefined) });
+    return evidence && { evidence, plan: sent, sessions };
+  } catch { return null; }
+}
+const backOf = (run: Run, c: Case): Promise<CameBack | null> => { const known = READ.get(run) ?? cameBack(run, c); READ.set(run, known); return known; };
+/**
+ * Whether a run says nothing of the configuration of its plan: the reply to a command that configures a device is not in what came back (DeviceReturnEvidence.unanswered), so that nobody knows whether the device had what the case needs. False where what came back cannot be read.
+ */
+export const lacksReplies = async (run: Run, c: Case): Promise<boolean> => (await backOf(run, c))?.evidence.unanswered !== undefined;
+/** What the failed checks of a run were given, from its log and from its sessions (failedOutputs of failure-packet.ts). */
+export async function outputsRead(run: Run, c: Case): Promise<string[]> { const back = await backOf(run, c); return failedOutputs(run.log, back ? failedReplies(run.log, back.plan, back.evidence, back.sessions) : []); }
 /** The rounds on the build that the compile is at, oldest first. */
 async function roundsHere(state: Rounds): Promise<string[]> {
   const rounds = roundDirectories(state), builds = await Promise.all(rounds.map(buildOf));

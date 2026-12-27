@@ -1,0 +1,6 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "按固定修订号遍历 AsciiDoc 书籍目录并列出整组来源，版本线目录写法由产品包声明，不承担工作角色判断": "Walks the directories of AsciiDoc books at a fixed revision number and lists the whole set of sources. The product pack declares how the directory name of a version line is written. This pack does not judge what role the content has in the work"
+  }
+}

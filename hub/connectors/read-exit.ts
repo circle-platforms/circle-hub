@@ -94,8 +94,9 @@ export const READ_EXITS: Record<ConnectorErrorCode, ReadExit> = {
   KEY_INVALID: { caller: caller('SUBMISSION_SCHEMA_VIOLATION', CONNECTOR_ERRORS.KEY_INVALID, '照上面的写法改正键，再用同样的其他输入重新开始'), admin: 'show' },
   PROJECTION_FAILED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.PROJECTION_FAILED, '缺少符合投影契约的出件；由系统包负责人检查投影输入、输出与回读，修复后重读'), admin: 'show' },
   FUNCTION_FAILED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.FUNCTION_FAILED, '缺少包函数的成功出件；由系统包负责人修复函数后重读'), admin: 'show' },
-  // The Hub's own sandbox could not run or watch the function (decision 114): Hub already retried once, nothing is wrong with the pack.
-  SANDBOX_UNAVAILABLE: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.SANDBOX_UNAVAILABLE, 'Hub 已在服务内重试过一次；原样重读；连续出现时请 Hub 管理员检查沙箱的进程观测、系统负载和隔离'), admin: 'show' },
+  // The Hub's own sandbox could not run or watch the function (decision 114), or the function ran out of its time: Hub already retried once, nothing is wrong with the pack. Told as a fault that
+  // stays, one such read ended a compile on 2026-12-24 that the next ask would have opened.
+  SANDBOX_UNAVAILABLE: { caller: caller('SOURCE_RETRYABLE', CONNECTOR_ERRORS.SANDBOX_UNAVAILABLE, 'Hub 已在服务内重试过一次；原样重读；连续出现时请 Hub 管理员检查沙箱的进程观测、系统负载和隔离'), admin: 'show' },
   READ_LIMIT: { caller: caller('SOURCE_READ_LIMIT', CONNECTOR_ERRORS.READ_LIMIT, '由资源管理员调整声明或缩小读取范围后重新完整读取'), admin: 'show' },
   STORE_FAILED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.STORE_FAILED, '缺少已保存并可回读的来源原件；由 Hub 管理员修复对象存储，必要时从备份恢复后重读'), admin: 'show' },
   RESOURCE_UNAVAILABLE: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.RESOURCE_UNAVAILABLE, SHOW_FIX), admin: 'list' },
@@ -105,6 +106,8 @@ export const READ_EXITS: Record<ConnectorErrorCode, ReadExit> = {
   RESOURCE_INVALID: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.RESOURCE_INVALID, '由管理员修正资源配置后，用同样参数重新开始'), admin: 'show' },
   ACCESS_DENIED: { caller: null, admin: 'account' },
   READER_INVALID: { caller: null, admin: 'account' },
+  // Nobody waits for this answer: the operation that asked ended the read itself.
+  READ_ABANDONED: hidden('show'),
 };
 
 export function readExit(code: ConnectorErrorCode): ReadExit {

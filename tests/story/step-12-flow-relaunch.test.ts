@@ -11,6 +11,10 @@ import { runCompileFlow } from './support/flow.ts';
 
 const skip = COMPILE_SKIP;
 
+// A launch asks for the cases it names. Two sequences are on record, both in one work folder and both after a delivery. On 2026-12-14 three cases
+// of a mind map were delivered and the whole mind map was asked for next, with the same workflow pack: the launch compared the mind map and the build
+// with the folder's compile, not the cases, and would have handed the delivery of the three back. On 2026-12-10 two cases were delivered and two
+// others asked for two and a half hours later, in another scope file: it went well by chance, the workflow pack having been replaced in between.
 test('S12 整条流程：交付之后在同一个目录里换用例再启动，上一次的编译收起，编的是这次写的用例；同样的用例再写一遍，不收起也不再上机', { skip, timeout: 1_200_000 }, async () => {
   const ids = autoids(3), cases = standardCases(ids);
   const first = await runCompileFlow(bed, { cases, only: [ids[0]!] });

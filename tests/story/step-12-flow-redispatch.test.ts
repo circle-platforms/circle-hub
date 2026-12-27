@@ -7,8 +7,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
-import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
+import { COMPILE_SKIP, SMALL_BATCH, autoids, standardCases } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow, type FlowRun } from './support/flow.ts';
 import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts';
@@ -32,7 +31,15 @@ function analysisFailures(run: FlowRun, index: string): unknown[] {
 }
 function noPackRestart(run: FlowRun): void {
   assert.equal(run.result.status, 'done', JSON.stringify(run.result).slice(0, 1200));
-  assert.equal(Object.hasOwn(run.result, 'next'), false);
+  // A completed compile can name the run a user may explicitly start over.
+  // Neither a missing answer nor that option starts another compile on its own.
+  if (existsSync(join(run.folder, 'compile-scopes', 'index.json'))) {
+    assert.equal(Object.hasOwn(run.result, 'next'), false);
+  } else {
+    const opened = json(join(run.folder, 'open-compile.json'));
+    assert.ok(String(run.result.next).includes(`"anew ${opened.plan_run}"`), String(run.result.next));
+  }
+  assert.ok(!run.commands.some(one => one.ran === 'pipeline.ts set-aside'));
   assert.equal(existsSync(join(run.folder, 'agent-ends.json')), false);
   assert.equal(existsSync(join(bed.scratch, 'case-compile', 'tools', 'agent-hook.ts')), false);
   assert.ok(run.agentCalls.every(call => call.maxDurationMs === undefined));
@@ -96,7 +103,7 @@ test('S12 a scope none of whose subagents is answered stops the launch once and 
 
 // Each analyst is sent for once. From 3.40.0 to 3.42.0 the pack sent for one without an answer twice more, which decision 388 leaves to the client.
 test('S12 the failure analyses of two batches: an analyst that brings no answer leaves its case to the device results, and nobody is sent for twice', { skip, timeout: 1_500_000 }, async () => {
-  const size = DISPATCH.batch_items, count = size + 2, ids = autoids(count), cases = standardCases(ids);
+  const size = SMALL_BATCH, count = size + 2, ids = autoids(count), cases = standardCases(ids);
   const run = await runCompileFlow(bed, { cases, width: count, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 1, at: 5, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }],
     slip: { batch: 1, at: 3, times: 1 }, ends: [{ batch: 1, at: 5, stage: 'analysis', kind: 'none', times: 9 }] });
   noPackRestart(run);
@@ -104,7 +111,7 @@ test('S12 the failure analyses of two batches: an analyst that brings no answer 
   assertRuns(run.runs, { batches: batchesOf(run.folder), delivered: ids });
   assertLastIsDelivered(run);
   const asked = run.agents.filter(shown => shown.startsWith('失败分析 ')).map(label);
-  assert.deepEqual(asked.toSorted(), ['失败分析 03', '失败分析 05', '失败分析 ' + size]);
+  assert.deepEqual(asked.toSorted(), ['失败分析 03', '失败分析 05', '失败分析 ' + String(size).padStart(2, '0')]);
   assert.equal(run.commands.filter(one => one.ran === 'pipeline.ts note' && one.code === 0).length, 1);
   const rows = state(run).cases, row = (at: number) => rows.find((one: { autoid: string }) => one.autoid === cases[at]!.autoid);
   assert.ok(existsSync(join(run.folder, row(size).prior[0].notes, row(size).plan.index + '.json')));

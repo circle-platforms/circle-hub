@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { canonicalBytes, sha256Hex } from '../records/api.ts';
-import { BOOKING_NEXT, releaseMissingFacts, reportMissingFacts, statusDiagnostics } from './reasons.ts';
+import { BOOKING_NEXT, readConditionFact, releaseMissingFacts, reportMissingFacts, statusDiagnostics } from './reasons.ts';
 import { runnerNote } from './accepted.ts';
 import type { RunJob } from './read-runs.ts';
 import { releaseField } from './release-diagnostics.ts';
@@ -79,14 +79,22 @@ test('member text omits internal phases and job digests while administrators ret
   assert.ok(administrator.text.includes(jobId));assert.match(administrator.text,/boundary_refused|private resource key/);
 });
 
-test('historical read-only condition facts retain the item name without disclosing admin expected values',()=>{
+test('the user sees the reason and action without the runtime fields or the precheck record id', () => {
+  const source = job({ not_sent: true, result: 'src:' + content, failed_conditions: [{ pointer: '/runtime/example/source_sha256', operator: 'equals' }] });
+  const member = runnerNote(source);
+  assert.doesNotMatch(member.text, /src:|source_sha256|circle-hub|核验|派发|作业/);
+  assert.match(member.text, /执行器/);
+  assert.match(runnerNote(source, false, true).text, /src:/);
+});
+
+test('historical read-only condition facts keep the internal path and expected values private',()=>{
   const source=job({not_sent:true,failed_conditions:[{pointer:'/seats',operator:'at_least'}],missing_fact:'private expected values',next_action:'circle-hub job inspect private'});
   const member=runnerNote(source);
-  assert.match(member.text,/检查项目 \/seats.*至少数量/);assert.match(member.text,/请管理员/);
+  assert.doesNotMatch(member.text,/\/seats/);assert.match(member.text,/请管理员/);
   assert.doesNotMatch(member.text,/private expected values|circle-hub|private/);
   const retried=runnerNote(source,true);
   assert.match(retried.text,/请管理员/);assert.match(retried.text,/这次重新提交 Hub 已再试/);
-  assert.ok(retried.text.includes('/seats'));
+  assert.doesNotMatch(retried.text,/\/seats/);
 });
 
 test('SOURCE_UNAVAILABLE is not forced into a five-category diagnosis by an older failed condition',()=>{
@@ -143,4 +151,31 @@ test('a run without the whole booking is told to book it and start the run again
   const diagnosed=statusDiagnostics(job({booking:{target:'合成环境',coverage_complete:false,required_resources:2,missing_resources:2,declared_device_count:2}}),false);
   assert.equal(diagnosed.next_action,BOOKING_NEXT);
   assert.doesNotMatch(BOOKING_NEXT,/脚本合并|脚本编写/);
+});
+
+test('a precheck without a name of its own is told to a member by its place, and without what it read', () => {
+  const told = (step: string) => statusDiagnostics({ job: 'j', ended: 'done', boundary_refused: false, status: { job: 'j', outcome: 'not_dispatched', frozen: false, failed_checks: [{ step, missing_fact: 'admin only', next_action: 'admin only' }] } } as unknown as Parameters<typeof statusDiagnostics>[0], false).missing_facts.map((row) => row.fact);
+  assert.deepEqual(['precheck.0', 'precheck.12', 'precheck.execution', 'precheck.failure', 'other'].map((step) => told(step)[0]), ['测试执行前的第 1 项环境只读检查没有通过', '测试执行前的第 13 项环境只读检查没有通过', '执行器的运行状态没有读成，或与登记的不一致', '测试执行前的环境检查没有读成', '测试执行前的环境检查没有通过']);
+  assert.ok(!JSON.stringify(told('precheck.0')).includes('admin only'));
+});
+
+test('a runner that was replaced without its registration is told as that, for each of the digests it states of itself', () => {
+  for (const name of ['interface_sha256', 'source_sha256', 'version']) {
+    const told = readConditionFact({ pointer: `/runtime/case_submit_cell/${name}`, operator: 'equals' });
+    assert.match(told.fact, /执行器/);
+    assert.doesNotMatch(told.fact + told.next_action, /runtime|sha256|circle-hub/);
+    assert.match(told.next_action, /管理员/);
+  }
+  assert.doesNotMatch(readConditionFact({ pointer: '/seats/0/version', operator: 'equals' }).fact, /执行器|seats/);
+});
+
+test('a fact about state left on a device says so in a field, for a member and for an administrator', () => {
+  const failed = (check: string) => ({ step: 'device_probe', seat: 'unit-a', check, missing_fact: check + ' admin only', next_action: 'admin only' });
+  const source = job({ not_sent: true, failed_checks: [failed('version'), failed('residue-1')] });
+  for (const check of ['version', 'interfaces', 'residue-1']) {
+    const facts = statusDiagnostics(job({ not_sent: true, failed_checks: [failed(check), { ...failed(check), seat: 'unit-b' }] }), false).missing_facts;
+    assert.deepEqual(facts.map(row => row.fact.includes('unit-a') ? 'a' : row.fact.includes('unit-b') ? 'b' : null), ['a', 'b']);
+  }
+  for (const admin of [false, true]) assert.deepEqual(statusDiagnostics(source, admin).missing_facts.map((row) => row.residue), [undefined, true]);
+  assert.deepEqual(statusDiagnostics(job({ not_sent: true, failed_checks: [failed('interfaces')] }), false).missing_facts.map((row) => row.residue), [undefined]);
 });

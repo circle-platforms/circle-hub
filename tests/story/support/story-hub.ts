@@ -12,6 +12,7 @@
 // value only through readSecret, never in argv). Members connect through MCP, as Circle does.
 //
 // Run one file: TZ=UTC node --test --test-concurrency=1 tests/story/step-06-connect.test.ts
+import '../../../hub/testing/own-folder.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -28,9 +29,28 @@ import { BUILTIN_COMMANDS } from '../../../hub/server/command-registry.ts';
 import { UsageError } from '../../../hub/server/errors.ts';
 import { createTestHub, type TestHub, type TestUser } from '../../../hub/server/testing-real.ts';
 import type { TemporaryPostgres } from '../../../hub/testing/postgres.ts';
+import { EXPIRED_CODE } from '../../fixtures/agile/index.ts';
 import { plmReply } from '../../fixtures/plm/index.ts';
 import { openConsole, type ConsoleClient } from '../../acceptance/support/console.ts';
 import { connect, type McpClient } from '../../acceptance/support/mcp.ts';
+
+// ---------------------------------------------------------------- cleaning up after a test file
+
+export interface Cleanup {
+  after(fn: () => Promise<void>): void;
+  closeAll(): Promise<void>;
+}
+
+/** Closes what a test file opened, last opened first, whatever failed on the way. */
+export function cleanup(): Cleanup {
+  const closers: Array<() => Promise<void>> = [];
+  return {
+    after: (fn) => void closers.push(fn),
+    async closeAll() {
+      for (const close of closers.splice(0).reverse()) await close().catch(() => undefined);
+    },
+  };
+}
 
 // ---------------------------------------------------------------- the systems a story connects
 
@@ -68,7 +88,8 @@ export interface Systems {
 }
 
 export async function startSystems(): Promise<Systems> {
-  const agile = await startAgileStub(agileFixture(MIND_MAP, { username: ACCOUNT, password: PASSWORD.agile }));
+  // The code the platform answers an ended token with, as the system pack knows it.
+  const agile = await startAgileStub({ ...agileFixture(MIND_MAP, { username: ACCOUNT, password: PASSWORD.agile }), expiredCode: EXPIRED_CODE });
   const plmLogin = await startAgileStub(agileFixture(MIND_MAP, { username: ACCOUNT, password: PASSWORD.plm }));
   const refused = new Set<string>();
   const unavailable = new Set<string>();

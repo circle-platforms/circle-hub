@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "template-gap",
-  "version": "1.2.28",
+  "version": "1.2.29",
   "kind": "workflow",
   "title": "模板缺口检查",
   "description": "文档级核验模板 v3 全部 24 类，并从锁定构建的用例索引核验每个已解析命令的 9 类覆盖；缺输入写明补齐动作、对象和期限",
@@ -123,7 +123,7 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "90aa2cfe4450610034adb085c159c4415713bae96c2625889dec0231bc749d9a",
+      "sha256": "94849a074cf52f65b8c88c8d7247f3050da2dc225f2f58dbf278d5125d351948",
       "size": 26942
     },
     {
@@ -253,13 +253,18 @@
     },
     {
       "path": "tables/codes.json",
-      "sha256": "1f6cb5df32ce1be31fd80c9db39da288c81d2c525242a4a7aa9cff700832ae29",
+      "sha256": "1423f131fd77664ff50a6a376ed18d4264f13025749c165bd742aa2800530e1e",
       "size": 8236
     },
     {
       "path": "tables/command-identity.schema.json",
       "sha256": "24090e3bcc14380932929414d8036405601275e5a85ff6a35f69c9e4d80afa91",
       "size": 16758
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "f5b5210820107f0ab6f9bfea0a029a8cd6baa757b9b15df699c4975f9c5d8754",
+      "size": 51459
     },
     {
       "path": "tables/resource-tags.json",

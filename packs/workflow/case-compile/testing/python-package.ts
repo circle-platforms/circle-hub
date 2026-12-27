@@ -5,12 +5,12 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { packageLines, readPackage, type HostPackage } from '../functions/package-names.ts';
+import { packageLine, readPackage, type HostPackage } from '../functions/package-names.ts';
 
 export const HOST_FOLDER = '/usr/local/lib/python3.8/dist-packages';
-/** `files`: the text of each file by its path in the folder. A package is as its RECORD lists it. */
-export function packageAnswers(name: string, files: Readonly<Record<string, string>>): { structure: string; values: string } {
-  const root = mkdtempSync(join(tmpdir(), 'cc-python-package-')), record = `${name}.dist-info/RECORD`, lines = packageLines(HOST_FOLDER, name)!;
+/** `files`: the text of each file by its path in the folder. A package is as its RECORD lists it. `after`: the read goes on behind so many files. */
+export function packageAnswers(name: string, files: Readonly<Record<string, string>>, after = 0): { structure: string; values: string } {
+  const root = mkdtempSync(join(tmpdir(), 'cc-python-package-')), record = `${name}.dist-info/RECORD`, lines = { structure: packageLine('structure', HOST_FOLDER, name, after)!, values: packageLine('values', HOST_FOLDER, name, after)! };
   const all = { ...files, [record]: [`${name}.dist-info/METADATA,sha256=x,1`, `${record},,`, ...Object.keys(files).sort().flatMap((path) => [`${path},sha256=x,1`, ...(path.endsWith('.py') ? [`${dirname(path)}/__pycache__/${path.split('/').at(-1)!.replace(/\.py$/, '.cpython-38.pyc')},,`] : [])]), ''].join('\n') };
   for (const [path, text] of Object.entries(all)) { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); }
   const answer = (line: string): string => {

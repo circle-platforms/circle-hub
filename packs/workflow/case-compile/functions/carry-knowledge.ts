@@ -31,7 +31,10 @@ const withoutPlaces = (value: unknown): unknown =>
   : isRecord(value) ? Object.fromEntries(Object.entries(value).filter(([name]) => name !== 'next_action').map(([name, one]) => [name, withoutPlaces(one)]))
   : value;
 
-/** The entries of `knowledge/nodes.jsonl` of a downloaded run. What an entry is missing, beside its text, is a note to whoever maintains the manuals too. */
+/**
+ * The entries of `knowledge/nodes.jsonl` of a downloaded run. What an entry is missing, beside its text, is a note to whoever maintains the manuals too. `also_describes` names the commands that a passage is shown for, of which the manual says nothing: declared
+ * in a new product pack, it would send back every case that cites the passage.
+ */
 export function treeTexts(nodes: string): TreeTexts | null {
   let root = '';
   const texts = new Map<string, string>(), places = new Map<string, string>();
@@ -42,7 +45,7 @@ export function treeTexts(nodes: string): TreeTexts | null {
     if (typeof node.root === 'string') root = node.root;
     for (const entry of Array.isArray(node.entries) ? node.entries : []) {
       if (!isRecord(entry) || typeof entry.reference !== 'string') continue;
-      const key = entry.reference.replace(/^tree:[0-9a-f]{64}\//, ''), { missing: _missing, ...data } = isRecord(entry.data) ? entry.data : {};
+      const key = entry.reference.replace(/^tree:[0-9a-f]{64}\//, ''), { missing: _missing, also_describes: _shown, ...data } = isRecord(entry.data) ? entry.data : {};
       const text = canonicalJson({ kind: entry.kind ?? null, statement: entry.statement ?? null, data: withoutPlaces(data) });
       texts.set(key, text);
       const place = `${placeOf(key)}\n${text}`;

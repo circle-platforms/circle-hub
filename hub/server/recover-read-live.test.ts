@@ -14,7 +14,7 @@ test('a synthetic tree page with 40 fed cases can be recovered and a later retra
   const trace='1'.repeat(32),answer={call_result:'ok',errors:[],trace,root:w.root.root,nodes:page.nodes,coverage:page.coverage,next:page.next};
   const deps={records:w.kit,knowledge:w.knowledge,runs:{}} as unknown as ServerDeps,reads=w.external.reads.length;
   const recovered=await recoverRead(deps,w.user,query,answer,trace,'2035-01-01T00:00:00.000Z');
-  assert.equal(recovered?.nodes?.[0].feeding_objects?.length,40);assert.match(recovered!.coverage!.note!,/历史快照/);
+  assert.equal(recovered?.nodes?.[0].feeding_objects?.length,40);assert.match(recovered!.coverage!.note!,/may have changed since/);
   assert.equal(w.external.reads.length,reads,'recovery does not contact the external source');
   // A deployed Hub has no standing admin in the knowledge context (every sync names its own): the recheck of the root's raw
   // captures takes an enabled administrator account as stored now instead.
@@ -28,10 +28,10 @@ test('a synthetic tree page with 40 fed cases can be recovered and a later retra
   const original=await client.call('get_nodes',query),originalTrace=original.structuredContent.trace as string;
   const cached=await client.call('get_nodes',{call_query:{get_nodes:query,trace:originalTrace}});
   assert.equal((cached.structuredContent.nodes as {feeding_objects:unknown[]}[])[0].feeding_objects.length,40);
-  assert.match(JSON.stringify(cached.structuredContent.coverage),/历史快照/);
+  assert.match(JSON.stringify(cached.structuredContent.coverage),/may have changed since/);
   await w.knowledge.feeding!.retract(w.admin,{schema:'retraction@1',objects:[receipt.objects[0]],by:w.admin.id,at:new Date().toISOString(),reason:'synthetic retraction'});
   assert.equal(await recoverRead(deps,w.user,query,answer,trace,'2035-01-01T00:00:00.000Z'),null);
   const afterRetraction=await client.call('get_nodes',{call_query:{get_nodes:query,trace:originalTrace}});
   assert.equal(afterRetraction.structuredContent.nodes,undefined);
-  assert.match(JSON.stringify(afterRetraction.structuredContent.call_status),/未能按当前权限/);
+  assert.match(JSON.stringify(afterRetraction.structuredContent.call_status),/may not be given again/);
 });

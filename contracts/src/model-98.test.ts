@@ -6,7 +6,7 @@ import { CALL_ERROR_CATEGORY_BY_CODE, MODEL_VERSION, PROTOCOL_CODES } from '../g
 // Model 98 (decision 206 and the owner's ruling of 2026-11-30): a member's own things are his alone until he shares them, and a run that
 // binds an upload lends it to those who may see that run. The text of B02 R[3], B04 R[3] and R02 says it, and K06 is new.
 type Element = { id: string; group: string; name: string; definition: string; rules: string[]; changes98?: string[] };
-const model = JSON.parse(readFileSync(new URL('../model.json', import.meta.url), 'utf8')) as { version: number; elements: Element[]; formatProposals: { protocolCodes: Array<{ code: string; when: string; fix: string; callErrorCategory: string | null }> } };
+const model = JSON.parse(readFileSync(new URL('../model.json', import.meta.url), 'utf8')) as { version: number; elements: Element[]; formatProposals: { protocolCodes: Array<{ code: string; when: string; fix: string; english: { when: string; fix: string }; callErrorCategory: string | null }> } };
 const element = (id: string): Element => model.elements.find((candidate) => candidate.id === id)!;
 
 test('B02 R[3] no longer says an administrator reads what a member uploaded: the upload is his, and a run that binds it lends it', () => {
@@ -45,6 +45,6 @@ test('RECORD_VOCABULARY_UNREADABLE is registered with the text of its refusal an
   const row = model.formatProposals.protocolCodes.filter((code) => code.code === 'RECORD_VOCABULARY_UNREADABLE');
   assert.equal(row.length, 1);
   assert.equal(row[0].callErrorCategory, 'temporarily_unavailable');
-  assert.deepEqual(PROTOCOL_CODES.RECORD_VOCABULARY_UNREADABLE, { when: row[0].when, fix: row[0].fix });
+  assert.deepEqual(PROTOCOL_CODES.RECORD_VOCABULARY_UNREADABLE, { when: row[0].when, fix: row[0].fix, english: row[0].english });
   assert.equal(CALL_ERROR_CATEGORY_BY_CODE.RECORD_VOCABULARY_UNREADABLE, 'temporarily_unavailable');
 });

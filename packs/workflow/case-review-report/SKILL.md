@@ -5,7 +5,7 @@ description: Aggregate accepted case-review-verify records and the target test m
 
 # Final report (case-review-report)
 
-The last step of every case review opens this report run. 不分块也 opens it; verifications then has one row.
+The last step of every case review opens this report run, also when the map was not split; verifications then has one row.
 The Hub builds the table from accepted records and the source text. It is a view of checked data, not a new judgment.
 The first reviewer writes a short overall note and the reason for the level. Do not review again, and do not copy each case, finding or suggestion.
 
@@ -19,7 +19,7 @@ The first reviewer writes a short overall note and the reason for the level. Do 
 - When the summary says a conclusion, a level, an entry, the identity range or the first review's Hub check snapshot is missing, do the action it names: finish that block's verification, or send the missing entries through first review and verification again, then open the report. Do not guess a conclusion. The full counts are also at #/items/0/fields/review_coverage.
 
 The report entry is the first item (index 0). Copy its summary for the overall conclusion and level:
-overall code <码>, level <等级> (the worst block's, copied). The Hub takes the worst across blocks. The first reviewer does not recompute or override it.
+overall code <code>, level <level> (the worst block's, copied). The Hub takes the worst across blocks. The first reviewer does not recompute or override it.
 
 ## 2. Submit a short review note
 
@@ -30,23 +30,22 @@ A gap in the evidence may be another row, code=gap. Its rank still copies the re
 
 ## 3. Read the review table
 
-- The "完整的槽位模式" line of the start answer carries the run record's rec: reference. Use that reference. Do not assemble a digest by hand.
-- get_nodes <运行记录>#/items/0/fields/review_tables.
-- 有下一页, keep reading with the returned continuation until 读完. Do not treat a truncated page as the whole table. When the answer or the context cannot hold it, mark the part as section 4 says and hand over the authoritative record. Do not claim an unread part was read.
-- From each page take only the original after the “原文…：” line and before the page-end note and the “追踪” line. The table is not JSON. Do not transcribe it into JSON.
-- A continuation page's “（接上页：…）” is a protocol hint. Do not paste it into the table. When the page head says the text continues in the middle of a line, append it to that same line with no added newline. When it starts at the next line, keep the original newline.
+- `record` in the start answer is the rec: reference of the run record. Use that reference. Do not assemble a digest by hand.
+- Call get_nodes with the reference <record>#/items/0/fields/review_tables.
+- The answer has the original below the line "The original text, N characters:". Take only what stands below that line. The table is not JSON. Do not transcribe it into JSON.
+- Do not treat a text that the client cut off as the whole table. When the answer or the context cannot hold it, mark the part as section 4 says and hand over the authoritative record. Do not claim an unread part was read.
 - A sub-item in review_tables that has no finding folds to one line. The full table is on the same record at #/items/0/fields/review_tables_full, and only when the full table differs from the folded one. Otherwise review_tables is already the full table. The console run page also keeps the full text in the generic string fields.
 
 ## 4. Final answer
 
-Paste every page of review_tables as it stands, one page after another, 一个字不改. Do not reorder or merge cells.
-Read the frozen review_counts.characters first. total is the character count of the original. subitems gives each sub-item table's start/end in those characters. Use the counts against the original-text offsets from get_nodes. Do not count page heads, the 追踪 line or continuation hints as original text. Do not let the model guess the count.
-When the current answer cannot hold all of it, paste only the complete sub-item tables that fit. The pasted prefix ends at end of table X, and the pasted character count is that end. Do not call a half line or a half cell a complete table. 一张完整表也放不下时，写已贴 0/N 张、0/T 个字符，不勉强截断。
+Paste review_tables as it stands, without changing a character. Do not reorder or merge cells.
+Read the frozen review_counts.characters first. total is the character count of the original. subitems gives each sub-item table's start/end in those characters. Use the counts against the original text that get_nodes gives, without the line above it. Do not let the model guess the count.
+When the current answer cannot hold all of it, paste only the complete sub-item tables that fit. The pasted prefix ends at end of table X, and the pasted character count is that end. Do not call a half line or a half cell a complete table. When not even one complete table fits, write 0/N tables and 0/T characters, and do not force a cut.
 Whenever the paste is not complete (a partial set of sub-items is still original text), end the GFM table with a blank line, then add this line and do not change it:
 部分：已贴 X/N 张子项表，C/T 个原文字符；其余未贴，不代表没有问题。完整内容见控制台运行页 <运行页链接> 和本运行记录的 #/items/0/fields/review_tables_full；该字段不存在时 review_tables 本身就是完整表。
 Do not omit that line, and do not stop in the middle of the table or a cell without it. Then still give the review note and the authoritative reference. Unpasted and unread ranges stay with the console and the original record.
 Then write “## 评审意见” and paste the short report text and evidence gaps from the submission that was accepted.
-The last line is the 控制台运行页. Mark anything else you add as “模型转述，未经校验”.
+The last line is the console run page. Mark anything else you add as “模型转述，未经校验”.
 
 “Hub 检查” in the table lists only existing literal and catalog facts whose cause is classed against the source. Model findings and suggestions remain the verifier's judgment. The table head already names the model and the nature. Do not say the Hub verified business correctness.
 

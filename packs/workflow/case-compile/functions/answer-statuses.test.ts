@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { answerStatuses, refusedContent, uncheckedWhole } from './answer-statuses.ts';
+import { answerStatuses, refusedContent, saysInEnglish, uncheckedWhole } from './answer-statuses.ts';
 
 const claim = (text: string, verdict: string, english = 'A synthetic check passed.') => ({ pointer: '/steps/3', statement: { text, verdict, code: 'unknown_command', data: { large: true, english } } });
 const whole = {
@@ -27,6 +27,16 @@ test('an answer says the same of each item whether it carries the item statuses 
   ];
   assert.deepEqual(answerStatuses(minimal), expected('unknown_command'));
   assert.deepEqual(answerStatuses(whole), expected('/steps/3: The command is not in the tree.'));
+  // A Hub of after 2026-12-25 gives the English and the place beside each statement.
+  const told = structuredClone(minimal) as { item_statuses: Array<{ requirements: Array<{ statements?: Array<Record<string, unknown>> }> }> };
+  Object.assign(told.item_statuses[1]!.requirements[0]!.statements![0]!, { english: 'The command is not in the tree.', pointer: '/steps/3' });
+  assert.deepEqual(answerStatuses(told), expected('/steps/3: The command is not in the tree.'));
+  // Whether the English is in the answer itself decides if the kept result has to be read for it; what a passing check says is not asked for.
+  const silent = structuredClone(whole), passed = silent.result.partitions.pending[0]!.requirements[0]!.claims;
+  delete (passed[1]!.statement.data as { english?: string }).english;
+  assert.deepEqual([minimal, told, whole, silent].map(saysInEnglish), [false, true, true, true]);
+  delete (passed[0]!.statement.data as { english?: string }).english;
+  assert.equal(saysInEnglish(silent), false);
   assert.deepEqual(answerStatuses(null), []);
   assert.deepEqual(answerStatuses({ acceptance: 'not_accepted', errors: [] }), [], 'an answer with no result names no item');
 });

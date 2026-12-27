@@ -12,11 +12,13 @@ import { runCompileFlow } from './support/flow.ts';
 
 const skip = COMPILE_SKIP;
 
-test('S12 整条流程：一次没做完的编译，产品的参考资料有了新修订之后再启动，接着做完，不收起；命令变了，Hub 才说资料变了', { skip, timeout: 1_200_000 }, async () => {
+test('S12 整条流程：一次没做完的编译，产品的参考资料有了新修订之后再启动、没有写范围，接着做完原来那一条，不收起；命令变了，Hub 才说资料变了', { skip, timeout: 1_200_000 }, async () => {
   const ids = autoids(3), cases = standardCases(ids), part = [ids[0]!];
   const first = await runCompileFlow(bed, { cases, refuseLoginAtMerge: 1, only: part });
   assert.deepEqual([first.result.status, first.submissions], ['stopped', []], '设备登录被拒，第一次启动停下：' + JSON.stringify(first.result).slice(0, 1500));
   assert.ok(bed.gateway.behaviour.deniedLogins.includes(1), '编写之后确有设备拒绝登录');
+  // Decision 219, changed by the owner on 2026-12-23: the flow hands the plans in three times more by itself before it stops, and no more than that.
+  assert.deepEqual([first.commands.filter((one) => one.ran === 'submit-plans.ts').length, Object.values(json(join(first.folder, 'compile-checkpoint.json')).unsent_tries).map((one: any) => one.n)], [3, [3]]);
   const prepared = json(join(first.folder, 'pipeline.json')).cases;
   assert.deepEqual(prepared.map((row: { autoid: string; stage: string }) => [row.autoid, row.stage]), [[part[0], 'ready']]);
   for (const stage of ['重组', '编写', '审计']) {
@@ -30,6 +32,8 @@ test('S12 整条流程：一次没做完的编译，产品的参考资料有了�
   const second = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
   assert.deepEqual([second.result.status, second.result.totals, second.submissions], ['done', all(1), [1]], '接着做完的是原来那一条：' + JSON.stringify(second.result).slice(0, 1500));
   assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false, '参考资料有了新修订，这次编译没有被收起');
+  assert.deepEqual(second.agents.filter(label => /^(重组|编写|审计) /.test(label)), [], '已经过关的计划从设备结果继续，不再次派发');
+  assert.deepEqual(json(join(first.folder, 'open-compile.json')).scope.cases, part, '这次启动没有写范围，编的还是原来那一条');
   const told = (await bed.inputsNow(opened.recompose_run)).knowledge;
   assert.deepEqual([told?.sealed.root, told?.now?.root, told?.changed, told?.reference_changed], [reference.before, reference.after, false, true], 'Hub 说这个运行依赖的资料没有变，变的是参考资料');
   // every run of the compile, those the second launch opened too, locked the root the compile was opened on (decision 253)

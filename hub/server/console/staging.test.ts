@@ -1,3 +1,4 @@
+import '../../testing/own-folder.ts';
 // The staging store of 发布任务包: a stage belongs to the administrator who staged it, ends at its expiry (on access and by
 // its timer), when the store is full for the oldest one, when it is removed or taken and when the store closes; its
 // directory goes with it (a taken one when its step is done), and a directory offered to a closed store or without a

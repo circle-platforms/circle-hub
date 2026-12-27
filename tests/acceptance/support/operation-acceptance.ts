@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { KnowledgeContributionView } from '../../../contracts/src/contributions.ts';
-import { startPostgres } from '../../../hub/testing/postgres.ts';
+import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
 import { osIsolationAvailable } from '../../../hub/rules/api.ts';
 import {
   SESSION, enable, hookInput, scratch, skill,
@@ -14,9 +14,42 @@ import type { SourceArtifact } from '../../../hub/records/api.ts';
 import { openBed, type Bed } from './hub.ts';
 import type { McpClient } from './mcp.ts';
 
-export async function openOperationWorld(t: TestContext, options: { captureUrl?: string; manual?: boolean } = {}) {
+export const NO_ISOLATION = 'sandbox-exec 不可用；未验证真实 Hub 沙箱验收';
+
+/** The bed of the operation tests: knowledge-contribution, and the packs named in `packs`, are assigned to the reviewer. */
+export async function openOperationBed(postgres: TemporaryPostgres, options: { manual?: boolean; packs?: string[] } = {}): Promise<Bed> {
+  const packs = ['knowledge-contribution', ...(options.packs ?? [])];
+  const bed = await openBed({ postgres, repositoryPacks: packs, syncTwoName: options.manual !== true, syncOneName: options.manual === true });
+  for (const pack of packs) await bed.hub.assignPack(bed.reviewer.principal, pack);
+  return bed;
+}
+
+/**
+ * What one test has of its own on such a bed: a home of the capture skill, a session it is switched on for, and the connection of that
+ * session. Captures and receipts belong to the session, so tests with sessions of their own do not see each other's.
+ */
+export async function operationWorldOn(bed: Bed, t: Pick<TestContext, 'after'>, options: { session?: string; captureUrl?: string; manual?: boolean } = {}) {
+  const session = options.session ?? SESSION;
+  const local = await scratch(t as Parameters<typeof scratch>[0]);
+  if (options.captureUrl === undefined) await writeFile(local.tokenFile, `${bed.reviewer.token}\n`, { mode: 0o600 });
+  assert.equal((await enable(local, options.captureUrl ?? bed.hub.mcpUrl, session)).code, 0);
+  const client = await bed.connect(bed.reviewer, session);
+  const sync = options.manual === true ? bed.syncs.one : bed.syncs.two;
+  const build = options.manual === true ? bed.store.RELEASED : bed.site.RELEASED;
+  const produced = sync?.builds.find(row => row.name === build && row.outcome === 'produced' && row.root !== null);
+  assert.ok(produced?.root, 'the target synthetic build has a locked root');
+  return {
+    bed, local, client, root: produced.root, session,
+    product: options.manual === true ? bed.second.names[0] : bed.product.names[0],
+    productId: options.manual === true ? bed.second.line : bed.product.line,
+    build,
+  };
+}
+
+/** A bed for one test alone. */
+export async function openOperationWorld(t: TestContext, options: { captureUrl?: string; manual?: boolean; packs?: string[] } = {}) {
   if (!await osIsolationAvailable()) {
-    t.skip('sandbox-exec 不可用；未验证真实 Hub 沙箱验收');
+    t.skip(NO_ISOLATION);
     return null;
   }
   const postgres = await startPostgres();
@@ -25,25 +58,11 @@ export async function openOperationWorld(t: TestContext, options: { captureUrl?:
     await bed?.close();
     await postgres.stop();
   });
-  bed = await openBed({ postgres, syncTwoName: options.manual !== true, syncOneName: options.manual === true });
-  await bed.hub.assignPack(bed.reviewer.principal, 'knowledge-contribution');
-  const local = await scratch(t);
-  if (options.captureUrl === undefined) await writeFile(local.tokenFile, `${bed.reviewer.token}\n`, { mode: 0o600 });
-  assert.equal((await enable(local, options.captureUrl ?? bed.hub.mcpUrl)).code, 0);
-  const client = await bed.connect(bed.reviewer, SESSION);
-  const sync = options.manual === true ? bed.syncs.one : bed.syncs.two;
-  const build = options.manual === true ? bed.store.RELEASED : bed.site.RELEASED;
-  const produced = sync?.builds.find(row => row.name === build && row.outcome === 'produced' && row.root !== null);
-  assert.ok(produced?.root, 'the target synthetic build has a locked root');
-  return {
-    bed, local, client, root: produced.root, session: SESSION,
-    product: options.manual === true ? bed.second.names[0] : bed.product.names[0],
-    productId: options.manual === true ? bed.second.line : bed.product.line,
-    build,
-  };
+  bed = await openOperationBed(postgres, options);
+  return operationWorldOn(bed, t, options);
 }
 
-export type OperationWorld = NonNullable<Awaited<ReturnType<typeof openOperationWorld>>>;
+export type OperationWorld = Awaited<ReturnType<typeof operationWorldOn>>;
 
 export async function commandTarget(client: McpClient, root: string, path?: string): Promise<{ path: string; command: string }> {
   const page = await client.call('get_nodes', { root, paths: ['/commands'], depth: 6 });

@@ -4,6 +4,7 @@ import { canonicalBytes, type ActionBody } from '../records/api.ts';
 import type { DeviceReadTarget } from '../../contracts/src/pack.ts';
 import { setup } from './testing/context.ts';
 import { probes } from './testing/probes.ts';
+import { addSyntheticExecutor } from './testing/credentials.ts';
 
 const PATTERN = '^inspect [a-z0-9 ._:/"\'-]{1,200}$';
 const KEY = 'synthetic/device/b';
@@ -41,16 +42,16 @@ async function ready(options: { reply?: Reply; read?: Record<string, unknown> | 
 }
 
 test('one line is sent once through the per-seat read inside one gateway lease, with no certified premise, and the device words come back as received', async (t) => {
-  const { c, sent, target } = await ready();
+  const { c, sent, target } = await ready({ reply: command => scripted(command.replace(/ +/g, ' ')) });
   t.after(() => c.close());
   assert.deepEqual((await c.registry.get(c.executor.id))!.definition.premises, {}, 'nothing is certified: the call is the one every precheck sends');
   const [result] = await c.service.readDevices(c.owner, 'run_synthetic', [target('inspect   peers')]);
   assert.equal(result!.missing, null);
   assert.equal(result!.sent, true);
-  assert.equal(result!.line, 'inspect peers', 'the line as it was sent');
+  assert.equal(result!.line, 'inspect   peers', 'the line as it was sent');
   const answer = result!.answer!;
   assert.deepEqual([answer.has_output, answer.output, answer.truncated, answer.withheld, answer.anomaly], [true, KNOWN['inspect peers'], false, false, null], 'the device words, as received');
-  assert.deepEqual(sent, [{ seat: 1, command: 'inspect peers', ticket: 'synthetic-ticket' }], 'one call: the seat of the device, the line, the gateway lease of this read');
+  assert.deepEqual(sent, [{ seat: 1, command: 'inspect   peers', ticket: 'synthetic-ticket' }], 'one call: the seat of the device, the line, the gateway lease of this read');
   assert.ok(!c.calls.includes('send_blob') && !c.calls.includes('inspect_slot'), 'nothing is dispatched or prechecked');
   assert.deepEqual(c.calls.filter((name) => ['open_slot', 'inspect_seat', 'close_slot'].includes(name)), ['open_slot', 'inspect_seat', 'close_slot'], 'read inside one gateway lease, released after');
   const raw = await c.kit.artifacts.source(c.admin, answer.reference.slice(4), { consumer: 'function' });
@@ -60,7 +61,7 @@ test('one line is sent once through the per-seat read inside one gateway lease, 
   assert.equal(new TextDecoder().decode(stored!.bytes!), KNOWN['inspect peers']);
   const logged = (await c.kit.store.find<ActionBody>({ kind: 'action', key: 'dispatch.phase', value: 'device_read', limit: 5 })).items;
   assert.equal(logged.length, 1);
-  assert.deepEqual([logged[0]!.body.detail.line, logged[0]!.body.detail.has_output, logged[0]!.body.inputs], ['inspect peers', true, [answer.reference, answer.text_reference]]);
+  assert.deepEqual([logged[0]!.body.detail.line, logged[0]!.body.detail.has_output, logged[0]!.body.inputs], ['inspect   peers', true, [answer.reference, answer.text_reference]]);
 });
 
 test('a device that prints nothing is an observation of no output, with no text original', async (t) => {
@@ -177,4 +178,19 @@ test('reads and questions of one executor are queued: the next gateway lease is 
   assert.equal(second![0]!.answer!.output, KNOWN['inspect units']);
   assert.equal(asked![0]!.missing, null);
   assert.deepEqual(c.calls.filter((name) => ['open_slot', 'inspect_seat', 'ask_position', 'close_slot'].includes(name)), ['open_slot', 'inspect_seat', 'close_slot', 'open_slot', 'inspect_seat', 'close_slot', 'open_slot', 'ask_position', 'close_slot'], 'never two gateway leases of this executor at once');
+});
+
+test('two executors behind one gateway take turns: the devices and the test hosts of an environment have one gateway lease between them', async (t) => {
+  const { c, target } = await ready({ delay: { inspect_seat: 30 } });
+  t.after(() => c.close());
+  const hosts = await c.kit.artifacts.ingest({ bytes: canonicalBytes({ id: 'synthetic-hosts', devices: [1, 2].map((n) => ({ interfaces: [{ address: `198.51.100.${n}/24` }] })) }), mediaType: 'application/json', origin: { upload: { session: 'synthetic' } }, author: { user: c.owner.id }, provenanceType: 'declared', visibility: { readers: [c.owner.id, c.admin.id], admins: true, packs: [], shareable: false } });
+  const { credential: _, ...declared } = (await c.registry.get(c.executor.id))!.definition as unknown as Record<string, unknown>;
+  await addSyntheticExecutor(c.kit, c.registry, c.admin, { ...declared, target: 'synthetic-hosts', manifest_sha256: hosts.body.sha256, resources: ['synthetic/host/a', 'synthetic/host/b'] }, 'synthetic-hosts-credential');
+  const [device, host] = await Promise.all([
+    c.service.readDevices(c.owner, 'run_first', [target('inspect peers')]),
+    c.service.readDevices(c.owner, 'run_second', [target('inspect units', { inventory: hosts.body.sha256, keys: ['synthetic/host/b'] })]),
+  ]);
+  assert.equal(device![0]!.answer!.output, KNOWN['inspect peers']);
+  assert.equal(host![0]!.answer!.output, KNOWN['inspect units']);
+  assert.deepEqual(c.calls.filter((name) => ['open_slot', 'inspect_seat', 'close_slot'].includes(name)), ['open_slot', 'inspect_seat', 'close_slot', 'open_slot', 'inspect_seat', 'close_slot'], 'the second lease is taken after the first is given back');
 });

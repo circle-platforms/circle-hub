@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { readPackDirectory } from './directory.ts';
@@ -290,6 +291,30 @@ test('versions have one spelling, and each kind keeps to its own declaration fil
   await refused(withFiles(productPack(), { 'workflow.json': base.files['workflow.json'] }), 'manifest.foreign_file', { file: 'pack.json' });
   await refused(withFiles(productPack(), { 'samples/positive/s.json': base.files['samples/positive/titles-good.json'] }), 'samples.unknown_check');
   await refused(withFiles(systemPack(), { 'checks.json': base.files['checks.json'] }), 'manifest.foreign_file');
+});
+
+/** The problems found when the folder of a pack is read whose pack.json was changed after it was written; null when it reads. */
+async function readingProblems(change: Json): Promise<PackProblem[] | null> {
+  const written = await writePack(join(temp.path, `v${++n}`), base);
+  const path = join(written.dir, 'pack.json');
+  await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')) as Json, ...change }));
+  const read = await readPackDirectory(written.dir);
+  return read.ok ? null : read.problems;
+}
+
+test('the lowest Circle version a pack asks for is MAJOR.MINOR.PATCH: a range sign or a missing part is refused when the folder is read, and the refusal names the field', async () => {
+  assert.equal(await readingProblems({ engines: { circle: '1.19.0' } }), null);
+  for (const circle of ['>=1.19.0', '1.19', '^1.19.0']) {
+    const problems = await readingProblems({ engines: { circle } });
+    assert.ok(problems?.some((p) => p.rule === 'manifest.shape' && p.file === 'pack.json' && p.field === '/engines/circle'), `${circle}: ${JSON.stringify(problems)}`);
+  }
+});
+
+test('a format version this Hub does not read is refused with the name of the file and the version it reads', async () => {
+  const problems = await readingProblems({ schema: 'pack@2' });
+  assert.ok(problems?.some((p) => p.rule === 'manifest.shape' && p.file === 'pack.json' && p.field === '/schema' && p.message.includes('pack@1')), JSON.stringify(problems));
+  const workflow = await refused(editJson<Json>(base, 'workflow.json', (w) => void (w.schema = 'workflow@2')), 'workflow.shape', { file: 'workflow.json', field: '/schema' });
+  assert.ok(workflow.message.includes('workflow.json') && workflow.message.includes('workflow@1'), workflow.message);
 });
 
 test('a version is short enough to be named: id@version at most 100 characters', async () => {

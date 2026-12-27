@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile-criterion-review",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "kind": "workflow",
   "title": "编译判据独立复核",
   "description": "由非作者账号复核类型化判据，机械核原声明与逐字引文",
@@ -55,6 +55,11 @@
       "path": "tables/criterion.schema.json",
       "sha256": "2cc805844e70718ed1b06ee23770bcc6b75a5a65c1224f808f706cc9ea93f849",
       "size": 1559
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "a4ec04d4ada8866289bd7a4e870aa5fd37e2bcfdd51dfc10b0685abb616b858b",
+      "size": 3007
     },
     {
       "path": "workflow.json",

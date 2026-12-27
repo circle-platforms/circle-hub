@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "criterion-review",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "kind": "workflow",
   "title": "判据变更声明复核",
   "description": "非作者账号复核声明；不修改原件、不代替人判断",
@@ -55,6 +55,11 @@
       "path": "slots.schema.json",
       "sha256": "7e0d2873b86a162a439ac878c5d7568bd925ce37ea42afe10c3882335e403e7b",
       "size": 582
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "ded2fbbf48ec67603a9c5a331b928f2a177935761c7814df225955a1d1908f7e",
+      "size": 3810
     },
     {
       "path": "workflow.json",

@@ -57,8 +57,18 @@ original only; the Hub drafts nothing. Ordinary run-file uploads retain their be
 idempotent annotation, because a stale version or duplicate entry may be refused.
 
 `get_nodes` accepts `space=team` or a personal owner id and defaults standalone reads to the caller. `search` plus generated
-`scope` (personal/team/shared/all) is standalone only, with bounded cursor pages. With `run`, search is refused by the
-registered `SPACE_SEARCH_IN_RUN` code; address reads use the run's frozen roots and initiator permissions. `resolve_reference`
+`scope` (personal/team/shared/all) is standalone only, with bounded cursor pages. With `paths` it searches only the entries at or
+below them, and not the knowledge bases, which no path leads to; an empty list of paths is no list. `coverage` says how many entries
+were listed up to the page and found in all, and its note names every version line and space that was searched with its count. What
+the first page left out of the knowledge bases keeps the later ones from being told as complete.
+With `run`, search is refused by the
+registered `SPACE_SEARCH_IN_RUN` code; address reads use the run's frozen roots and initiator permissions. What was asked for and not
+read is in `warnings`, in the text and in the fields: a path that is not there (`SOURCE_ABSENT`, with the first level that is
+missing), one the account may not read, a part that was not searched, and the personal knowledge that an account keeps on its own
+devices only. Where nothing that was asked for may be read, or no path of a search is there, the call is refused with that code. No
+answer calls absent what was not looked at. `resolve_reference` says so too: a root without a command tree, a tree that is not
+complete or that a preview in the run does not load, and the sources whose text the caller cannot read are named instead of “not found”
+(`hub/runs/engine/preview.ts`). `resolve_reference`
 reads space tree addresses and admitted constituent sources as well as legacy product roots. Node and exact-entry text disclose verification status, grounds and quotations because clients consume the text answer. Current grants are checked
 again when an old address is used, and a raw `rec:` space record cannot disclose an ungranted directory.
 
@@ -103,7 +113,8 @@ administrator commands of `cli-admin.ts`.
 | `mcp.ts` | `POST /mcp`: bearer token per request, bounded body, one JSON-RPC request per POST, one SDK `Server` + stateless JSON transport per request, call-log lines; the handlers of `resources/*` and `GET /mcp?stream=resources` hand over to `mcp-resources.ts` |
 | `mcp-resources.ts` | the MCP resources: the three address forms, `resources/list`, `templates/list`, `read`, `subscribe`, `unsubscribe`, the in-memory subscription broker and the `text/event-stream` of `GET /mcp?stream=resources` |
 | `tools.ts` | the six tools: input parsing, server-owned semantics, delegation, output validation, isError, annotations per caller, the text context of each answer |
-| `text.ts`, `budget.ts`, `claims.ts` | the Chinese content text, whole (decisions 157 and 158), page cursors, the fallback text of an answer whose text cannot be laid out, claims in `DISPLAY_ORDER`, terminal symbols and kinds, item cells |
+| `for-model.ts`, `text.ts`, `admin-fixes.ts` | what a tool says to a model, in English: the one place where the English that stands beside a Chinese text takes its place, the content text of every tool, whole (decisions 157 and 158), page cursors, the next step an administrator can take himself |
+| `claims.ts` | the Chinese words for claims in `DISPLAY_ORDER`, terminal symbols and kinds, item cells and counts, for the console and the command line |
 | `readers.ts` | the refs `SourceReader` on `Artifacts.source` and the `RecordReader` with R02 visibility |
 | `notes.ts` | admin notes and operator log text that records accept (no NUL, no lone surrogate, cut between code points) |
 | `upload.ts` | strict base64, media types (given, by name, sniffed), the parser structure summary |
@@ -332,56 +343,52 @@ Every tool call:
 1. takes the arguments as the server parsed them from the body, not the SDK's validated copy (whose record schema drops
    members such as `__proto__`), and parses them with the tool's zod schema; a failure is a protocol error
    `SUBMISSION_SCHEMA_VIOLATION`, one per issue (at most 20) with the RFC 6901 pointer of the argument (an unknown key
-   points at the key) and a Chinese fix, in the tool's empty shape (D05 R[3]). **Except `submit_result`**, whose arguments
+   points at the key), the value received, the values allowed and a fix, in the tool's empty shape (D05 R[3]). What a rule allows is told in the words
+   the contracts give it. A value that has to have one of several forms is told the forms, and a bare text that one of them takes also how to write it;
+   where the value was meant as one of them, what is wrong inside it is told at its place. **Except `submit_result`**, whose arguments
    go to `RunsService.submitResult` exactly as received (see Deviations); the call log digests the same object;
 2. runs the server's own semantics or the service, with `CallContext { traceId, sessionId }` plus `adminNote(reason)`;
 3. adds the trace id and validates the answer against the tool's output schema; an answer that does not conform is never
-   sent: the caller gets JSON-RPC error -32603 ("Hub 内部错误", with the trace id) and the reason goes to the admin note.
+   sent: the caller gets JSON-RPC error -32603 (with the trace id) and the reason goes to the admin note.
    A thrown error with a registered protocol `code` becomes that error answer (its message and fix); a thrown
    `SOURCE_UNAVAILABLE` is answered neutrally and its message goes to the admin note; anything else is -32603;
-4. returns `structuredContent` (the validated answer), `isError = (call_result === 'error')` (the envelope makes this
-   exactly "protocol error or a receipt that is not accepted"; unknown never is), and **one** content block of Chinese
-   plain text (D05 R[0], display rule 11: content is plain text, the JSON is structuredContent). The real Circle client
-   hands the model this text only (structuredContent never reaches it). No text is cut to a length (decisions 157 and
-   158, `budget.ts`): Circle 1.14 keeps a result over 80,000 characters in a file and gives the model its path and start.
-   The facts a model works from come first, a field longer than its cap keeps its start and names where the whole is, one
-   note before the trace line names what was shortened, and the trace line `追踪 <trace>` is always last. A text that cannot be laid out (a defect, for
-   example a production result the engine handed over without its partitions) never costs a valid answer: the call gets
-   `fallbackText` (outcome, receipt and counts, the run, the error codes, the stored result, the console page, the trace)
-   and the reason goes to the admin note. What the texts say:
-   - `submit_result`: first the receipt, the partition counts and the unknown count; then per requirement how many items
-     are satisfied, unsatisfied (by reason) or pending and per layer how many have each terminal (`本层不适用` for an
-     undeclared layer); the errors (per code with the fix they share, then one line each with rounds left); the
-     cross-item claims; the **问题与未知** list (one line per item and requirement that needs attention: id | label |
-     partition | requirement | terminals | status | message); then every item with its requirements and the fields of
-     their claims in `DISPLAY_ORDER` (D05 R[6]). An answer that carries a result, accepted or not, names its stored record
-     (`存下的结果 rec:<digest>`) and the notes read the rest from it by page cursor.
-   - `start_run`: the run, pack, target and locked root; for a production run (all requirements facts) the result first:
-     its counts, the per-requirement counts, the 问题与未知 list and `完整结果 rec:<result>` with how to page through it;
-     the procedure, the requirements, the sources and the evidence gaps (`数据缺口`); the items as **id | label |
-     summary**, one line each (ItemProjection.summary: a model reads items as id, label and summary only), where the
-     items are being said once by a rule (`位置：每个条目的位置都是 …` or `… 加上条目编号`), per item only for a short
-     list that follows no rule (at most 50); the **compact slot schema** (one line per slot key: fields, closed sets,
-     bounds) with the whole JSON Schema named at `rec:<run record>#/slots/schema`; an example `submit_result` on one line.
-     Items, procedure lines and schema left out are read from the run record (`rec:<run record>#/items`, `/instructions`)
-     by page cursor.
-   - `get_nodes`: a page of a source, a record value or a validation result read by reference, with `下一页：get_nodes
-     {"reference":…,"cursor":…}` while more follows; node children and entry data; the structure summary of a
-     function-only source.
-   - `list_task_packs`: every pack with its inputs, parameters, requirements (in brief when the whole details do not fit, see below) and an example `start_run` call that
-     parses with StartRunInput; `upload_file` and `resolve_reference` in the same style.
+4. puts the answer into the language of its reader (`for-model.ts`; the owner's decision of 2026-12-25: what a tool says is English, what only
+   people read is Chinese). Records, thrown errors, the console, the command line and the log keep their Chinese; the English stands beside it,
+   in `english` of an object (one text for each field it stands beside) or in `data.english` of a claim's statement, and `forModel` puts it in the
+   place of the Chinese, once, for every tool. An error of a registered code that carries no English is told by the English of its code
+   (`PROTOCOL_CODES`, `CORE_VIOLATION_CODES`), with its own words as a quotation. What an author, a parser or a caller wrote, and what an older
+   record says, is not translated: a sentence that holds it quotes it (`said`). A text that only a tool says is written in English alone;
+5. returns `structuredContent` (the validated answer), `isError = (call_result === 'error')` (the envelope makes this
+   exactly "protocol error or a receipt that is not accepted"; unknown never is), and two content blocks: the text of the answer
+   (`toolText`, D05 R[0], display rule 11) and the answer as JSON below `Machine-readable answer` (`modelReferencesText`). A client that gives its model the
+   text gives it both blocks, so a long text that the first one has word for word is left out of the second, and `texts_above` names the fields it was left
+   out of; the answer of `submit_result` stands whole there, because the tools of the packs read it from that block. No text is cut to a length
+   (decisions 157 and 158): Circle keeps a result over 80,000 characters in a file and gives the model its path and start. A text that cannot be
+   laid out (a defect, for example a production result the engine handed over without its partitions) never costs a valid answer: the call gets
+   `FALLBACK_TEXT` and the reason goes to the admin note. What the texts say:
+   - an error: its category in the words of its code, what is wrong, its place (the JSON Pointer), what is missing, the values allowed (at
+     most 20 written out), then `Next:` with the step the refusal names; errors with the same step share it. An administrator gets the step he can
+     take himself (`admin-fixes.ts`), whose commands come from the registry. `refusal-escalate.ts` gives a repeat of the same error within an hour its
+     count, an example of the right form (none for the content of a file) and what ends the repeats. A running Hub adds none of this: the call log
+     keeps no place of an error, so its `countRecentErrors` answers 0 to every question that names one;
+   - `submit_result`: the receipt with the counts of the partitions and of the items without a conclusion; then one line for each item: its id, case number
+     and title, its partition, and each requirement that failed, has no conclusion or has a finding that does not block, with what its claims say after the
+     place they are about. Unknown is told as unknown, a judgement of a model as one that nobody has confirmed. Then the claims that belong to no
+     item, what was stored, the notes on the run on the devices (which sentence a note gets is decided by its fields, never by its words) and the errors;
+   - `start_run`: the run, its build, what the version it locked lacks, then the items to check with their summaries or, for a production run, the lines of its
+     result; the sources read in part or not at all, proposed changes of requirements, and what the devices showed;
+   - `get_nodes`: a source as it is, a stored result as above, nodes with their entries, grounds and contributions, the sources the reader added to
+     the version, search hits as leads, memory, the state of a call; what follows a page is named by `next`;
+   - `list_task_packs`: how many workflows and skills the account can use and how many are not assigned, or how many were found where one `pack_id` or
+     another kind than workflows was asked for; every pack once, with its inputs and parameters when its details are on this page; `upload_file` and
+     `resolve_reference` in one or a few lines.
 
-   The **text context** the server passes (`TextContext` of `text.ts`): `paging: true` for every tool (the server takes
-   `get_nodes {reference, cursor}`, so texts offer page cursors rather than byte ranges); for `get_nodes` with a
-   reference the caller's `cursor`; for `start_run`, from `ServerDeps.runsDetail.startRunDetailed`, `record:
-   rec:<run record>`, `production` (the whole result, only when it is the one the answer's `result` names), `unavailable`
-   and `gaps`; for `submit_result` `record: rec:<validation result>`, looked up with `runsDetail.getResult` by the
-   result's run and submission digest. A missing or failed lookup is retried once; each miss records a private `defect.result_lookup_miss metric=1` event. Exhaustion preserves the receipt and result, adds a structured SOURCE_RETRYABLE diagnostic naming the missing reference, next retry time and console/admin recovery, and never charges a repair round.
-   Without `runsDetail` start_run uses `RunsService.startRun` and the texts name the console page instead of records.
-
-   The **word for an item** (`TextContext.itemLabel`): the answers name the items of a run (the `CASE-0 …` lines, `没有需要核对的…`, `…尚未读全`, the next steps) with the word the workflow the run froze declares in `workflow.json` `item_label` (W01 calls an item 条目, the word used when a workflow declares none). The server reads it with `WorkflowStore.byDigest(run.pack_digest, run.pack_space)` for the run the call names, and, for a stored result read by its reference alone, from the run that result belongs to (`readReference`); the word of a version is read once per workflow store, a published version never changing; a version that cannot be loaded again leaves the default and the answer is never refused for it. Still written 原始用例 in `text.ts` because they speak of original cases, not of the items of the run: the count of the cases a review report holds (`itemSummary`, the `review_counts` of `case-review-report`), the caveat that device words are no basis for the expected result of an original case, and the note on memory. The vocabulary's own label `author_input` → “原始用例的问题” is not ours to change, and the `original_cases` member of the references block is read by `case-compile`, so it keeps its name.
-
-   The **member's sentences** (`member-prose.ts`): in the sentences the Hub writes for a member (refusals and their next steps, the statements of conclusions and claims, dispatch notes, notes, warnings and what the Hub did) no identifier of its own stands: an entity id (`run_…`), a reference with its selector, a bare SHA-256 and a pointer into a record. A refusal that named one says which kind of object it was (`这次运行`, `这份原件`, `这条记录`). An administrator reads the sentence whole. What a reader quotes from a source (evidence, manual text, device output, source texts) is never touched, and `structuredContent`, the references block (`供模型引用`) and the call log keep every identifier. Short digests of twelve characters, the lease keys of a test environment and the stage names of an administrator's dispatch note are not shapes the contracts register, so they stay where a pack or the dispatch package wrote them.
+   The **text context** the server passes (`TextContext` of `text.ts`): the items of the run; for `get_nodes` with a reference the caller's
+   `cursor`; for `start_run`, from `ServerDeps.runsDetail.startRunDetailed`, `record: rec:<run record>`, `production` (the whole result, only when it
+   is the one the answer's `result` names), `unavailable` and `gaps`; for `submit_result` `record: rec:<validation result>`, looked up with
+   `runsDetail.getResult` by the result's run and submission digest. A missing or failed lookup is retried once; each miss records a private
+   `defect.result_lookup_miss metric=1` event. Exhaustion preserves the receipt and result, adds a structured SOURCE_RETRYABLE diagnostic with the next
+   retry time, and never charges a repair round. Without `runsDetail` start_run uses `RunsService.startRun`.
 
 Trace id: the trace-id of a valid W3C `traceparent` (version 00 exactly four fields, not `ff`, no all-zero ids), else a
 new random one per request. Session id: the `Circle-Session-Id` header, kept when it is 1-200 printable ASCII
@@ -390,13 +397,15 @@ whose `Prefer` header asks for `return=minimal` (RFC 7240; of a preference given
 accepted `submit_result` answer with `item_statuses` in the place of `result` (decision 251): the status of each
 requirement of each item and the statements that were not judged correct, up to eight a requirement. The text is laid out
 from the whole result first and the record written is the same; a result the statuses cannot be taken from, or a minimal
-answer that fails the output schema, is sent whole with an admin note. No other tool reads the preference.
+answer that fails the output schema, is sent whole with an admin note. Only a program asks for a minimal return, so with it every tool keeps
+both languages in `structuredContent` and in the JSON block: what was stored or thrown in Chinese, which the program shows to people, and its `english`.
 
 Semantics owned by the server:
 
-- `list_task_packs`: `WorkflowStore.summaries(user)` filtered by `kind` and, when supplied, an exact `pack_id`. The optional zero-based `offset` continues that same filtered list. When even the brief form exceeds the text budget, the answer supplies the next offset and retains the filters; an unknown or unassigned ID produces the same empty list. The list is live, so an assignment or publication change between pages can change positions. When the whole details of the listed packs do not fit one answer, every pack is shown briefly instead of some in full: its description, the start of each input's description and how it is written, its parameter names and the example; the head of the details is marked 部分 and names what is left out and how to read one pack by its exact `pack_id` (A05 R[1]). An exact `pack_id` query keeps the full form: a single pack too long for an answer is then left out with a note pointing at the console. With the optional `booking: {run, workflow}` the answer also carries `booking_documents` (`DispatchView.bookingDocuments`, answered by `ExecutorRegistry.bookingDocuments`): for each distinct configuration of the enabled executors whose resources the caller's own booking still holds, the named documents they declare for that team workflow, and the booking's own manifest. A workflow the caller cannot use, a run that does not exist, a run of another account and a booking that holds no live lease each get their own refusal; the rows come from the executor registrations and the lease table, never from the caller's word (`hub/dispatch/README.md`).
+- `list_task_packs`: `WorkflowStore.summaries(user, pack?)` filtered by `kind`. With an exact `pack_id` the entries of that id are made alone, and they are the very ones that the whole list has; an id that lists nothing is refused with its cause (`packRefusal`). The optional zero-based `offset` continues the same filtered list, and no list is cut for its length (decision 170). The list is live, so an assignment or publication change between pages can change positions. No list opens a file of a skill: the decisions in records say which version is installed or in use and who may use it (`PackRegistry.installedVersions`, `usable`), and the files are checked where the skill is used. `member_capabilities` tells of every pack the account may use, whatever was asked for: a call with `pack_id` takes the names of the others from `names`, and the workflows that are not assigned are counted by their ids (`unassignedWorkflows`). With the optional `booking: {run, workflow}` the answer also carries `booking_documents` (`DispatchView.bookingDocuments`, answered by `ExecutorRegistry.bookingDocuments`): for each distinct configuration of the enabled executors whose resources the caller's own booking still holds, the named documents they declare for that team workflow, and the booking's own manifest. A workflow the caller cannot use, a run that does not exist, a run of another account and a booking that holds no live lease each get their own refusal; the rows come from the executor registrations and the lease table, never from the caller's word (`hub/dispatch/README.md`).
 - `upload_file`: `file_path` is base64, decoded strictly (canonical padding; a second spelling of the same bytes is
-  refused); the cap is `min(limits.maxUploadBytes, MAX_UPLOAD_BYTES)`, checked before decoding; the media type is the
+  refused). A client that sends files puts the content in the place of the path (Circle finds the field by its `contentEncoding`); a path that any
+  other client sends is refused, and named as a path where its form shows it. The cap is `min(limits.maxUploadBytes, MAX_UPLOAD_BYTES)`, checked before decoding; the media type is the
   argument's (validated like records), else by the file name's extension, else sniffed (JSON, HTML, XML, UTF-8 text,
   else `application/octet-stream`); `Artifacts.ingest` with origin `upload {session}`, author the caller, provenance
   `declared` by default or `client_captured` when the optional `provenance_type` explicitly says so (K03 R[7]); other
@@ -981,10 +990,10 @@ pages and tools described elsewhere in this README are what exists.
    not JSON-RPC -32602, as the brief asks; unknown tool names are -32602.
 3. An answer that would violate its output schema, and an untyped exception, are JSON-RPC -32603: an internal failure is
    not a tool result, and no registered code exists for it.
-4. The content carries two plain-text blocks alongside `structuredContent` (`tools.ts`): first the reader-facing summary
-   from `toolText` (or `fallbackText`), followed by the `modelReferencesText` JSON block (`供模型引用\n...` with
-   `original_cases` and `source_context` when present), matching the MCP specification's backwards-compatibility SHOULD
-   for clients that ignore `structuredContent`. Open question for the owner below.
+4. The content carries two plain-text blocks alongside `structuredContent` (`tools.ts`): first the text
+   from `toolText` (or `FALLBACK_TEXT`), followed by the `modelReferencesText` JSON block (`Machine-readable answer\n...` with
+   `original_cases` when present), for clients that ignore `structuredContent`. Claude Code and Codex give a model `structuredContent` alone, so whatever a
+   text says stands in a field too: `done`, `notices` and `source_context` of `start_run`, `context_unread` of `list_task_packs`.
 5. One SDK `Server` per request and one JSON-RPC message per POST: stateless mode, no batches, no server-initiated
    notifications about tools (`listChanged: false`; a client re-lists tools to see assignment changes). The one state the
    endpoint keeps is the in-memory subscription to resources (see Resources above); a restart ends it.
@@ -1015,7 +1024,7 @@ pages and tools described elsewhere in this README are what exists.
     (`operator-token reissue`). Asking before is not possible without the token id of an authenticated token (see Needs).
 18. **The knowledge views do not make start_run open-world**: the server names their system (`KNOWLEDGE_VIEW_SYSTEM`,
     pinned by a test to hub/knowledge's `VIEW_SYSTEM`) instead of importing hub/knowledge, as decision 10.
-19. **A valid answer is never lost to its text** (`fallbackText`, the reason in the admin note).
+19. **A valid answer is never lost to its text** (`FALLBACK_TEXT`, the reason in the admin note).
 20. **The bot host is told where to use its credential.** The frame the Hub hands the host carries
     `mcpDelegation: { token, url, certificateSha256? }` (`bot-delegation.ts`; built in `personal-bot.ts` for the member door
     and for the two channel actions that reach the host). `url` is the origin the request that caused the call reached the Hub
@@ -1139,8 +1148,8 @@ pages and tools described elsewhere in this README are what exists.
     number. What the Hub keeps of a conversation (`bot_conversation_states`: the status of the host's latest report, and when it came) can be old, so it never
     decides whether a task runs; it only dates one. A request that is queued and one that waits for his decision count as running.
     (2) **A bot at work.** The action is refused before anything is written, and the host is told nothing but the question: `ConflictError` with `BOT_CONFLICT`,
-    printed in the CLI's two lines (the category word and a sentence of fact after 错误：, the next step after 处理：; together the call error of
-    `call-error-category.ts`): “已被占用：成员 X 的机器人正在运行任务，Hub 最近一次记下它在运行是 <time>，这次操作会取消它。”“请等任务结束后再试；成员自己可以停止他的任务，停止后就可以取消。”
+    printed in the CLI's two lines (the category word and a sentence of fact after 错误：, the next step after 处理：; together a call error,
+    `formatCallError`): “已被占用：成员 X 的机器人正在运行任务，Hub 最近一次记下它在运行是 <time>，这次操作会取消它。”“请等任务结束后再试；成员自己可以停止他的任务，停止后就可以取消。”
     A member the action would not take the bot from is not named (one enabled one by one under the narrower scope, one already switched off, an account stopped or
     deleted); several who work are named in one answer, in the order of their ids.
     (3) **Since when.** The Hub keeps no time at which a request began: `updated_at` of a conversation is rewritten by every report. So the time is the latest time
@@ -1217,7 +1226,8 @@ pages and tools described elsewhere in this README are what exists.
 31. **The MCP instructions name the product lines the caller reads** (`instructions.ts`, `mcp.ts`; decision 231). One paragraph after the
     one on local tools names "<product> <line>" for each line with a current root (and "<product>" for an unversioned root) of the products
     the caller may read, and asks for product questions to be answered from those manuals with `get_nodes` search and their paths; the
-    lines are read once a minute per caller. Without one the instructions are exactly `SERVER_INSTRUCTIONS`.
+    lines are read once a minute per caller. Without one the instructions are exactly `SERVER_INSTRUCTIONS`. With eight lines the text
+    stays below the 4,096 characters that Claude Code shows of it (`instructions.test.ts`; `contracts/README.md` says what each client shows).
 
 ## Limits
 
@@ -1252,7 +1262,7 @@ temporary directories, synthetic packs and fakes (`hub/server/fakes.ts`: invente
 in-memory operator tokens and loopback only:
 
 - `mcp.test.ts`: streamable HTTP via SDK client + raw POSTs, tool schemas/annotations (`start_run` open/closed-world), `isError` matrix, absent=forbidden, call-log redaction/traceparent/sessions/revocation, concurrency, `__proto__`, paging cursors, stored-result lookups, and failure isolation.
-- `text.test.ts` & `budget.test.ts`: Chinese plain-text answers across 5–3,000 items, cursor slicing (including surrogate pairs), and `fallbackText`.
+- `for-model.test.ts`, `text.test.ts`, `text-history.test.ts`, `dispatch-note.test.ts`, `admin-fixes.test.ts`: which texts of an answer a model gets in English and what is quoted, what each text states, stored results of older shapes, and the steps of an administrator. Every text is checked for Chinese outside a quotation.
 - `http.test.ts`, `console.test.ts`, `cli.test.ts`, `units.test.ts`: `/healthz`/`release.json`, request-target/Host/Origin/DNS-rebinding guards, body budget/graceful close, CSP/CSRF/cookie security and read-only console views, operator-token/user/log/run CLI escaping, and unit parsers.
 - `run-export.test.ts`: the pure `exportRange` of the complete run export (`Range` reads of one export in pieces): the pieces of every size join to the export and each carries the `ETag` and `Repr-Digest` of the whole and the `Content-Digest` of the piece; an end past the export is cut; a range outside the export or not written as one `bytes=<first>-<last>` is 416 with the length; an `If-Match` that is not the export's ETag is 412 for every range, judged before the range. No database and no server.
 - `local-tools.test.ts`: raw local-tool export, `Cache-Control: private, max-age=31536000, immutable`, auth-gated `If-None-Match` (`304`), `Vary: accept`, and deterministic `application/gzip` tarball packing/unpacking.
@@ -1321,15 +1331,12 @@ in-memory operator tokens and loopback only:
   and grants `CIRCLE_HUB_DATABASE_USER`.
 - **records/contracts**: a protocol code for an upload over the size limit (already requested by records); the server
   answers `SUBMISSION_SCHEMA_VIOLATION` at `/file_path` until then.
-- **owner**: confirm decision 4 (returning two text blocks — reader-facing plain text plus the `供模型引用` serialized
-  JSON block alongside `structuredContent` — measured on the real Circle client where only text blocks reach the model)
-  or whether to cap the size of the second block.
 
 ## 包内本地工具的原字节下载
 
-`/local-tools/<包>@<版本>` 返回发布清单的规范 JSON 字节，包号是其 SHA-256；后接清单路径时返回该文件的原字节，连同 Content-Digest 和 ETag。每次请求先核 Bearer 令牌，再经 WorkflowStore.forUser 核对版本分配和退役状态；版本必须带 tools/。没有本地工具、清单外路径、穿越路径、编码斜杠和版本引用格式不对的回答字节相同（404）。版本不存在、已退役、技能包没有安装这三种也答 404，但各说各的一行话：事实加下一步，用的是 `pack-words.ts` 里 `list_task_packs` 和 `start_run` 说同一件事的句子（三处的下一步都以哪里查看可用的工作流和技能收尾，`assemble/testing-real.test.ts` 把引擎、`list_task_packs` 和下载出口的整句并排比对），引用写完整的 `<包>@<版本>`，免得客户端把三件事当成一件去试别的版本号；版本存在而没有分配答 403，说明谁能分配（D05 R[3]）；账号停用答 401，与令牌不可用相同。真实原因另写在管理员日志：版本不存在、未分配、已退役、技能包没有安装、账号停用、没有本地工具、清单外路径、路径含 `..`、编码或保留字符、版本引用格式不对，各记各的。同一进程里，一个用户和一个版本在一分钟内复用已经核对过的解包，避免按文件把整包再哈希一遍；这一分钟里每次请求仍问分配和退役，发出去的那个文件仍重算 SHA-256。共享 Host/Origin 检查先行，出口只收 GET/HEAD，不经过 MCP、不增加工具。
+`/local-tools/<包>@<版本>` 返回发布清单的规范 JSON 字节，包号是其 SHA-256；后接清单路径时返回该文件的原字节，连同 Content-Digest 和 ETag。每次请求先核 Bearer 令牌，再经 WorkflowStore.forUser 核对版本分配和退役状态；版本必须带 tools/。没有本地工具、清单外路径、穿越路径、编码斜杠和版本引用格式不对的回答字节相同（404）。版本不存在、已退役、技能包没有安装这三种也答 404，但各说各的一行话：事实加下一步，用的是 `pack-words.ts` 的 `packRefusal`，和 `list_task_packs` 说同一件事的句子相同（英文，读的是程序和模型；命令行另有中文的一句），引用写完整的 `<包>@<版本>`，免得客户端把三件事当成一件去试别的版本号；版本存在而没有分配答 403，说明谁能分配（D05 R[3]）；账号停用答 401，与令牌不可用相同。真实原因另写在管理员日志：版本不存在、未分配、已退役、技能包没有安装、账号停用、没有本地工具、清单外路径、路径含 `..`、编码或保留字符、版本引用格式不对，各记各的。同一进程里，一个用户和一个版本在一分钟内复用已经核对过的解包，避免按文件把整包再哈希一遍；这一分钟里每次请求仍问分配和退役，发出去的那个文件仍重算 SHA-256。复用的解包已被改动或丢失时，这次请求把它重新打开一次：逐个文件核对，按存储的原件补好再答。共享 Host/Origin 检查先行，出口只收 GET/HEAD，不经过 MCP、不增加工具。
 
-`/run-export/<运行>`（决定 104）把运行、最近一次已受理结果和该结果的原样提交以规范 JSON 交给运行发起人和管理员，供客户端在本地生成产物；`/run-export/<运行>/run` 只给运行本身，第一次受理之前也能取，供客户端工具读冻结的条目（决定 155）；`/run-export/<运行>/sources/<sha256>` 返回绑定在该运行上的一份原件的原字节（`artifacts.sourceForRun`：只给运行可见者、只给绑定的原件、只在读取层级允许时给字节），带 Content-Digest。每次请求先核 Bearer 令牌，只接受 GET 和 HEAD；别人的运行、未绑定的原件和形状不对的路径都答 404，没有已受理提交时答 409。完整导出可以按字节范围分段读，每一段单独验证，读失败的一段可以单独重读（所有者 2026-12-20 的决定；24 条用例一批的结果约 18 MB，决定 241 事实五）。GET 带 `Range: bytes=<起>-<止>` 时只答这一段：只接受一个范围，止可以省略，止超出导出末尾时取到末尾。答复是 206，头里有 `Content-Range`、`Accept-Ranges: bytes`、整份导出的 SHA-256（带引号，作 `ETag`）、这一段的 `Content-Digest` 和整份导出的 `Repr-Digest`。读第二段起，客户端把第一段答复的 `ETag` 作为 `If-Match` 带上：`If-Match` 是 `*`，或列出的 ETag 里有这份导出现在的，照常答；都不是就答 412，不给导出的字节。导出在两段之间变了（例如又受理了一个新的结果）就是这种情况：两份导出的字节不会拼在一起。写法不是一个 `bytes=<起>-<止>`，或者起点不在导出之内，答 416，`Content-Range: bytes */<总长>` 给出导出的长度。先判 `If-Match`，再判范围。412 和 416 的正文各是一句话，写明收到的请求头和这份导出的情况。别人的运行仍答 404，不带这些头。不带 `Range` 的请求和以前一样，整份答 200，不带 `ETag`。只有 GET 完整导出（`/run-export/<运行>`）看 `Range` 和 `If-Match`；别的路由、HEAD 和 409 不看，`If-Range` 也不看。带不带 `Range`，每个请求都重新读出整份导出再取这一段，所以分两段读就读了两次整份导出。调用日志里 200 和 206 记成功，412 和 416 记失败，各有一行说明。`/run-export/<运行>/history`（决定 182，模型 W06 R[8]）列出同一被判对象此前在目标上的核验（`run-history@1`）：读者按同一条规则读得到的运行里，作业已结束且已生效的那些，每个运行给锁定的构建，每个作业给计划运行、结束时刻和逐条目的动态层终态；晚的在前，缺省至多 8 个，`?limit=<1-8>` 只能调低（这是这些路由里唯一的查询参数，别的查询答 400）；没有此前的核验答空列表。只交已记录的事实，不判断。每次请求写一行调用日志（工具名 run-export），不含令牌和正文。 `/run-export/<运行>/knowledge`（模型 K05、D06 R[2]）一次给出运行锁定的产品知识根：每个节点到叶子、照这位读者读子树时看到的样子，首行之后每行一个节点（`run-knowledge@1`），带 `content-digest`；同一个根的内容对所有可读者相同，进程留着最近两个根的结果，每次仍核对读者能否读这个根；没有锁定根、读者读不到或根是知识空间时答 404。客户端按摘要留在本地读，不再逐页用 get_nodes 读同一个不变的根。每个条目另带 `fragments`：组成里列的来源片段，顺序与读引用时给的 `grounds` 相同（`get_nodes` 的节点视图不带）。知识树没有记录原文的先后（一个节点的条目按类别、原文、摘要排），先后只留在来源片段里，客户端按其中的行号把一个节点的条目排回原文的先后。 `/run-export/<运行>/inputs`（决定 232）回答这个运行开出时封存的输入和现在开运行会封存的是否相同（`run-inputs@1`，`deps.runs.exportInputs`）：工作流包、知识（照开运行时同一个函数解析）、每一份从外部系统读来的原件，以及这次运行的预订下设备上的构建（`devices`：Hub 像预订时那样当场重读设备，和运行锁定的构建比较；没有预订的运行为 `null`）；`changed` 为 `null` 表示现在答不出。只给运行发起人和管理员，别人的运行答 404。它会读外部系统，也可能触发知识的按需重读，所以客户端只在要接着做一个较早的运行之前问一次。
+`/run-export/<运行>`（决定 104）把运行、最近一次已受理结果和该结果的原样提交以规范 JSON 交给运行发起人和管理员，供客户端在本地生成产物；`/run-export/<运行>/run` 只给运行本身，第一次受理之前也能取，供客户端工具读冻结的条目（决定 155）；`/run-export/<运行>/sources/<sha256>` 返回绑定在该运行上的一份原件的原字节（`artifacts.sourceForRun`：只给运行可见者、只给绑定的原件、只在读取层级允许时给字节），带 Content-Digest。每次请求先核 Bearer 令牌，只接受 GET 和 HEAD；别人的运行、未绑定的原件和形状不对的路径都答 404，没有已受理提交时答 409。完整导出可以按字节范围分段读，每一段单独验证，读失败的一段可以单独重读（所有者 2026-12-20 的决定；24 条用例一批的结果约 18 MB，决定 241 事实五）。GET 带 `Range: bytes=<起>-<止>` 时只答这一段：只接受一个范围，止可以省略，止超出导出末尾时取到末尾。答复是 206，头里有 `Content-Range`、`Accept-Ranges: bytes`、整份导出的 SHA-256（带引号，作 `ETag`）、这一段的 `Content-Digest` 和整份导出的 `Repr-Digest`。读第二段起，客户端把第一段答复的 `ETag` 作为 `If-Match` 带上：`If-Match` 是 `*`，或列出的 ETag 里有这份导出现在的，照常答；都不是就答 412，不给导出的字节。导出在两段之间变了（例如又受理了一个新的结果）就是这种情况：两份导出的字节不会拼在一起。写法不是一个 `bytes=<起>-<止>`，或者起点不在导出之内，答 416，`Content-Range: bytes */<总长>` 给出导出的长度。先判 `If-Match`，再判范围。412 和 416 的正文各是一句话，写明收到的请求头和这份导出的情况。别人的运行仍答 404，不带这些头。不带 `Range` 的请求和以前一样，整份答 200，不带 `ETag`。只有 GET 完整导出（`/run-export/<运行>`）看 `Range` 和 `If-Match`；别的路由、HEAD 和 409 不看，`If-Range` 也不看。带不带 `Range`，每个请求都重新读出整份导出再取这一段，所以分两段读就读了两次整份导出。调用日志里 200 和 206 记成功，412 和 416 记失败，各有一行说明。`/run-export/<运行>/history`（决定 182，模型 W06 R[8]）列出同一被判对象此前在目标上的核验（`run-history@1`）：读者按同一条规则读得到的运行里，作业已结束且已生效的那些，每个运行给锁定的构建，每个作业给计划运行、结束时刻和逐条目的动态层终态；晚的在前，先列最近的几个（缺省 8 个，`?limit=<1-8>` 只能调低），再往前看到 96 个为止，补上最近几个里没有的条目和没有的通过：每条用例一个运行的编译，最近几个只盖得住几条用例（这是这些路由里唯一的查询参数，别的查询答 400）；没有此前的核验答空列表。只交已记录的事实，不判断。每次请求写一行调用日志（工具名 run-export），不含令牌和正文。 `/run-export/<运行>/knowledge`（模型 K05、D06 R[2]）一次给出运行锁定的产品知识根：每个节点到叶子、照这位读者读子树时看到的样子，首行之后每行一个节点（`run-knowledge@1`），带 `content-digest`；同一个根的内容对所有可读者相同，进程留着最近两个根的结果，每次仍核对读者能否读这个根；没有锁定根、读者读不到或根是知识空间时答 404。客户端按摘要留在本地读，不再逐页用 get_nodes 读同一个不变的根。每个条目另带 `fragments`：组成里列的来源片段，顺序与读引用时给的 `grounds` 相同（`get_nodes` 的节点视图不带）。知识树没有记录原文的先后（一个节点的条目按类别、原文、摘要排），先后只留在来源片段里，客户端按其中的行号把一个节点的条目排回原文的先后。 `/run-export/<运行>/inputs`（决定 232）回答这个运行开出时封存的输入和现在开运行会封存的是否相同（`run-inputs@1`，`deps.runs.exportInputs`）：工作流包、知识（照开运行时同一个函数解析）、每一份从外部系统读来的原件，以及这次运行的预订下设备上的构建（`devices`：Hub 像预订时那样当场重读设备，和运行锁定的构建比较；没有预订的运行为 `null`）；`changed` 为 `null` 表示现在答不出。只给运行发起人和管理员，别人的运行答 404。它会读外部系统，也可能触发知识的按需重读，所以客户端只在要接着做一个较早的运行之前问一次。
 
 发送前重新核对摘要和大小，存储被改动时不给文件字节并记管理员日志；调用日志只留包号、引用及路径的摘要与长度，不留令牌、文件内容或原路径。下发不改写、不重新打包；客户端运行结果仅为“客户端预览”，Hub 沙箱中的重算核验算数。Circle 没有为此新增界面。
 

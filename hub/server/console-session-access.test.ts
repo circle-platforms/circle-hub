@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CONSOLE_SESSION_REFUSED } from './access-auth.ts';
+import { CONSOLE_TOKEN_REFUSED } from './access-auth.ts';
 import { createTestHub } from './testing-real.ts';
 import { testConsoleCredentials } from './testing.ts';
 import { openConsole, requestHttp } from '../../tests/acceptance/support/console.ts';
@@ -32,21 +32,21 @@ test('console-session Bearer is refused on MCP, run-export and local-tools; acce
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'synthetic', version: '0' } } }),
   });
   assert.equal(mcp.status, 403);
-  assert.match(mcp.body, /无权限：控制台登录凭证不能用于此入口/);
+  assert.ok(mcp.body.includes(CONSOLE_TOKEN_REFUSED), mcp.body);
 
   const exported = await requestHttp(hub.port, '/run-export/run_00000000000000000000000001', {
     method: 'GET',
     headers: { authorization: `Bearer ${session.token}` },
   });
   assert.equal(exported.status, 403);
-  assert.equal(exported.body, CONSOLE_SESSION_REFUSED + '\n');
+  assert.equal(exported.body, CONSOLE_TOKEN_REFUSED + '\n');
 
   const tools = await requestHttp(hub.port, '/local-tools/synthetic@1.0.0', {
     method: 'GET',
     headers: { authorization: `Bearer ${session.token}` },
   });
   assert.equal(tools.status, 403);
-  assert.equal(tools.body, CONSOLE_SESSION_REFUSED + '\n');
+  assert.equal(tools.body, CONSOLE_TOKEN_REFUSED + '\n');
 
   const browser = await openConsole(hub, member.token);
   assert.equal((await browser.get('/console/me')).status, 200);

@@ -2,6 +2,7 @@
 // package hosts whatever the assembly hands it (ServerDeps.components) and names none. The assembly calls startComponents once the
 // services a component keeps its state in exist (the records, the leases and dispatch) and closes what it started after the app has
 // answered what was in flight.
+export { hostReadRefusal, sameProgramDocument } from '../../../packs/system/automation-platform/api.ts';
 import { COMPONENT_ID, COMPONENT_RUN_GRANT, COMPONENT_TITLE, createAutomationPlatformComponent } from '../../../packs/system/automation-platform/api.ts';
 import type { HostedComponent, HostedComponentAttempt, HostedComponentDeps, RunGrant } from '../../ports.ts';
 import { createComponentRuns, type EngineRuns } from './component-runs.ts';

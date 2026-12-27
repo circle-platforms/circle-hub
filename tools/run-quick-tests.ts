@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { rm } from 'node:fs/promises';
-import { availableParallelism } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TemporaryPostgres } from '../hub/testing/postgres.ts';
 import { changedPaths, defaultBase, readSources, selectChangedTests, type ChangedTests } from './changed-tests.ts';
+import { LIGHT_SECONDS, localWidth, takeTurn } from './heavy-turn.ts';
 import { LOCAL_ACCEPTANCE_SECONDS } from './local-test-timings.ts';
 import { slowestFirst, usesCoverage } from './ordered-test-runner.ts';
 import { expectedSeconds, sharedConcurrency } from './run-acceptance-tests.ts';
@@ -181,7 +181,6 @@ export const QUICK_CATEGORIES: readonly QuickCategory[] = [
       'tests/acceptance/32-r5-dispatch-rules.test.ts',
       'tests/acceptance/40-r5-t9-3-process-restart.test.ts',
       'tests/acceptance/53-capacity.test.ts',
-      'tests/acceptance/coverage-paths.test.ts',
     ],
   },
 ];
@@ -216,7 +215,7 @@ export function quickAllFiles(): string[] {
 }
 
 export function quickUnitConcurrency(fileCount: number): number {
-  const cap = Math.max(2, Math.min(6, availableParallelism() - 1));
+  const cap = Math.min(6, localWidth());
   return Math.max(1, Math.min(cap, fileCount));
 }
 
@@ -276,6 +275,7 @@ export async function runQuickTests(options: QuickRunOptions = {}): Promise<numb
     return 0;
   }
 
+  await takeTurn('quick tests');
   await ownFolder();
   const wallBegan = Date.now();
   const children: ChildProcess[] = [];
@@ -366,6 +366,9 @@ export function namedTests(files: readonly string[]): ChangedTests {
 
 const acceptanceSeconds = (file: string): number => LOCAL_ACCEPTANCE_SECONDS[file] ?? expectedSeconds(file);
 
+/** What a choice of tests is expected to take, in worker seconds. */
+export const chosenSeconds = (chosen: ChangedTests): number => [...chosen.unit.map(localUnitSeconds), ...chosen.acceptance.map(acceptanceSeconds)].reduce((sum, seconds) => sum + seconds, 0);
+
 function chosenPlan(chosen: ChangedTests, changed: readonly string[] | undefined): string {
   const lines: string[] = [];
   if (changed) lines.push(`改动的路径 ${changed.length} 个`);
@@ -386,6 +389,8 @@ function chosenPlan(chosen: ChangedTests, changed: readonly string[] | undefined
 export async function runChosenTests(chosen: ChangedTests, options: { dryRun?: boolean; changed?: readonly string[] } = {}): Promise<number> {
   process.stdout.write(chosenPlan(chosen, options.changed));
   if (options.dryRun) return 0;
+  // A few small files start at once; what takes minutes waits for its turn like a whole run.
+  if (chosenSeconds(chosen) > LIGHT_SECONDS) await takeTurn(`${chosen.unit.length + chosen.acceptance.length} chosen test files`);
   await ownFolder();
   const wallBegan = Date.now();
   const children: ChildProcess[] = [];

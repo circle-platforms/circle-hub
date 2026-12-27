@@ -1,0 +1,6 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "编写或审查模型指令、工具回执和用户消息时使用，检查事实、权限以及读者实际看到的内容。": "Use it to write or review instructions for models, tool receipts and messages to users. It checks the facts, the permissions and what the reader really sees."
+  }
+}

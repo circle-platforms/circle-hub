@@ -17,7 +17,7 @@ test('server validation preserves top-level and nested output extensions in stru
   const result = await callTool(deps(answer), call(), 'resolve_reference', { run, text: '合成原句' });
   assert.equal(result.isError, false);
   assert.deepEqual(result.structuredContent, { ...answer, trace: '1'.repeat(32) });
-  const references = JSON.parse(result.content[1].text.slice('供模型引用\n'.length));
+  const references = JSON.parse(result.content[1].text.slice('Machine-readable answer\n'.length));
   assert.deepEqual(references, result.structuredContent);
 });
 

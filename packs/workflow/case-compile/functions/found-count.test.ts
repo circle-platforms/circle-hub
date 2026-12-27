@@ -44,7 +44,7 @@ test('of a check of a number those are told that stood beside the text, or that 
 test('nothing is told where the gateway kept a part back in which the text may have stood; a path in the echo is that of the command', () => {
   const list = 'cat /tmp/w1.log /tmp/w2.log';
   assert.equal(said(counted('w1', 5), ['cat <internal-path> <internal-path>', 'w1 up', 'host1#'], list), 'the output has it 2 times, 1 of them in the echo of the command');
-  for (const kept of ['==> <internal-path> <==', 'key ****', 'home <user-home>/w1']) assert.equal(said(counted('w1', 5), ['cat <internal-path>', kept, 'w1 up', 'host1#'], list), '', kept);
+  for (const kept of ['==> <internal-path> <==', 'key ****', 'home <user-home>/w1', '(900 characters left out)', 'w1 up ... (900 characters left out) ... w1 up']) assert.equal(said(counted('w1', 5), ['cat <internal-path>', kept, 'w1 up', 'host1#'], list), '', kept);
   assert.equal(said(counted('w1', 5), [list, 'w1 up', 'root@host1:<user-home># '], list), 'the output has it 2 times, 1 of them in the echo of the command', 'the prompt shows the directory of the host');
   assert.equal(said(counted('w1', 5), [list, '********', 'w1 up', 'host1#'], list), 'the output has it 2 times, 1 of them in the echo of the command', 'a line of asterisks is the output of its own');
 });

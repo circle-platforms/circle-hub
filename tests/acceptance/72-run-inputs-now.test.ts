@@ -1,6 +1,8 @@
 // Decision 232: a run seals its inputs when it is opened, and a client that is about to go on with it asks the Hub whether a run opened now would seal
 // the same (GET /run-export/<run>/inputs). Here the product pack of the run's build is published again with another command policy: the answer about the
 // earlier run names the knowledge, and a run opened after that is its own measure; then the object the run read is edited, and the answer names that source.
+// A run whose roots an earlier run settles, named beside it or bound to it by run number, is opened without waiting for the sources to be checked again;
+// a run bound to none waits for that check.
 // Synthetic product and source only.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -19,8 +21,15 @@ const POLICY = { schema: 'command-policy@1', read_only: ['/commands/show'], inve
 test('the Hub tells of a run whether a run opened now would seal the same knowledge and pack, and names the knowledge once the product pack was published again', { timeout: 180_000 }, async (t) => {
   const postgres = await startPostgres();
   const scratch = await mkdtemp(join(tmpdir(), 'circle-hub-run-inputs-'));
+  let unavailable = false;
   let text = 'Synthetic source';
-  const server = createServer((_request, response) => { response.setHeader('content-type', 'application/json'); response.end(JSON.stringify({ text })); });
+  /** While it is set, the source has been asked for the page the build is made from and does not answer yet. */
+  let held: { asked: PromiseWithResolvers<void>; answer: PromiseWithResolvers<void> } | null = null;
+  const server = createServer(async (request, response) => {
+    if (held !== null && request.url === '/items/1') { held.asked.resolve(); await held.answer.promise; }
+    if (unavailable && request.url === '/items/1') { response.writeHead(503).end(); return; }
+    response.setHeader('content-type', 'application/json'); response.end(JSON.stringify({ text }));
+  });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   const hub = await createTestHub({ postgres, repositoryPacks: ['source-read'], stubs: false, requireOsIsolation: false });
@@ -81,7 +90,8 @@ test('the Hub tells of a run whether a run opened now would seal the same knowle
   const notKept = await beside(first);
   assert.equal(notKept.isError, false, JSON.stringify(notKept.content).slice(0, 600));
   // the basis of the build names the run that was named and whether its roots are the ones the run locks
-  const named = (answer: typeof notKept): unknown => (answer.structuredContent as { run: { target_basis: Array<{ statement: { data?: { field?: string; knowledge_of?: unknown } } }> } }).run.target_basis.find((claim) => claim.statement.data?.field === 'build')?.statement.data?.knowledge_of;
+  const basisOfBuild = (answer: typeof notKept) => (answer.structuredContent as { run: { target_basis: Array<{ statement: { data?: { field?: string; knowledge_of?: unknown; root_from_runs?: string[] } } }> } }).run.target_basis.find((claim) => claim.statement.data?.field === 'build')?.statement.data;
+  const named = (answer: typeof notKept): unknown => basisOfBuild(answer)?.knowledge_of;
   assert.deepEqual(named(notKept), { run: first, followed: false });
   assert.deepEqual((await ask(String((notKept.structuredContent as { run: { run: string } }).run.run))).knowledge?.sealed, own.knowledge?.sealed, 'the roots of a run of another product pack version are not kept');
   assert.notDeepEqual(own.knowledge?.sealed, same.knowledge?.sealed);
@@ -108,6 +118,52 @@ test('the Hub tells of a run whether a run opened now would seal the same knowle
   assert.equal(kept.isError, false, JSON.stringify(kept.content).slice(0, 600));
   assert.deepEqual(named(kept), { run: second, followed: true });
   assert.deepEqual((await ask(String((kept.structuredContent as { run: { run: string } }).run.run))).knowledge?.sealed, own.knowledge?.sealed);
+
+  // A workflow whose runs take the result of an earlier run by its run number.
+  await hub.publishPack(await writePack(scratch, { id: 'demo-inputs-next', version: '1.0.0', kind: 'workflow', title: '合成后续步骤', description: '合成声明', files: {
+    'workflow.json': { json: { schema: 'workflow@1', parameters: [], product: { catalogs: [] }, subject: 'external', projection: { module: 'functions/project.ts' }, refresh: { module: 'functions/refresh.ts', reads: [] }, inputs: [
+      { slot: 'external', role: 'subject', description: '合成来源', accepts: ['demo-inputs:item'], required: true, many: false },
+      { slot: 'earlier', role: 'expected', description: '前一步的运行号', accepts: ['application/json'], required: true, many: false, from_runs: { pack: 'source-read', after_start: true } },
+    ] } },
+    'requirements.json': { json: { schema: 'requirements@1', requirements: [{ key: 'note', name: '记录', description: '合成记录', target: 'item', required: true, done_rule: 'bookkeeping', layers: ['static'], accepted_producer: 'judgment', checks: [], error_handling: [] }] } },
+    'checks.json': { json: { schema: 'checks@1', checks: [] } }, 'slots.schema.json': { json: { schema: 'slots@1', item: { note: { min: 1, max: 1 } }, run: {} } }, 'SKILL.md': '# 合成后续步骤\n',
+    'functions/project.ts': "export default function(){return {items:[{id:'one',label:'合成条目',location:{parser:'json@1',selector:'p/text'},fields:{}}],warnings:[]};}",
+    'functions/refresh.ts': "export default function(){return {items:[{id:'one',late:{}}]};}",
+  } }));
+
+  // The source does not answer for the page the build is made from. A run beside the second run, or bound to it by its number, locks that run's roots
+  // whatever the page says: it is opened meanwhile, and the source is not asked for it. A run that is bound to none is opened once the source has answered.
+  const page = held = { asked: Promise.withResolvers<void>(), answer: Promise.withResolvers<void>() };
+  const external = { external: 'demo-inputs:item:2' };
+  const start = (more: Record<string, unknown> = {}) => client.call('start_run', { pack: 'source-read', product: 'SyntheticInputsProduct', build: BUILD.name, inputs: { external }, ...more });
+  const firstOf = (opened: Promise<unknown>) => Promise.race([opened.then(() => 'the run is opened'), page.asked.promise.then(() => 'the source is asked')]);
+  try {
+    const settled = start({ knowledge_of: second });
+    assert.equal(await firstOf(settled), 'the run is opened');
+    assert.deepEqual(named(await settled), { run: second, followed: true });
+    const bound = start({ pack: 'demo-inputs-next', inputs: { external, earlier: { run: second } } });
+    assert.equal(await firstOf(bound), 'the run is opened');
+    const answer = await bound;
+    assert.equal(answer.isError, false, JSON.stringify(answer.content).slice(0, 600));
+    assert.deepEqual(basisOfBuild(answer)?.root_from_runs, [second]);
+    const order: string[] = [];
+    const unsettled = start().finally(() => order.push('the run is opened'));
+    assert.equal(await firstOf(unsettled), 'the source is asked');
+    order.push('the source answers');
+    page.answer.resolve();
+    assert.equal((await unsettled).isError, false);
+    assert.deepEqual(order, ['the source answers', 'the run is opened']);
+  } finally { held = null; page.answer.resolve(); }
+
+  unavailable = true;
+  const fallback = await start();
+  assert.equal(fallback.isError, false);
+  assert.ok((fallback.structuredContent as { notices?: string[] }).notices?.some(line => /could not confirm/.test(line)));
+  assert.doesNotMatch(JSON.stringify(fallback.content), /503 Service Unavailable/);
+  const checked = await ask((fallback.structuredContent as { run: { run: string } }).run.run);
+  assert.equal(checked.knowledge?.changed, null);
+  assert.ok(checked.knowledge && 'reason' in checked.knowledge && checked.knowledge.reason);
+  assert.doesNotMatch(String(checked.knowledge.reason), /503|demo-inputs:item/);
 
   // Only the runner and an administrator are answered; another run id of the right shape is not a run.
   const none = await requestHttp(hub.port, '/run-export/run_00000000000000000000000000/inputs', { headers: { authorization: 'Bearer ' + hub.admin.token } });

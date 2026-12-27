@@ -1,6 +1,7 @@
 // The start-up sweep for an installation under a path outside ASCII (a folder named 开发, say). The sweep compares its marker
 // with each command line as the platform lists it, so the path has to come back unchanged. CI checks out under ASCII paths,
 // so the installation here is a temporary directory of its own.
+import '../../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';

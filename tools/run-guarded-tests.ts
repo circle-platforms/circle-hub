@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { osIsolationAvailable, osIsolationFailure } from '../hub/rules/sandbox/isolation.ts';
+import { takeTurn } from './heavy-turn.ts';
 import { acceptanceFiles, DEFAULT_SECONDS } from './run-acceptance-tests.ts';
 import { ownFolder, UNIT_DEFAULT_SECONDS, unitFiles } from './run-unit-tests.ts';
 import { junitArguments } from './test-report.ts';
@@ -76,8 +77,7 @@ export function guardedTestFiles(host: Host): Record<Kind, string[]> {
  * Unit weights are worker seconds from Linux isolation run 40814823913. Both acceptance shards in run 50661376689
  * timed out before reaching all the new compile stories. Use the completed Linux file times from that run where
  * available, otherwise the larger of the last Linux run (50568476141) and the full macOS run of 1b2f66c84a.
- * Compile story weights follow the 2026-12-26 measured ratios from d1bc9e0854 where updated, keeping existing entries
- * for stories that remain in this branch.
+ * The stories of steps 12 and 13 are these times scaled by what each file saved on macOS on 2026-12-26 (smaller batches, shared launches); they have not been measured on the runner since.
  * Times only affect placement. The source guards still select every file, including the ones that need a real sandbox.
  */
 export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
@@ -91,25 +91,25 @@ export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/acceptance/28-device-run.test.ts': 839,
   'tests/acceptance/28-jev-skill.test.ts': 204,
   'tests/acceptance/30-shared-results.test.ts': 74,
-  'tests/acceptance/37-operation-capture.test.ts': 49,
   'tests/acceptance/42-r5-t4-2-operations.test.ts': 139,
-  'tests/acceptance/43-r5-t4-3-change.test.ts': 142,
   'tests/acceptance/44-r5-t5-1-webui.test.ts': 169,
   'tests/acceptance/48-knowledge-console-memory.test.ts': 7,
-  'tests/acceptance/57-operation-distinct-intents.test.ts': 50,
   'tests/acceptance/58-bed-install.test.ts': 109,
   'tests/acceptance/62-late-binding.test.ts': 18,
   'tests/acceptance/65-member-environment.test.ts': 202,
   'tests/acceptance/78-large-original.test.ts': 9,
+  'tests/acceptance/79-workbook-checks.test.ts': 148,
   'tests/acceptance/compile-delivery-report.test.ts': 144,
   'tests/acceptance/oracle/differential.test.ts': 179,
   'tests/story/step-12-batches.test.ts': 131,
   'tests/story/step-12-compile.test.ts': 714,
   'tests/story/step-12-flow-analysis-width.test.ts': 304,
+  'tests/story/step-12-flow-anew.test.ts': 200,
   'tests/story/step-12-flow-defects.test.ts': 484,
+  // Not measured on the runner yet: 12 s on an idle Mac mini, where the stories beside it take a quarter of their time here.
+  'tests/story/step-12-flow-hub-restart.test.ts': 48,
   'tests/story/step-12-flow-large.test.ts': 218,
   'tests/story/step-12-flow-new-booking.test.ts': 221,
-  'tests/story/step-12-flow-whole.test.ts': 500,
   'tests/story/step-12-flow-new-rules.test.ts': 221,
   'tests/story/step-12-flow-new-commands.test.ts': 82,
   'tests/story/step-12-flow-on-devices.test.ts': 85,
@@ -123,14 +123,12 @@ export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-flow-resume.test.ts': 95,
   'tests/story/step-12-flow-revision.test.ts': 72,
   'tests/story/step-12-flow-rework.test.ts': 183,
-  'tests/story/step-12-flow-roots.test.ts': 279,
   'tests/story/step-12-flow-rulings.test.ts': 191,
   'tests/story/step-12-flow-skipped.test.ts': 79,
   'tests/story/step-12-flow-unsupported.test.ts': 100,
-  'tests/story/step-12-judge.test.ts': 93,
   'tests/story/step-12-legacy-partition.test.ts': 23,
+  'tests/story/step-12-flow-next-day.test.ts': 180,
   'tests/story/step-12-many-cases.test.ts': 40,
-  'tests/story/step-12-rework.test.ts': 112,
   'tests/story/step-12-scope-delivery.test.ts': 82,
   'tests/story/step-12-scopes-tools.test.ts': 45,
   'tests/story/step-12-scopes.test.ts': 589,
@@ -167,13 +165,15 @@ export async function hostUnavailable(
 }
 
 async function run(host: Host, kind: Kind, shard: Shard | undefined, report: string | undefined): Promise<number> {
+  await takeTurn(`${host} ${kind} tests`);
   await ownFolder();
   const unavailable = await hostUnavailable(host);
   if (unavailable !== undefined) throw new Error(unavailable);
   const files = guardedShardFiles(host, kind, shard);
   const args = guardedArguments(kind, files, report);
   process.stderr.write(`${host} ${kind}${shard === undefined ? '' : ` shard ${shard.index}/${shard.total}`}: ${files.length} files\n${files.map((file) => `  ${file}\n`).join('')}`);
-  const child = spawn(process.execPath, args, { cwd: ROOT, stdio: 'inherit' });
+  // These runs are the evidence for the sandbox itself: every call of a pack function starts a child of it, and none is answered by hub/testing/quick-sandbox.ts.
+  const child = spawn(process.execPath, args, { cwd: ROOT, stdio: 'inherit', env: { ...process.env, HUB_TEST_REAL_SANDBOX: '1' } });
   const forward = (signal: NodeJS.Signals): void => {
     if (child.exitCode === null && child.signalCode === null) child.kill(signal);
   };

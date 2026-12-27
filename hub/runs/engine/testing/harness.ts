@@ -1,3 +1,5 @@
+import '../../../testing/own-folder.ts';
+import '../../../testing/quick-sandbox.ts';
 import { createKnowledge } from '../../../knowledge/api.ts';
 import { runById, canViewRun, readPackDirectory, packSchema } from '../../api.ts';
 import type { RunsEngineDeps } from '../deps.ts';

@@ -1,3 +1,4 @@
+import { hostReadRefusal } from './generated/readonly-linux.ts';
 import { occupancyText } from './ownership.ts';
 import type { LeaseOp, ProvenanceType } from '../../../../contracts/generated/vocabulary.ts';
 // conclude: the one computation the search/facts/acquire conclusions rest on, shared by the projection
@@ -437,7 +438,12 @@ export interface ReadPlan {
 export function readPlan(beds: ManifestBed[], normalized: Normalized, frozen: FrozenLeases | undefined): { ok: true; plan: ReadPlan } | { ok: false; failure: PlanFailure } {
   const held = heldDevice(beds, normalized, frozen, { code: 'test-bed.bad_read', verb: '读' });
   if (!held.ok) return held;
-  const line = normalized.line ?? '';
+  const line = (normalized.line ?? '').trim();
+  const device = beds.find(bed => bed.name === held.bed)?.devices.find(d => d.name === held.device);
+  const problem = hostReadRefusal(device, line);
+  if (problem) return { ok: false, failure: {
+    code: 'test-bed.bad_read', message: problem.message, fix: '请检查只读命令的程序和参数', pointer: '/parameters/line',
+  } };
   const conclusion = `在 ${held.bed} 的设备 ${held.device} 上读只读命令“${line}”的输出：一次一行，整行要符合执行器声明的命令形状`;
   return { ok: true, plan: { booking: normalized.booking ?? '', bed: held.bed, device: held.device, key: held.key, line, conclusion } };
 }

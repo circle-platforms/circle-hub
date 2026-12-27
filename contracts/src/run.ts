@@ -315,8 +315,8 @@ export const RunHistoryExport = z.strictObject({
   schema: z.literal('run-history@1'),
   run: RunId,
   subjects: z.array(z.string().min(1)).describe('what names the subject of the run across runs: for each source bound with the role subject, its external object identity without the revision, or the reference of bytes bound directly; empty when the run has no subject source'),
-  limit: z.number().int().min(1).max(RUN_HISTORY_MAX_RUNS).describe('the most runs this answer lists'),
-  complete: z.boolean().describe('false when the bounded scan ended before every dispatched run was looked at and fewer than limit runs were found: older verifications may exist'),
+  limit: z.number().int().min(1).max(RUN_HISTORY_MAX_RUNS).describe('how many of the latest runs this answer lists; an earlier one is listed too when it has an item, or a pass of an item, that none of the runs listed before it has'),
+  complete: z.boolean().describe('false when the bounded scan ended before every dispatched run was looked at: older verifications may exist'),
   runs: z.array(z.strictObject({
     run: RunId.describe('the run the jobs were dispatched for (the verification run)'),
     started_at: IsoTime,

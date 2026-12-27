@@ -1,3 +1,5 @@
+import '../testing/own-folder.ts';
+import '../testing/quick-sandbox.ts';
 import { addSyntheticResource, setSyntheticCredential, setSyntheticCredentials } from '../connectors/testing/credentials.ts';
 // createTestHub(): the Hub assembled from the REAL packages in-process (hub/server/assemble/hub.ts: pack registry, run
 // engine, knowledge, connectors) on a temporary PostgreSQL, listening on a loopback port. The external systems are the
@@ -11,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { sharedValidator } from '../testing/shared-validator.ts';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { PACK_KIND, type PermissionRole } from '../../contracts/generated/vocabulary.ts';
 import { packPathProblem } from '../../contracts/src/pack.ts';
@@ -33,6 +36,7 @@ import type { SyncOptions, SyncReport } from '../knowledge/api.ts';
 import type { Principal, User } from '../records/api.ts';
 import { osIsolationAvailable } from '../rules/api.ts';
 import type { PackVersionInfo } from '../runs/api.ts';
+import { keptPublishCheck } from '../testing/pack-reports.ts';
 import type { TemporaryPostgres } from '../testing/postgres.ts';
 import type { TestRecordsKit } from '../testing/records.ts';
 import { openAssemblyRuntimeRecords } from './assemble/testing-runtime-records.ts';
@@ -251,6 +255,7 @@ export async function createTestHub(options: TestHubOptions = {}): Promise<TestH
     const hub = await assembleHub(config, records, {
       requireOsIsolation: options.requireOsIsolation ?? (await osIsolationAvailable()),
       requireVaultKey: true,
+      publishCheck: keptPublishCheck(),
       ...(options.now === undefined ? {} : { now: options.now }),
       log: (line) => logs.push(line),
       resourceCacheMs: 0,
@@ -361,7 +366,7 @@ export async function createTestHub(options: TestHubOptions = {}): Promise<TestH
         if (clientOptions.sessionId !== undefined) headers['circle-session-id'] = clientOptions.sessionId;
         if (clientOptions.traceparent !== undefined) headers.traceparent = clientOptions.traceparent;
         const transport = new StreamableHTTPClientTransport(new URL(`${info.url}/mcp`), { requestInit: { headers } });
-        const client = new Client({ name: 'hub-test-real', version: '0.0.0' });
+        const client = new Client({ name: 'hub-test-real', version: '0.0.0' }, sharedValidator);
         await client.connect(transport);
         await client.listTools();
         const wrapper: TestMcpClient = {

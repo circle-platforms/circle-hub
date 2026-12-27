@@ -4,7 +4,7 @@ import {runReadableBy} from './grounds.ts';
 // the resolution state, the candidates citable as grounds with their text and the diagnostics; it is never evidence and
 // writes nothing. An absent run or root is SOURCE_ABSENT, one the caller may not read SOURCE_NOT_PERMITTED (D05 R[3]).
 import type { z } from 'zod';
-import type { Resolution, SourceRole } from '../../../contracts/generated/vocabulary.ts';
+import type { Resolution, ResolutionKind, SourceRole } from '../../../contracts/generated/vocabulary.ts';
 import { Ground } from '../../../contracts/src/reference.ts';
 import { ResolveReferenceInput, type ResolveReferenceOutput } from '../../../contracts/src/tools.ts';
 import { recordExistence, type Principal } from '../../records/api.ts';
@@ -12,7 +12,7 @@ import type { CallContext, Untraced } from '../../ports.ts';
 import { findQuote, normalizeReference } from '../../refs/api.ts';
 import type { EngineContext } from './deps.ts';
 import { missingError, protocolError, unavailableError } from './errors.ts';
-import { buildRootScope, buildScope, createResolver, resolveCommand, type RunScope } from './exact.ts';
+import { buildRootScope, buildScope, createResolver, loadedCatalogs, resolveCommand, type RunScope } from './exact.ts';
 import { canViewRun } from './readers.ts';
 import { issuesOf } from './slots.ts';
 import { runById } from './store.ts';
@@ -24,17 +24,6 @@ const PREVIEW = '这是预览，不是证据：提交时 Hub 会在边界上重�
 const EXCERPT = 400;
 
 const excerpt = (text: string | null): string => (text === null ? '' : [...text].length > EXCERPT ? `${[...text].slice(0, EXCERPT).join('')}…` : text);
-
-type Expect = 'reference' | 'command' | 'quotation' | null;
-
-function expectOf(value: string | undefined): Expect {
-  if (value === undefined) return null;
-  const v = value.trim().toLowerCase();
-  if (v === 'command' || v === '命令') return 'command';
-  if (v === 'quotation' || v === 'quote' || v === '引文' || v === '原文') return 'quotation';
-  if (v === 'reference' || v === '引用') return 'reference';
-  return null;
-}
 
 export async function previewReference(ctx: EngineContext, user: Principal, raw: unknown, call: CallContext): Promise<ResolveAnswer> {
   const parsed = ResolveReferenceInput.safeParse(raw);
@@ -67,9 +56,14 @@ export async function previewReference(ctx: EngineContext, user: Principal, raw:
     }});
     const readContext = {...ctx,deps:{...ctx.deps,records:{...ctx.deps.records,artifacts:scopedArtifacts}}};
     let scope = await buildScope(readContext, stored.body, workflow, user, 'model');
-    if (stored.body.product !== undefined && !(await ctx.deps.packs.readableProducts(user)).has(stored.body.product)) scope = {...scope,catalogs:[]};
+    // Why no command is looked up here, although what the run locks may have a command tree.
+    let notLookedUp = loadedCatalogs(workflow).size === 0 ? '这次运行里的预览不载入命令树，没有查这个命令' : null;
+    if (scope.catalogs.length > 0 && stored.body.product !== undefined && !(await ctx.deps.packs.readableProducts(user)).has(stored.body.product)) {
+      scope = {...scope,catalogs:[]};
+      notLookedUp = '当前账户不能读这条产品线的命令树，没有查这个命令';
+    }
     const versionLabel = stored.body.build ?? stored.body.version ?? null;
-    return resolveAgainstScope(readContext, scope, input, user, false, versionLabel);
+    return resolveAgainstScope(readContext, scope, input, false, versionLabel, notLookedUp);
   }
 
   // ---------------------------------------------------- root mode
@@ -84,7 +78,7 @@ export async function previewReference(ctx: EngineContext, user: Principal, raw:
   if (!hasRoot) {
     ctx.log({ traceId: call.traceId, run: null, what: 'resolve_reference', detail: `root ${input.root} is absent or not readable by ${user.id}` });
     const exists = treeReader.rootExists !== undefined ? await treeReader.rootExists(input.root) : null;
-    // The same words as get_nodes for the same root (hub/server/tools.ts ROOT_ABSENT_FIX, ROOT_FORBIDDEN_FIX).
+    // The same words as get_nodes for the same root (missingObject in hub/server/tools.ts).
     return { call_result: 'error', errors: [exists === null ? unavailableError() : missingError(exists, undefined, `知识树根 ${input.root}`, exists ? '请联系管理员为该账户分配一个绑定这条产品线的工作流或 skill；或改读当前账户运行锁定的根' : '检查知识根；知识根来自运行或 get_nodes')], references: [], diagnostics: [] };
   }
 
@@ -103,19 +97,19 @@ export async function previewReference(ctx: EngineContext, user: Principal, raw:
   }
 
   const scope = await buildRootScope(ctx, input.root, user, 'model');
-  return resolveAgainstScope(ctx, scope, input, user, true, scope.rootVersion ?? null);
+  return resolveAgainstScope(ctx, scope, input, true, scope.rootVersion ?? null);
 }
 
 async function resolveAgainstScope(
   ctx: EngineContext,
   scope: RunScope,
-  input: { text: string; expect?: string },
-  user: Principal,
+  input: { text: string; expect?: ResolutionKind },
   isRootMode: boolean,
   versionLabel: string | null = null,
+  notLookedUp: string | null = null,
 ): Promise<ResolveAnswer> {
   const resolver = createResolver(ctx, scope, 'model');
-  const expect = expectOf(input.expect);
+  const expect = input.expect ?? null;
   const diagnostics: string[] = [PREVIEW];
   const references: { reference: string; text: string; role?: SourceRole }[] = [];
   const answer = (resolution: Resolution, commandCheck?: ResolveAnswer['command_check']): ResolveAnswer => ({
@@ -126,6 +120,15 @@ async function resolveAgainstScope(
     diagnostics,
     ...(commandCheck !== undefined ? { command_check: commandCheck } : {}),
   });
+
+  /** What a passage that was not found was looked for in: `found` says so where every source was read, and else what was not read is named, since it may be there (A05 R[0]). */
+  const notFound = async (found: readonly string[]): Promise<void> => {
+    const all = scope.sources.size, unread = (await scope.unread()).length;
+    if (all === 0) diagnostics.push(isRootMode ? '这个根没有来源原文，没有查这段文字' : '这次运行没有绑定来源原文，没有查这段文字');
+    else if (unread === all) diagnostics.push(`这里读不到任何一份来源的文字（共 ${all} 份），没有查这段文字`);
+    else diagnostics.push(...found, ...(unread > 0 ? [`另有 ${unread} 份来源的文字这里读不到，没有在其中查`] : []));
+    if (isRootMode && ((await ctx.deps.knowledge.spaces?.version(scope.root!))?.body.products.length ?? 0) > 0) diagnostics.push('没有查这个根下面的各条版本线');
+  };
 
   let asReference: string | null = null;
   if (expect === 'reference' || expect === null) {
@@ -182,12 +185,17 @@ async function resolveAgainstScope(
         references.push({ reference, text: read.ok ? excerpt(read.value.text) : '', role: read.ok && read.value.role !== null ? read.value.role : 'expected' });
       }
       if (found.resolution === 'ambiguous') diagnostics.push(`可能指 ${found.options.length} 个命令：${found.options.slice(0, 10).join('；')}`);
-      if (found.resolution === 'unresolved') diagnostics.push('锁定的目录里没有这个命令，已绑定的原文里也找不到');
       if (found.resolution !== 'unresolved' && expect === null) diagnostics.push('按命令解析');
+      const treePresent = scope.catalogs.length > 0;
+      const treeComplete = scope.catalogs.some((c) => c.complete);
+      if (found.resolution === 'unresolved') {
+        // Without a tree the command was not looked up, and a tree that is not complete does not say that there is no such command.
+        diagnostics.push(notLookedUp ?? (!treePresent ? (isRootMode ? '这个根里没有命令树，没有查这个命令' : '这次运行锁定的内容里没有命令树，没有查这个命令')
+          : treeComplete ? '锁定的目录里没有这个命令' : '锁定的目录里没有这个命令，而这个目录不完整'));
+        await notFound(['已绑定的原文里也找不到这段文字']);
+      }
       let commandCheck: ResolveAnswer['command_check'] | undefined;
-      if (expect === 'command') {
-        const treePresent = scope.catalogs.length > 0;
-        const treeComplete = scope.catalogs.some((c) => c.complete);
+      if (expect === 'command' && notLookedUp === null) {
         if (found.resolution === 'resolved') {
           commandCheck = { command: input.text.trim(), version: versionLabel, tree_present: treePresent, tree_complete: treeComplete, evidence_status: 'found' };
         } else if (found.resolution === 'unresolved') {
@@ -204,7 +212,8 @@ async function resolveAgainstScope(
 
   const search = findQuote(await scope.candidates(), input.text, { limit: 10 });
   for (const m of search.matches) references.push({ reference: m.ranged, text: excerpt(m.text), ...(m.role !== null ? { role: m.role } : {}) });
-  diagnostics.push(...search.diagnostics);
+  if (search.resolution === 'unresolved') await notFound(search.diagnostics);
+  else diagnostics.push(...search.diagnostics);
   if (search.total > search.matches.length) diagnostics.push(`共 ${search.total} 处，只列出前 ${search.matches.length} 处`);
   return answer(search.resolution);
 }

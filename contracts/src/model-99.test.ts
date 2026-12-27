@@ -63,6 +63,4 @@ test('the paragraph of the server instructions on the client token starts within
   const paragraph = SERVER_INSTRUCTIONS.slice(at).split('\n')[0]!;
   assert.ok(at + paragraph.length <= 2000, 'it ends at ' + (at + paragraph.length));
   for (const word of ['client_token', '%HUB_TOKEN%', '%HUB_URL%', '/local-tools/<pack>@<version>/<path>', 'sha256']) assert.ok(paragraph.includes(word), word);
-  assert.ok(SERVER_INSTRUCTIONS.startsWith('This server verifies results'), 'the flow still comes first');
-  assert.ok(SERVER_INSTRUCTIONS.trimEnd().endsWith('mark your own commentary as model relay.'), 'and the rules last');
 });

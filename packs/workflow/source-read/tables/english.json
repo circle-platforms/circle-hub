@@ -1,0 +1,17 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "未提供任何要读取的外部来源": "No external source to read was given",
+    "在 inputs 里至少提供一个来源（defect、defect_list、story、build、mindmap、build_page、spec_list、manual_file、svn_file、external）": "Give at least one source in inputs (defect, defect_list, story, build, mindmap, build_page, spec_list, manual_file, svn_file, external)",
+    "通用 skill 包：按系统路由读取平台原件（缺陷、需求、构建、脑图、构建页、规格目录清单、手册文件、SVN 文件），零要求，返回原件引用与投影": "A generic skill pack. It reads originals of the platforms by the routes of each system: defects, requirements, builds, mind maps, build pages, the listing of the specification folders, manual files and SVN files. It has no requirements. It returns the reference of the original and its projection",
+    "缺陷详情：PLM 查询服务的缺陷记录（plm:bug:<编号>）": "Details of a defect: its record in the PLM query service (plm:bug:<id>)",
+    "按条件列出的缺陷：PLM 查询服务的缺陷列表（plm:bug-list:<条件>，条件写成 名=值，多个用 & 连接，值做 URI 编码；名取 product、status、severity、assignedTo、openedBy、lastEditedDate_start、lastEditedDate_end，每个最多一次，至少一个；例如经办人是 alice 的激活缺陷写 plm:bug-list:assignedTo=alice&status=active）。列表接口不分页，回答带过滤条件和行数；空列表只说明读取时刻按这些条件没有匹配": "Defects by conditions: the defect list of the PLM query service (plm:bug-list:<conditions>). Write each condition as name=value, join several with &, and encode the values as in a URI. The names are product, status, severity, assignedTo, openedBy, lastEditedDate_start and lastEditedDate_end. Give at least one, and each at most once. For example, the active defects assigned to alice are plm:bug-list:assignedTo=alice&status=active. The list interface has no paging. The answer has the conditions and the number of rows. An empty list says only that nothing matched these conditions at the time of the read",
+    "需求详情：PLM 查询服务的需求记录（plm:story:<编号>）": "Details of a requirement: its record in the PLM query service (plm:story:<id>)",
+    "构建列表：PLM 查询服务的一个产品的构建列表（plm:builds:<产品编号> 或 plm:builds:<产品名>）": "List of builds: the builds of one product in the PLM query service (plm:builds:<product id> or plm:builds:<product name>)",
+    "脑图文档或按名称检索脑图目录：敏捷测试平台的脑图文档（agile:mindmap:<文档编号>）或目录搜索（agile:search:<关键词>）": "A mind map document of the agile test platform (agile:mindmap:<document id>), or a search of its mind map directory by name (agile:search:<keyword>)",
+    "构建页：构建站的页面（buildsite:listing:<页面名>）或命令树文件（buildsite:file:<链接>）": "Build page: a page of the build site (buildsite:listing:<page name>) or a command tree file (buildsite:file:<link>)",
+    "手册文件：手册库或文档库按路径读取的一个文件（manual:file:<路径> 或 openkm:file:<路径>）": "Manual file: one file that is read by its path from the manual store or the document store (manual:file:<path> or openkm:file:<path>)",
+    "SVN 文件：SVN 只读仓库按修订号和路径读取的文件（svn:file:<修订号>/<路径>）": "SVN file: a file that is read from the read-only SVN repository by revision number and path (svn:file:<revision number>/<path>)",
+    "自定义业务系统条目：按外部对象标识（<system>:<type>:<id>）读取管理员已接入并分配给当前账户的只读系统条目": "An item of a custom business system, read by its external object id (<system>:<type>:<id>). An administrator must have connected this read-only system and assigned it to the current account"
+  }
+}

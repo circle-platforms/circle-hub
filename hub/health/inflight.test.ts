@@ -1,4 +1,5 @@
 // The in-flight log: what a crash must leave behind, and that it can never hurt a request.
+import '../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

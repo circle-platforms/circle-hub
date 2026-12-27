@@ -24,7 +24,7 @@ import type { HostedComponent } from '../ports.ts';
 import type { Principal } from '../records/api.ts';
 import { currentTrace, setTraceStatus, step, updateTrace } from '../telemetry/api.ts';
 import type { ServerDeps } from './api.ts';
-import { CONSOLE_SESSION_REFUSED } from './access-auth.ts';
+import { CONSOLE_TOKEN_REFUSED } from './access-auth.ts';
 import { componentEndpointPath } from './component-path.ts';
 import { mediaTypeOf, readBody, sendRpcError, setCommonHeaders } from './http.ts';
 import {
@@ -35,7 +35,7 @@ import { clipNote, describeInternalError } from './notes.ts';
 import { identifyRequest } from './request-entry.ts';
 import { quotedToken } from './token-echo.ts';
 import { newTraceId, sessionIdOf, traceIdFrom } from './trace.ts';
-import type { CallState } from './tools.ts';
+import { internalError, type CallState } from './tools.ts';
 
 const NONE: ReadonlyMap<string, HostedComponent> = new Map();
 const registries = new WeakMap<readonly HostedComponent[], ReadonlyMap<string, HostedComponent>>();
@@ -65,7 +65,7 @@ export function hostedComponents(deps: Pick<ServerDeps, 'components'>): Readonly
 /** What a request of one component's endpoint needs besides the Hub's own MCP options. */
 export type ComponentOptions = McpOptions;
 
-const INTERNAL = (trace: string): string => `Hub 内部错误，原因已记入管理员日志（追踪 ${trace}）`;
+const INTERNAL = (trace: string): string => internalError(trace).message;
 /** JSON-RPC's code for an error inside the server: what a handler that threw is answered with. */
 const INTERNAL_ERROR = -32603;
 
@@ -101,14 +101,14 @@ export async function handleComponent(request: IncomingMessage, response: Server
   const component = hostedComponents(deps).get(id);
   if (component === undefined) {
     request.resume();
-    sendRpcError(response, 404, -32000, `未找到：这个 Hub 没有托管组件“${id}”。请检查发现文档里列出的组件地址。`);
+    sendRpcError(response, 404, -32000, `Not found: this Hub hosts no component “${id}”. The discovery document lists the addresses of its components.`);
     return;
   }
   const authorization = request.headers.authorization;
   const access = await step('authenticate', () => authenticateCaller(options, typeof authorization === 'string' ? authorization : null), { type: 'guardrail' });
   if (!access.ok) {
     request.resume();
-    if (access.reason === 'console_session') sendRpcError(response, 403, -32001, CONSOLE_SESSION_REFUSED, { connection: 'close' });
+    if (access.reason === 'console_session') sendRpcError(response, 403, -32001, CONSOLE_TOKEN_REFUSED, { connection: 'close' });
     // The challenge names the metadata of this endpoint, not of /mcp: a client that knows only this address signs in for it (RFC 9728).
     else sendUnauthenticated(request, response, authorization, options.resourceMetadata, componentEndpointPath(id));
     return;
@@ -131,7 +131,7 @@ export async function handleComponent(request: IncomingMessage, response: Server
 
   if (request.method !== 'POST') {
     request.resume();
-    const message = '只接受 POST：组件的入口是无状态的 JSON 模式，没有 SSE 流';
+    const message = 'Only POST is served: a component is stateless, answers JSON and has no SSE stream';
     // A GET is the streamable HTTP client's probe for the optional server stream; the specification prescribes 405 for a server
     // without one, so it is the expected answer and not a failed call.
     if (request.method === 'GET') return sendRpcError(response, 405, -32000, message, { allow: 'POST' });
@@ -139,14 +139,14 @@ export async function handleComponent(request: IncomingMessage, response: Server
   }
   if (mediaTypeOf(request) !== 'application/json') {
     request.resume();
-    return refuse(415, -32000, 'Content-Type 必须是 application/json', `media type ${clipNote(mediaTypeOf(request) || '(none)', 100)} is not application/json`);
+    return refuse(415, -32000, 'Content-Type has to be application/json', `media type ${clipNote(mediaTypeOf(request) || '(none)', 100)} is not application/json`);
   }
   const hold = options.budget.hold();
   try {
     const body = await readBody(request, limit, hold);
     if (!body.ok) {
-      if (body.reason === 'too_large') return await refuse(413, -32000, `请求体超过上限 ${limit} 字节，没有读取`, `request body over ${limit} bytes`, { connection: 'close' });
-      if (body.reason === 'busy') return await refuse(503, -32000, 'Hub 正忙：同时在处理的请求体已到上限，请稍后重试', `request bodies in flight reached the budget of ${options.budget.capacity} bytes`, { 'retry-after': '5', connection: 'close' });
+      if (body.reason === 'too_large') return await refuse(413, -32000, `The request body is over the limit of ${limit} bytes and was not read`, `request body over ${limit} bytes`, { connection: 'close' });
+      if (body.reason === 'busy') return await refuse(503, -32000, 'The Hub is busy: it holds as many request bodies as it can. Try again later', `request bodies in flight reached the budget of ${options.budget.capacity} bytes`, { 'retry-after': '5', connection: 'close' });
       // The client went away before its body was complete: nobody is left to answer.
       await logAll([transportState('the request body was not received completely (aborted)', started)]);
       response.destroy();
@@ -156,7 +156,7 @@ export async function handleComponent(request: IncomingMessage, response: Server
     try {
       text = UTF8.decode(body.bytes);
     } catch {
-      return await refuse(400, -32700, 'Parse error: 请求体不是 UTF-8 编码的 JSON', 'request body is not UTF-8');
+      return await refuse(400, -32700, 'Parse error: the request body is no JSON in UTF-8', 'request body is not UTF-8');
     }
     // The caller's own token in the body refuses all of it, before anything in it is handled or stored; so does a token the Hub
     // handed him for the model (R01 R[16]).
@@ -166,7 +166,7 @@ export async function handleComponent(request: IncomingMessage, response: Server
     try {
       parsed = JSON.parse(text);
     } catch {
-      return await refuse(400, -32700, 'Parse error: 请求体不是 JSON', 'request body is not JSON');
+      return await refuse(400, -32700, 'Parse error: the request body is no JSON', 'request body is not JSON');
     }
     if (Array.isArray(parsed)) return await refuse(400, -32600, BATCH_REFUSED, 'JSON-RPC batch refused', {}, batchStates(parsed, started));
     await answer(request, response, { options, component, principal, tokenId: access.token_id, traceId, sessionId, parsed, started, logAll });

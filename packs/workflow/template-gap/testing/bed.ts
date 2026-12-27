@@ -8,18 +8,8 @@ import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import type { PermissionRole } from '../../../../contracts/generated/vocabulary.ts';
 import type { Artifacts, Principal, SourceArtifact } from '../../../../hub/records/api.ts';
 import type { CallContext, ExternalRead, ExternalReadContext, ExternalReaderPort, KnowledgePort } from '../../../../hub/ports.ts';
-import {
-  createPackRegistry,
-  createPacksPort,
-  createRunsService,
-  createWorkflowStore,
-  temporaryDirectory,
-  writePack,
-  type AdminLogEntry,
-  type PackRegistry,
-  type PublishOutcome,
-  type RunsEngine,
-} from '../../../../hub/runs/api.ts';
+import { createPackRegistry, createPacksPort, createRunsService, createWorkflowStore, type AdminLogEntry, type PackRegistry, type PublishOutcome, type RunsEngine } from '../../../../hub/runs/api.ts';
+import { temporaryDirectory, writePack } from '../../../../hub/runs/packs/testing/builder.ts';
 import type { TemporaryPostgres } from '../../../../hub/testing/postgres.ts';
 import { openTestRecords, type TestRecordsKit } from '../../../../hub/testing/records.ts';
 import { buildCatalog, osIsolationAvailable } from '../../../../hub/rules/api.ts';

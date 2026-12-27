@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ProtocolError } from '../../contracts/src/common.ts';
 import { GetNodesInput, ListTaskPacksInput, ResolveReferenceInput, StartRunInput, UploadFileInput } from '../../contracts/src/tools.ts';
 import { PUBLISHED, pathInInputSchema, schemaErrors } from './tools.ts';
 
@@ -20,143 +19,90 @@ function refuse(tool: Tool, args: unknown) {
   return schemaErrors(tool, parsed.error, args);
 }
 
-function assertSchemaError(tool: Tool, error: ProtocolError, expectedFix: string) {
-  const input = PUBLISHED.get(tool)!.inputSchema as Record<string, unknown>;
-  assert.equal(typeof error.path === 'string' && pathInInputSchema(input, error.path), true, `path ${error.path} must resolve in ${tool} inputSchema`);
-  assert.equal(error.fix, expectedFix);
-  assert.match(error.message, /^参数无效：/);
-  assert.match(error.fix!, /^请/);
-  assert.match(error.fix!, /规则见 /);
-  assert.doesNotMatch(error.fix!, /规则全文|；规则/);
-  assert.doesNotMatch(`${error.message}\n${error.fix}`, /你|undefined/i);
-  assert.match(`${error.message}。${error.fix}。`, /^参数无效：.+\。请.+\。规则见 .+\。$/);
-}
+const H = 'a'.repeat(64), RUN = 'run_01h2x3y4z5a6b7c8d9e0f1g2h3';
 
-test('missing required pack: category sentence without undefined', () => {
-  const errors = refuse('start_run', {});
-  const pack = errors.find((e) => e.path === '/pack');
-  assert.ok(pack);
-  assertSchemaError(
-    'start_run',
-    pack,
-    '请在 /pack 写 list_task_packs 返回的编号。规则见 start_run 输入格式的 pack',
-  );
-  assert.equal(pack.message, '参数无效：/pack 是必填的字符串，这次没有给出');
-  assert.equal(
-    `${pack.message}。${pack.fix}。`,
-    '参数无效：/pack 是必填的字符串，这次没有给出。请在 /pack 写 list_task_packs 返回的编号。规则见 start_run 输入格式的 pack。',
-  );
-});
+/** The place, what came and what is allowed there: a refused parameter is answered with all three. */
+const CASES: ReadonlyArray<{ tool: Tool; args: unknown; path: string; says: RegExp[] }> = [
+  { tool: 'start_run', args: {}, path: '/pack', says: [/^\/pack is missing/, /a string/, /list_task_packs/] },
+  { tool: 'start_run', args: {}, path: '/inputs', says: [/^\/inputs is missing/, /an object/, /input slot/] },
+  { tool: 'start_run', args: { pack: 1, inputs: {} }, path: '/pack', says: [/^\/pack has to be a string\. Received: a number/] },
+  { tool: 'start_run', args: { pack: 'p', inputs: { s: { reference: 'nope' } } }, path: '/inputs/s/reference', says: [/Received: "nope"/, /upload_file/] },
+  { tool: 'list_task_packs', args: { kind: 'plugin' }, path: '/kind', says: [/^\/kind is "plugin"\. Allowed: product, workflow, system, skill/, /leave kind out/] },
+  { tool: 'list_task_packs', args: { knd: 'x' }, path: '/knd', says: [/^There is no parameter “knd”/, /Allowed: booking, kind, pack_id, offset/, /Leave out \/knd/] },
+  { tool: 'list_task_packs', args: { 'a/b': 1 }, path: '/a~1b', says: [/“a\/b”/, /Leave out \/a~1b/] },
+  { tool: 'list_task_packs', args: { offset: '0' }, path: '/offset', says: [/^\/offset has to be an integer of at least 0\. Received: a string/] },
+  { tool: 'upload_file', args: { file_path: 1 }, path: '/file_path', says: [/a string\. Received: a number/] },
+  { tool: 'upload_file', args: { file_path: '/srv/cases/map.json' }, path: '/file_path', says: [/not a path/, /Received: the path "\/srv\/cases\/map\.json"/] },
+  { tool: 'get_nodes', args: { depth: 'deep' }, path: '/depth', says: [/an integer from 0 to 6\. Received: a string, "deep"/] },
+  { tool: 'resolve_reference', args: {}, path: '/text', says: [/^\/text is missing/] },
+  { tool: 'resolve_reference', args: { text: 1 }, path: '/text', says: [/^\/text has to be a string/] },
+  { tool: 'resolve_reference', args: { text: 'a b', run: RUN, root: H }, path: '', says: [/one of run and root/, /Received: the parameters text, run, root/] },
+  { tool: 'resolve_reference', args: { text: `src:${H}`, run: RUN, expect: 'the words to check' }, path: '/expect', says: [/^\/expect is "the words to check"\. Allowed: command, quotation, reference/, /leave expect out/] },
+  { tool: 'start_run', args: { pack: 'p', inputs: { s: `src:${H}` } }, path: '/inputs/s', says: [/"external"/, /"run"/, new RegExp(`Give at /inputs/s \\{"reference": "src:${H}"\\}`)] },
+  { tool: 'start_run', args: { pack: 'p', inputs: { s: ['tracker:story:42'] } }, path: '/inputs/s/0', says: [/"reference"/, /Give at \/inputs\/s\/0 \{"external": "tracker:story:42"\}/] },
+  { tool: 'start_run', args: { pack: 'p', inputs: { s: { external: 5 } } }, path: '/inputs/s/external', says: [/a string\. Received: a number, 5/] },
+];
 
-test('enum kind=plugin lists allowed values', () => {
-  const errors = refuse('list_task_packs', { kind: 'plugin' });
-  assert.equal(errors.length, 1);
-  assertSchemaError(
-    'list_task_packs',
-    errors[0],
-    '请在 /kind 写 "workflow"（或去掉 kind 以列出全部）。规则见 list_task_packs 输入格式的 kind',
-  );
-  assert.equal(errors[0].path, '/kind');
-  assert.equal(
-    errors[0].message,
-    '参数无效：/kind 收到的是 "plugin"；允许的取值只有 product、workflow、system、skill',
-  );
-});
-
-test('unknown key names the key and legal fields', () => {
-  const errors = refuse('list_task_packs', { knd: 'x' });
-  assert.equal(errors.length, 1);
-  assertSchemaError(
-    'list_task_packs',
-    errors[0],
-    '请去掉 /knd；合法字段见 inputSchema（booking、kind、pack_id、offset）。规则见 list_task_packs 输入格式',
-  );
-  assert.equal(errors[0].path, '/knd');
-  assert.equal(errors[0].message, '参数无效：不认识的参数 knd');
-});
-
-test('wrong type on offset uses integer shape, not undefined', () => {
-  const errors = refuse('list_task_packs', { offset: '0' });
-  assert.equal(errors.length, 1);
-  assertSchemaError(
-    'list_task_packs',
-    errors[0],
-    '请在 /offset 写数字 0（或上一页续读的整数下标）。规则见 list_task_packs 输入格式的 offset',
-  );
-  assert.equal(errors[0].path, '/offset');
-  assert.equal(errors[0].message, '参数无效：/offset 要的是整数（≥0），收到的是字符串');
-});
-
-test('every crafted parameter error path resolves and fix is specific', () => {
-  const samples: { tool: Tool; args: unknown; expectedFixes: string[] }[] = [
-    {
-      tool: 'start_run',
-      args: {},
-      expectedFixes: [
-        '请在 /pack 写 list_task_packs 返回的编号。规则见 start_run 输入格式的 pack',
-        '请在 /inputs 给出对象，键为输入槽名，值为引用或外部对象。规则见 start_run 输入格式的 inputs',
-      ],
-    },
-    {
-      tool: 'start_run',
-      args: { pack: 1, inputs: {} },
-      expectedFixes: ['请在 /pack 写 list_task_packs 返回的编号。规则见 start_run 输入格式的 pack'],
-    },
-    {
-      tool: 'start_run',
-      args: { pack: 'p', inputs: { s: { reference: 'nope' } } },
-      expectedFixes: [
-        '请在 /inputs/s/reference 写符合 REFERENCE_FORMS 的引用字符串（如 upload_file 返回的 src:…）。规则见 start_run 输入格式的 reference',
-      ],
-    },
-    {
-      tool: 'list_task_packs',
-      args: { kind: 'plugin' },
-      expectedFixes: [
-        '请在 /kind 写 "workflow"（或去掉 kind 以列出全部）。规则见 list_task_packs 输入格式的 kind',
-      ],
-    },
-    {
-      tool: 'list_task_packs',
-      args: { knd: 'x', 'a/b': 1 },
-      expectedFixes: [
-        '请去掉 /knd；合法字段见 inputSchema（booking、kind、pack_id、offset）。规则见 list_task_packs 输入格式',
-        '请去掉 /a~1b；合法字段见 inputSchema（booking、kind、pack_id、offset）。规则见 list_task_packs 输入格式',
-      ],
-    },
-    {
-      tool: 'list_task_packs',
-      args: { offset: '0' },
-      expectedFixes: [
-        '请在 /offset 写数字 0（或上一页续读的整数下标）。规则见 list_task_packs 输入格式的 offset',
-      ],
-    },
-    {
-      tool: 'upload_file',
-      args: { file_path: 1 },
-      expectedFixes: ['请在 /file_path 写字符串。规则见 upload_file 输入格式的 file_path'],
-    },
-    {
-      tool: 'get_nodes',
-      args: { depth: 'deep' },
-      expectedFixes: ['请在 /depth 写整数（≥0）。规则见 get_nodes 输入格式的 depth'],
-    },
-    {
-      tool: 'resolve_reference',
-      args: {},
-      expectedFixes: ['请在 /text 写字符串。规则见 resolve_reference 输入格式的 text'],
-    },
-    {
-      tool: 'resolve_reference',
-      args: { text: 1 },
-      expectedFixes: ['请在 /text 写字符串。规则见 resolve_reference 输入格式的 text'],
-    },
-  ];
-  for (const sample of samples) {
-    const errors = refuse(sample.tool, sample.args);
-    assert.equal(errors.length, sample.expectedFixes.length, JSON.stringify(sample));
-    for (let i = 0; i < errors.length; i++) {
-      assertSchemaError(sample.tool, errors[i]!, sample.expectedFixes[i]!);
-    }
+test('a refused parameter names its place, what was received and what is allowed, and its place is one of the published schema', () => {
+  for (const { tool, args, path, says } of CASES) {
+    const error = refuse(tool, args).find((row) => row.path === path);
+    assert.ok(error !== undefined, `${tool} ${JSON.stringify(args)} at ${path}`);
+    assert.ok(pathInInputSchema(PUBLISHED.get(tool)!.inputSchema as Record<string, unknown>, path), path);
+    const text = `${error.message}\n${error.fix}`;
+    for (const part of says) assert.match(text, new RegExp(part.source, 'm'));
+    assert.doesNotMatch(text, /undefined|\[object/);
   }
+});
+
+/** One wrong call for each rule of the input shapes that has words of its own in the contracts. */
+const RULES: ReadonlyArray<readonly [Tool, unknown]> = [
+  ['list_task_packs', { pack_id: 'a@1' }], ['list_task_packs', { booking: { run: 'latest', workflow: 'a@1' } }],
+  ['upload_file', {}], ['upload_file', { file_path: './map.json' }], ['upload_file', { file_path: 'abc' }], ['upload_file', { file_path: 'YWJj', captured_at: 'today' }],
+  ['upload_file', { memory: { document: H, expected_version: null, client_key: 'k' }, name: 'a' }], ['upload_file', { memory: { expected_version: 'v1', title: '\ud800', path: 'a b', client_key: '\0' } }],
+  ['upload_file', { personal_entry: { kind: 'case', statement: 's', grounds: [{ reference: `entry:${H}`, quotation: 'q' }] } }],
+  ['start_run', { pack: 'p', pack_space: 'alice', inputs: { a: { reference: 'nope' }, b: { reference: `src:${H}/json@1/a:9-3` }, c: { external: 'src:a:b' }, d: { external: '5' }, e: { external: 'a:b:c d' } }, client_key: '\0' }],
+  ['get_nodes', { observability: { trace: '0'.repeat(32) }, memory: {}, run: RUN }], ['get_nodes', { observability: { trace: 'x' } }], ['get_nodes', { reference: `tree:${H}/a b` }],
+  ['get_nodes', { observability: { calls: { session: 'a b', tool: 'a b', from: '2026-12-25T02:00:00Z', to: '2026-12-25T01:00:00Z' } } }],
+  ['get_nodes', { memory: { version: H, for_session: true } }], ['get_nodes', { call_query: {} }], ['resolve_reference', { text: 'a' }],
+];
+
+test('a rule that refuses a parameter is told in the words that the contracts give it', () => {
+  for (const [tool, args] of RULES) {
+    const parsed = schemas[tool].safeParse(args), told = refuse(tool, args).map((error) => error.message.toLowerCase());
+    for (const issue of parsed.error!.issues) assert.ok(told.some((message) => message.includes(issue.message.toLowerCase())), `${tool} ${JSON.stringify(args)}: “${issue.message}” is lost in ${told.join(' / ')}`);
+  }
+});
+
+test('a form that a refusal tells to write is one that the contract then takes', () => {
+  const told = (text: string): unknown => {
+    const step = /^Give at \/inputs\/s\/0 (\{.*\})$/.exec(refuse('start_run', { pack: 'p', inputs: { s: [text] } })[0]!.fix!);
+    return step === null ? null : JSON.parse(step[1]!);
+  };
+  for (const text of [`src:${H}`, `src:${H}/json@1/a:3-9`, RUN, 'tracker:story:42']) assert.equal(schemas.start_run.safeParse({ pack: 'p', inputs: { s: [told(text)] } }).success, true, text);
+  // Meant as references and none: no form takes them, an external object least of all.
+  for (const text of [`src:${H}:0-100`, `src:${H}/json@1/a:9-3`, 'rec:abc:def']) assert.equal(told(text), null, text);
+});
+
+test('the content of a picture is not taken for a path, although its base64 begins with /', () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, ...Array.from({ length: 60 }, (_, i) => i)]).toString('base64');
+  assert.ok(jpeg.startsWith('/9j/'));
+  assert.equal(schemas.upload_file.safeParse({ file_path: jpeg }).success, true);
+  for (const broken of [jpeg.slice(0, -1), `${jpeg.slice(0, 40)}\n${jpeg.slice(40)}`, `${jpeg.slice(0, 40)}...`]) assert.doesNotMatch(refuse('upload_file', { file_path: broken })[0]!.message, /the path/);
+});
+
+test('every wrong parameter of a call gets its own error', () => {
+  assert.deepEqual(refuse('start_run', {}).map((error) => error.path), ['/pack', '/inputs']);
+  assert.deepEqual(refuse('list_task_packs', { knd: 'x', 'a/b': 1 }).map((error) => error.path), ['/knd', '/a~1b']);
+  // Who sends a path is told at once what else is wrong, and not after he has written the content of the file.
+  assert.deepEqual(refuse('upload_file', { file_path: '/srv/cases/map.json', personal_entry: { kind: 'case', statement: 's' } }).map((error) => error.path), ['/file_path', '']);
+});
+
+test('a value of the wrong kind gets one error, and no limit that belongs to another kind', () => {
+  const cases = [['get_nodes', { paths: JSON.stringify(Array.from({ length: 40 }, (_, i) => `/commands/${i}`)) }, '/paths'], ['upload_file', { personal_entry: { kind: 'case', statement: 's', grounds: JSON.stringify([{ reference: `src:${H}`, quotation: 'the words' }]) } }, '/personal_entry/grounds'], ['start_run', { pack: [], inputs: {} }, '/pack']] as const;
+  for (const [tool, args, path] of cases) assert.deepEqual(refuse(tool, args).map((error) => error.path), [path], tool);
+});
+
+test('a long value is not repeated in the refusal, only its length', () => {
+  const long = 'y'.repeat(5000), error = refuse('start_run', { pack: 'p', inputs: { s: { reference: long } } })[0]!;
+  assert.ok(error.message.includes('a string of 5000 characters') && !error.message.includes(long.slice(0, 100)), error.message);
 });

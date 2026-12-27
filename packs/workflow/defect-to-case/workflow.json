@@ -25,7 +25,7 @@
     {
       "slot": "manual",
       "role": "expected",
-      "description": "可选的同版本线手册 manual:cli:<版本线>；未绑定时仅允许修复字段引文，并给出补取动作",
+      "description": "可选的同版本线手册 manual:cli:<版本线>；未绑定时只能引修复字段或 fix_notes 的说明，并给出补取动作",
       "accepts": [
         "manual:cli"
       ],

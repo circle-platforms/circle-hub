@@ -199,6 +199,9 @@ test('of a run of the compile are kept what its device commands were given and w
   assert.deepEqual([long!.lines.length, long!.cut], [1_000, true], 'a table of thousands of lines is kept in part');
   const [{ answers: [wide] }] = pastRunsOf([{ ...run, steps: [step('show widget links', `key ${'a/b'.repeat(2_000)}`)] }], places) as [PastRun];
   assert.deepEqual([wide!.lines[0]!.length, wide!.cut], [1_000, true], 'and so is a very long line');
+  // Of a read that was read again, and of a long output where the answer of the executor has no room, a part is left out. The words in its place are none of the device.
+  const again = `(38211 characters left out) read 1 of 3: the checks saw the last one, which stands below; lines that it does not have, or has fewer times: 1:\n${row(7)}`, middle = `${row(1)}\n(900 characters left out)\n${row(9)}`, same = '(38211 characters left out) read 2 of 3: the checks saw the last one, which stands below and has every line of this one';
+  assert.deepEqual(pastRunsOf([{ ...run, steps: [again, same, middle].map((reply) => step('show widget links', reply)) }], places)[0]!.answers.map(({ lines, cut }) => ({ lines, cut })), [{ lines: [row(7)], cut: true }, { lines: [row(1), row(9)], cut: true }]);
 });
 
 test('a name of the plan is known in any script and with any sign in it', () => {

@@ -2,7 +2,7 @@
 //   #### repeat_read 3/10 at=2026-12-25T10:00:05 lines=7 until=1,2
 //   #### repeat_read end=found reads=3 seconds=5
 // until has the numbers of the patterns that stood in the output of this read, and end=found says that the last read had them all. The checks see the output of the last read alone, which the log prints under each of them. Those
-// before it stand in the session.
+// before it stand in the session. How the log counts the steps of a plan is here too, for whoever lays its lines to them.
 
 /** What a row says of its step, for the people who read the workbook: behind the words of the plan, that the command is read again. */
 export const repeatWords = (times: number, pause: number): string => `（要找的文字还没有出现就隔 ${pause} 秒再读，最多读 ${times} 次）`;
@@ -40,20 +40,37 @@ export const isCutRead = (text: string): boolean => /\bevery read ends at its pr
 /** That reason, as the log has it under the line of the check. */
 export const cutReason = (log: string | null, line: number): string => (log ?? '').split(/\r\n|\n|\r/)[line]?.replace(STAMP, '').trim() ?? '';
 const bare = (text: string): string => text.replace(/\s+/g, ' ').trim();
+/** A step of a plan as far as the log counts it: the executor numbers the steps from 2, with a number of its own for each check and each cell that is taken. */
+export interface CountedStep { command?: string; checks: number; cell?: boolean }
+const numbersOf = (steps: readonly CountedStep[]): number[] => { let next = 2; return steps.map(({ checks, cell }) => { const own = next; next += 1 + checks + (cell ? 1 : 0); return own; }); };
 /**
- * The commands that were read again by the place of their step in the plan. The executor numbers the steps from 2, with a number of its own for each check and each cell that is taken. Where the step of such a number has another
- * command, it counts in another way, and they are laid to the steps with a check that have this command, in their order: from the end where the log came back without its beginning.
+ * The commands that were read again by the place of their step in the plan. Where the step of a number has another command, the executor counts in another way, and they are laid to the steps with a check that have this command, in their
+ * order: from the end where the log came back without its beginning.
  */
-export function placedRuns(steps: ReadonlyArray<{ command?: string; checks: number; cell?: boolean }>, all: readonly RepeatRun[], cut: boolean): Map<number, RepeatRun> {
-  const runs = all.filter((run) => run.command !== ''), numbers: number[] = [], isOf = (at: number, run: RepeatRun): boolean => steps[at]?.command !== undefined && bare(steps[at].command) === bare(run.command);
-  let number = 2;
-  for (const { checks, cell } of steps) { numbers.push(number); number += 1 + checks + (cell ? 1 : 0); }
+export function placedRuns(steps: readonly CountedStep[], all: readonly RepeatRun[], cut: boolean): Map<number, RepeatRun> {
+  const runs = all.filter((run) => run.command !== ''), numbers = numbersOf(steps), isOf = (at: number, run: RepeatRun): boolean => steps[at]?.command !== undefined && bare(steps[at].command) === bare(run.command);
   const named = runs.map((run) => numbers.indexOf(run.step ?? -1));
   if (runs.every((run, n) => isOf(named[n]!, run))) return new Map(runs.map((run, n) => [named[n]!, run]));
   const placed = new Map<number, RepeatRun>(), order = <T>(list: readonly T[]): T[] => (cut ? [...list].reverse() : [...list]), places = order([...steps.keys()].filter((at) => steps[at]!.checks > 0));
   let from = 0;
   for (const run of order(runs)) { const at = places.findIndex((place, n) => n >= from && isOf(place, run)); if (at < 0) continue; placed.set(places[at]!, run); from = at + 1; }
   return placed;
+}
+/**
+ * The steps of a plan whose command the log has where it has their number, each with the name of the device that it was sent to. whole: the log has all of the step, and with it whether its command was read again. A log can be without its beginning, or shortened within a step, and an executor
+ * can count in another way.
+ */
+export function sentIn(log: string, steps: readonly CountedStep[]): Map<number, { device: string; whole: boolean }> {
+  const numbers = numbersOf(steps), found = new Map<number, { device: string; whole: boolean }>();
+  let at = -1, sent = false;
+  for (const text of log.split(/\r?\n/)) {
+    const line = text.replace(STAMP, ''), begins = STEP.exec(line), [, device, command] = /^(\S+) - sends command in \w+\s*:\s*(.*)$/.exec(line) ?? [];
+    if (begins) { at = numbers.indexOf(Number(begins[1])); sent = false; }
+    else if (LEFT_OUT.test(line)) { const one = found.get(at); if (one) one.whole = false; at = -1; }
+    // Behind the command of a step can stand what the executor sends of its own.
+    else if (device !== undefined && !sent) { const own = steps[at]?.command; sent = true; if (own && bare(own) === bare(command!)) found.set(at, { device, whole: true }); }
+  }
+  return found;
 }
 /** A step whose texts were not all there before the read with this number: read once, it would have failed. step, of and texts, how many texts that were, are there where the log says them. */
 export interface LaterRead { step?: number; read: number; of?: number; texts?: number }

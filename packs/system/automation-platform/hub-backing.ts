@@ -3,6 +3,8 @@
 // (whether a job still runs on a lease) and its access tokens (who is calling). Beside it the test-bed workflow books the same
 // devices under the same keys (bed/<bed>/<device>), so a lease taken there is a lease here.
 import { LeaseOpSchema, type CallErrorCategory } from '../../../contracts/generated/vocabulary.ts';
+import { formatCallErrorEnglish } from '../../../contracts/generated/protocol.ts';
+import { englishMessage, quoted } from '../../../contracts/src/english.ts';
 import { canonicalBytes, isId, newId, RecordsError, sha256Hex, type Page, type Principal, type RecordInput, type RecordsKit, type StoredRecord, type User } from '../../../hub/records/api.ts';
 import { addressCandidates, compareBooking, type BedReadings } from './bed-readings.ts';
 import type { LeaseService } from '../../../hub/leases/api.ts';
@@ -46,16 +48,16 @@ function nameProblem(bed: StoredBedRecord): string | null {
   const bedId = bed.inventory.bed_id;
   const clip = (text: string): string => (text.length > 40 ? text.slice(0, 40) + '…' : text);
   const wrong: string[] = [];
-  if (!ENVIRONMENT_NAME.test(bedId)) wrong.push(`环境编号“${clip(bedId)}”`);
+  if (!ENVIRONMENT_NAME.test(bedId)) wrong.push(`the name of the environment ${quoted(clip(bedId))}`);
   const seen = new Set<string>();
   for (const device of bed.inventory.devices) {
-    if (!DEVICE_NAME.test(device.name)) wrong.push(`设备名“${clip(device.name)}”`);
-    else if (seen.has(device.name)) wrong.push(`设备名“${clip(device.name)}”写了两次`);
+    if (!DEVICE_NAME.test(device.name)) wrong.push(`the device name ${quoted(clip(device.name))}`);
+    else if (seen.has(device.name)) wrong.push(`the device name ${quoted(clip(device.name))}, which is there twice`);
     seen.add(device.name);
   }
   return wrong.length === 0
     ? null
-    : `参数无效：${wrong.join('、')}不合要求。环境编号只用小写字母、数字和连字符，最多 40 个字符；设备名以小写字母或数字开头，只用小写字母、数字、下划线和连字符，最多 64 个字符，不重复。请改名后重新登记环境 ${clip(bedId)}。`;
+    : formatCallErrorEnglish('invalid_parameters', `Not allowed: ${wrong.join('; ')}. The name of an environment has lower-case letters, digits and hyphens, 1 to 40 characters. The name of a device starts with a lower-case letter or a digit and has lower-case letters, digits, underscores and hyphens, 1 to 64 characters, and is there only once`, 'Rename and register again');
 }
 
 /** The identity of an authenticated principal as the component works with it: the account, its name, its teams and whether it administers. */
@@ -142,7 +144,7 @@ export function createHubAutomationBacking(deps: {
     return name;
   };
   const bookingIdProblem = (bookingId: string): string =>
-    `参数无效：预订号（${bookingId.slice(0, 40)}）由组件给出，调用者不能指定。请不要写 booking_id，预订成功后用答复里的预订号。`;
+    formatCallErrorEnglish('invalid_parameters', `/booking_id (${bookingId.slice(0, 40)}) is given by this component and not by the caller`, 'Leave it out. The answer to the booking has the number');
 
   /** A record of the component: an action record under the component's own schema and index keys, never one the dispatch journal reads. */
   const recordOf = (schema: string, index: Array<{ key: string; value: string }>, inputs: string[], detail: Record<string, unknown>, uniqueKey?: string): RecordInput<unknown> => {
@@ -177,10 +179,10 @@ export function createHubAutomationBacking(deps: {
     if (bed.known !== undefined) {
       // An environment an administrator registered is booked from the document its executors bind, which is not the Hub's to write.
       return bed.known.document === null
-        ? { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${bed.inventory.bed_id} 的清单文档在 Hub 里找不到（执行器绑定的那一份没有发布，或已被换掉）。请管理员检查后再试。` }
+        ? { ok: false, code: 'temporarily_unavailable', message: formatCallErrorEnglish('temporarily_unavailable', `The inventory document of the environment ${bed.inventory.bed_id} is not in the Hub: the one its executor names is not published, or was replaced`, 'An administrator checks it') }
         : { ok: true, document: bed.known.document, need: built.need };
     }
-    if (deps.environments === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的文档服务，做不出这套环境的清单文档。' };
+    if (deps.environments === undefined) return { ok: false, code: 'temporarily_unavailable', message: formatCallErrorEnglish('temporarily_unavailable', 'This component is not connected to the documents of a Hub, so no inventory document can be made for this environment') };
     const published = await deps.environments.publishInventory({ owner: { id: bed.owner.user_id, name: bed.owner.display_name }, environment: bed.inventory.bed_id, manifest: built.manifest });
     return published.ok ? { ok: true, document: published.document, sha256: published.sha256, need: built.need } : { ok: false, code: 'invalid_parameters', message: published.message };
   };
@@ -195,27 +197,27 @@ export function createHubAutomationBacking(deps: {
    */
   const bindToProgram = async (bed: StoredBedRecord, owner: { id: string; name: string }, inventorySha256: string, origin?: string): Promise<BedVerification> => {
     const environment = bed.inventory.bed_id;
-    if (deps.environments === undefined) return { bound: false, said: `环境 ${environment} 已登记。现在还不能测试执行：这里没有接到 Hub 的执行器登记。缺的是把组件接到 Hub 上（装好的 Hub 自带），要管理员来做。` };
+    if (deps.environments === undefined) return { bound: false, said: `The environment ${environment} is registered. No test execution on it yet: this component is not connected to the executors of a Hub. An administrator connects it (an installed Hub has this).` };
     const registered = await deps.environments.program({ endpoint: bed.inventory.gateway_endpoint, environment });
     if (!registered.ok) {
       // Only when no program is registered for the environment at all is an installation offered: a program that is there and cannot
       // be bound (its documents are missing, it is bound elsewhere) is said as it is, and nobody is told to install over it.
-      if (registered.unregistered !== true || origin === undefined || deps.environments.prepareProgram === undefined) return { bound: false, said: `环境 ${environment} 已登记。${registered.said}` };
+      if (registered.unregistered !== true || origin === undefined || deps.environments.prepareProgram === undefined) return { bound: false, said: `The environment ${environment} is registered. ${registered.said}` };
       const offered = await deps.environments.prepareProgram({ owner, environment, host: bed.inventory.jump_host, devices: installationDevices(bed), origin });
       // What an administrator can do is said as before, and why the member cannot install it himself is said after it.
-      if (!offered.ok) return { bound: false, said: `环境 ${environment} 已登记。${registered.said} 用户自己安装现在也做不了：${offered.said}` };
+      if (!offered.ok) return { bound: false, said: `The environment ${environment} is registered. ${registered.said} A user cannot install one either: ${offered.said}` };
       return {
         bound: false,
-        said: `环境 ${environment} 已登记。现在还不能测试执行：这套环境的跳板机上还没有 Hub 登记的验证程序。Hub 备有安装包（${offered.title}），不需要管理员：在跳板机 ${bed.inventory.jump_host} 上，以运行测试框架的那个账户执行下面这一条命令；它输出的最后一行以 RECEIPT 开头，把这一行原样填进 bed/program 的 receipt，Hub 验证后自己登记验证程序并绑定这套环境。命令停在 STOP 或“停止”时，按那一行写的原因改正后重新执行。命令在 ${localMinute(offered.expires_at)} 前有效：\n${offered.command}`,
+        said: `The environment ${environment} is registered. No test execution on it yet: its jump host has no verification program that the Hub knows. The Hub has an installation kit (${quoted(offered.title)}), and no administrator is needed. On the jump host ${bed.inventory.jump_host}, run the command below with the account that runs the test framework. The last line of its output starts with RECEIPT: pass that line unchanged to bed/program as receipt. The Hub checks it, registers the program and binds this environment. When the command stops with STOP, correct what that line says and run it again. The command is valid until ${localMinute(offered.expires_at)}:\n${offered.command}`,
         install: { command: offered.command, expires_at: offered.expires_at },
       };
     }
     const devices = bed.inventory.devices.map((device) => device.name);
     const adapted = adaptDocuments(registered.program.documents, { name: environment, devices });
-    if (!adapted.ok) return { bound: false, said: `环境 ${environment} 已登记。${adapted.said}` };
+    if (!adapted.ok) return { bound: false, said: `The environment ${environment} is registered. ${adapted.said}` };
     const bound = await deps.environments.bind({ owner, environment, program: registered.program.id, inventory: { sha256: inventorySha256 }, devices, resources: deviceKeysOf(bed), documents: adapted.documents });
-    if (!bound.ok) return { bound: false, said: `环境 ${environment} 已登记。${bound.said}` };
-    const said = `环境 ${environment} 已登记，并绑定了验证程序，测试执行可以做了${bound.check === null ? '' : `；${bound.check}`}。${await bookedBeforeBinding(environment)}`;
+    if (!bound.ok) return { bound: false, said: `The environment ${environment} is registered. ${bound.said}` };
+    const said = `The environment ${environment} is registered and bound to its verification program. Test execution is possible.${bound.check === null ? '' : ` ${bound.check}`}${await bookedBeforeBinding(environment)}`;
     const reinstall = registered.program.reinstall;
     if (reinstall === undefined || origin === undefined || deps.environments.prepareProgram === undefined) return { bound: true, said };
     // The program the member installed was registered from another content of the kit than the Hub holds now, or before the Hub kept
@@ -224,11 +226,11 @@ export function createHubAutomationBacking(deps: {
     const offered = await deps.environments.prepareProgram({ owner, environment, host: bed.inventory.jump_host, devices: installationDevices(bed), origin });
     if (!offered.ok) return { bound: true, said };
     const which = reinstall === 'another'
-      ? `Hub 现在备的验证程序安装包（${offered.title}）不是这套环境的验证程序登记时用的那一份。`
-      : `这套环境的验证程序登记时，Hub 没有记下用的是哪一份安装包；Hub 现在备的是${offered.title}。`;
+      ? `The installation kit that the Hub has now (${quoted(offered.title)}) is not the one from which this verification program was registered.`
+      : `The Hub did not keep from which kit this verification program was registered. Now it has ${quoted(offered.title)}.`;
     return {
       bound: true,
-      said: `${said} ${which}要换成现在这一份，在跳板机 ${bed.inventory.jump_host} 上以运行测试框架的那个账户执行下面这一条命令；它输出的最后一行以 RECEIPT 开头，把这一行原样填进 bed/program 的 receipt。命令在 ${localMinute(offered.expires_at)} 前有效：\n${offered.command}`,
+      said: `${said} ${which} To change to the present one, run the command below on the jump host ${bed.inventory.jump_host} with the account that runs the test framework. The last line of its output starts with RECEIPT: pass that line unchanged to bed/program as receipt. The command is valid until ${localMinute(offered.expires_at)}:\n${offered.command}`,
       install: { command: offered.command, expires_at: offered.expires_at },
     };
   };
@@ -261,7 +263,7 @@ export function createHubAutomationBacking(deps: {
     if (held === undefined || held.user === undefined) return '';
     const holder = await principalOf(held.user);
     if (holder === null || await deps.runs.getRun(holder, held.run) !== null) return '';
-    return ` 注意：这套环境现在的预订 ${held.run} 是绑定之前做的，它只占着设备，编译和测试执行用不了它；先用 bed/release 释放，再用 bed/acquire 重新预订。`;
+    return ` The present booking ${held.run} of this environment was made before the binding: it only holds the devices, and no compile and no test execution can use it. Release it with bed/release, then book again with bed/acquire.`;
   };
 
   // A workflow may already hold the leases while its run is being written. Only the component's completed acquire
@@ -283,25 +285,25 @@ export function createHubAutomationBacking(deps: {
   };
 
   /**
-   * What a run the engine refused says to the member, in the words of the category it belongs to. A refusal of a lease names who holds the
+   * What a run the engine refused says to the member, in the words of the category it belongs to (the port hands its errors over in English). A refusal of a lease names who holds the
    * environment unless `namesHolder` is false: a run that lets go of the member's own rows stops for a lease it cannot end for the run it
    * names, and the first row under the environment can be his own, so no other holder is why it stopped.
    */
   const refusedByRun = async (bedId: string, errors: ReadonlyArray<{ code: string; message: string; fix?: string }> | undefined, what: string, namesHolder = true): Promise<{ ok: false; code: CallErrorCategory; message: string }> => {
     const first = errors?.[0];
-    const said = first === undefined ? '没有说明原因' : `${first.message}${first.fix === undefined || first.fix === '' ? '' : `。${first.fix}`}`;
+    const said = first === undefined ? 'No reason was given' : `${first.message}${first.fix === undefined || first.fix === '' ? '' : `. ${first.fix}`}`;
     switch (first?.code) {
       case 'LEASE_UNAVAILABLE': {
-        if (!namesHolder) return { ok: false, code: 'occupied', message: `已被占用：环境 ${bedId} ${what}没有成功：${said}` };
+        if (!namesHolder) return { ok: false, code: 'occupied', message: formatCallErrorEnglish('occupied', `${what} of the environment ${bedId} did not succeed. ${said}`) };
         // The member is told who holds it, as the component always told him.
         const holding = (await activeBedEntries(bedId))[0];
-        const holder = holding === undefined ? null : await nameOf(holding.user, '另一位用户');
-        return { ok: false, code: 'occupied', message: `已被占用：环境 ${bedId} ${what}没有成功${holder === null ? '' : `：刚被 ${holder} 自 ${localMinute(holding!.since)} 起占用`}（${said}）。请重新查看谁占着，不排队。` };
+        const holder = holding === undefined ? null : await nameOf(holding.user, 'another user');
+        return { ok: false, code: 'occupied', message: formatCallErrorEnglish('occupied', `${what} of the environment ${bedId} did not succeed. ${holder === null ? '' : `It is held by ${quoted(holder)} since ${localMinute(holding!.since)}, and there is no queue. `}${said}`, 'Look up again who holds it') };
       }
-      case 'SOURCE_NOT_PERMITTED': return { ok: false, code: 'permission_denied', message: `无权限：${said}` };
-      case 'SOURCE_ABSENT': return { ok: false, code: 'not_found', message: `不存在：${said}` };
-      case 'SUBMISSION_SCHEMA_VIOLATION': return { ok: false, code: 'invalid_parameters', message: `参数无效：${said}` };
-      default: return { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${bedId} ${what}没有成功：${said}` };
+      case 'SOURCE_NOT_PERMITTED': return { ok: false, code: 'permission_denied', message: formatCallErrorEnglish('permission_denied', said) };
+      case 'SOURCE_ABSENT': return { ok: false, code: 'not_found', message: formatCallErrorEnglish('not_found', said) };
+      case 'SUBMISSION_SCHEMA_VIOLATION': return { ok: false, code: 'invalid_parameters', message: formatCallErrorEnglish('invalid_parameters', said) };
+      default: return { ok: false, code: 'temporarily_unavailable', message: formatCallErrorEnglish('temporarily_unavailable', `${what} of the environment ${bedId} did not succeed. ${said}`) };
     }
   };
 
@@ -309,7 +311,7 @@ export function createHubAutomationBacking(deps: {
   const unfinishedJobs = (bedId: string, jobs: ReadonlyArray<{ job: string }>): { ok: false; code: CallErrorCategory; message: string } => ({
     ok: false,
     code: 'occupied',
-    message: `已被占用：环境 ${bedId} 仍有未终态远端作业（${jobs.map((a) => a.job).join('、')}），本地释放停不了设备上的作业。请先等作业结束，或查清作业状态后再释放。`,
+    message: formatCallErrorEnglish('occupied', `Jobs still run on the environment ${bedId}: ${jobs.map((a) => a.job).join(', ')}. A release here does not stop them on the devices`, 'Release it when they have ended, or find out their state first'),
   });
 
   /**
@@ -331,7 +333,7 @@ export function createHubAutomationBacking(deps: {
       // A row of another kind under the prefix (an address of one of its segments) is nobody's booking, however old it is.
       const bookings: Array<NonNullable<BedLeaseState['occupancy']>> = [];
       for (const booking of bookingsOf(heldUnder(view.entries, bedId), bedId)) {
-        bookings.push({ holder_id: booking.user ?? 'usr_unknown', holder_display: await nameOf(booking.user, '占用用户', names), since: booking.since, booking_id: booking.run });
+        bookings.push({ holder_id: booking.user ?? 'usr_unknown', holder_display: await nameOf(booking.user, 'another user', names), since: booking.since, booking_id: booking.run });
       }
       const covering = coveredBy(known, bedId);
       const ownerId = registered?.owner ?? knownOwner;
@@ -403,7 +405,7 @@ export function createHubAutomationBacking(deps: {
             services: [],
             reserved_ips: [],
           },
-          owner: one.owner === null ? { user_id: '', display_name: '管理员' } : { user_id: one.owner.id, display_name: one.owner.name },
+          owner: one.owner === null ? { user_id: '', display_name: 'an administrator' } : { user_id: one.owner.id, display_name: one.owner.name },
           visibility: shared ? 'shared' : 'owner_only',
           shared_users: [...one.assigned.users.filter((id) => id !== one.owner?.id), ...(one.assigned.everyone ? ['*'] : [])],
           shared_teams: [...one.assigned.teams],
@@ -419,37 +421,37 @@ export function createHubAutomationBacking(deps: {
 
     async resolveTarget({ caller, kind, text }) {
       const words = text.trim();
-      if (words === '') return { ok: false, code: 'invalid_parameters', message: '参数无效：要分享给谁没有写。请写用户或团队的名字。' };
+      if (words === '') return { ok: false, code: 'invalid_parameters', message: formatCallErrorEnglish('invalid_parameters', '/target_id is empty', 'Write the name of a user or of a team') };
       const asker = await principalOf(caller.user_id);
       const users = kind === 'team' ? [] : (await deps.records.principals.list()).filter((user) => !user.disabled && !user.deleted_at && (user.id === words || user.name === words));
       const teamMatch = kind === 'user' || asker === null || deps.records.teams.findForShare === undefined ? ({ status: 'not_found' } as const) : await deps.records.teams.findForShare(asker, words);
-      if (users.length > 1) return { ok: false, code: 'invalid_parameters', message: `参数无效：有 ${users.length} 位用户都叫 ${words.slice(0, 40)}，不能确定是哪一位。请写他的账号编号。` };
+      if (users.length > 1) return { ok: false, code: 'invalid_parameters', message: formatCallErrorEnglish('invalid_parameters', `${users.length} users are called ${quoted(words.slice(0, 40))}`, 'Write the id of the account') };
       if (users.length === 1 && teamMatch.status === 'found') {
-        return { ok: false, code: 'invalid_parameters', message: `参数无效：${words.slice(0, 40)} 既是一位用户，又是一个团队。请写明是分享给用户还是分享给团队（target_kind 写 user 或 team）。` };
+        return { ok: false, code: 'invalid_parameters', message: formatCallErrorEnglish('invalid_parameters', `${quoted(words.slice(0, 40))} is the name of a user and of a team`, 'Say which one is meant with target_kind "user" or "team"') };
       }
       if (users.length === 1) return { ok: true, kind: 'user', id: users[0]!.id, name: users[0]!.name };
       if (teamMatch.status === 'found') return { ok: true, kind: 'team', id: teamMatch.team.id, name: teamMatch.team.name };
-      if (teamMatch.status === 'ambiguous') return { ok: false, code: 'invalid_parameters', message: `参数无效：有 ${teamMatch.count} 个团队都叫 ${words.slice(0, 40)}，不能确定是哪一个。请写团队的编号。` };
+      if (teamMatch.status === 'ambiguous') return { ok: false, code: 'invalid_parameters', message: formatCallErrorEnglish('invalid_parameters', `${teamMatch.count} teams are called ${quoted(words.slice(0, 40))}`, 'Write the id of the team') };
       // Nothing of the kind asked for: say what there is of the other kind, and never answer as if it were granted.
       const other = kind === 'user' ? await (async () => (asker === null || deps.records.teams.findForShare === undefined ? 'not_found' : (await deps.records.teams.findForShare(asker, words)).status))() : (await deps.records.principals.list()).some((user) => !user.disabled && !user.deleted_at && (user.id === words || user.name === words)) ? 'found' : 'not_found';
-      const hint = other === 'found' ? (kind === 'user' ? '有一个团队叫这个名字；要分享给团队，请把 target_kind 写成 team。' : '有一位用户叫这个名字；要分享给用户，请把 target_kind 写成 user。') : '请检查名字，或写账号编号、团队编号。';
-      return { ok: false, code: 'not_found', message: `不存在：没有叫 ${words.slice(0, 40)} 的${kind === 'user' ? '用户' : kind === 'team' ? '团队' : '用户或团队'}，没有分享给任何人。${hint}` };
+      const hint = other === 'found' ? (kind === 'user' ? 'A team has this name. To share with the team, set target_kind to "team"' : 'A user has this name. To share with the user, set target_kind to "user"') : 'Check the name, or write the id of the account or of the team';
+      return { ok: false, code: 'not_found', message: formatCallErrorEnglish('not_found', `There is no ${kind === 'user' ? 'user' : kind === 'team' ? 'team' : 'user and no team'} called ${quoted(words.slice(0, 40))}, and the environment was shared with nobody`, hint) };
     },
 
     async onShare({ bed, caller, id, op }): Promise<{ ok: true; note?: string } | { ok: false; code?: CallErrorCategory; message: string }> {
       const covering = coveredBy(await knownNow(), bed.inventory.bed_id);
       if (!isBound(covering)) {
-        return { ok: true, note: op === 'grant' ? '这套环境还没有绑定测试执行（没有管理员登记的验证程序覆盖它），所以这次分享只在本组件里生效：被分享的人可以经组件占用它，不能经测试环境工作流预订它，也不能用它编译。' : undefined };
+        return { ok: true, note: op === 'grant' ? 'The environment is not bound to test execution (no registered verification program covers it), so this sharing counts in this component only: the other user may hold the environment through this component, and can neither book it with the test-bed workflow nor compile with it.' : undefined };
       }
       const by = await principalOf(caller.user_id);
-      if (by === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能分享环境' };
+      if (by === null) return { ok: false, code: 'permission_denied', message: formatCallErrorEnglish('permission_denied', 'Your account may not share environments now') };
       try {
         for (const executor of covering!.executors.filter((one) => one.enabled)) {
           if (op === 'grant') await deps.records.authorizations.assignResource(by, executor.id, id);
           else await deps.records.authorizations.unassignResource(by, executor.id, id);
         }
       } catch (error) {
-        return { ok: false, code: 'permission_denied', message: `无权限：这套环境的分配只有登记它的主人或管理员能改：${error instanceof Error ? error.message : '没有成功'}` };
+        return { ok: false, code: 'permission_denied', message: formatCallErrorEnglish('permission_denied', `Only the owner of its registration or an administrator may change to whom this environment is assigned${error instanceof Error ? `. ${englishMessage(error)}` : ''}`) };
       }
       return { ok: true };
     },
@@ -492,8 +494,8 @@ export function createHubAutomationBacking(deps: {
         // An environment somebody else registered stops here, saying whose it is (an administrator's takeover is the lease service's).
         const taken = existing.find((r) => r.prefix === prefix);
         if (taken !== undefined && !owner.is_admin) {
-          const who = await nameOf(taken.owner, '另一位用户');
-          return { ok: false, message: `环境 ${bed.inventory.bed_id} 已经登记在 ${who} 名下，不是你的：请联系他分享，或请管理员检查归属` };
+          const who = await nameOf(taken.owner, 'another user');
+          return { ok: false, message: `The environment ${bed.inventory.bed_id} is registered in the name of ${quoted(who)}. Ask this user to share it, or an administrator to check whose it is` };
         }
         const res = await deps.leases.register({
           prefix,
@@ -503,7 +505,7 @@ export function createHubAutomationBacking(deps: {
           admin: owner.is_admin,
           reason: `自动化平台登记环境 ${bed.inventory.bed_id}`,
         });
-        if (!res.ok) return { ok: false, message: res.message };
+        if (!res.ok) return { ok: false, message: res.english.message };
       }
       // The registered environment is his; the Hub writes the document its bookings read, naming him in the record of it.
       const named = { id: owner.user_id, name: owner.display_name };
@@ -515,28 +517,28 @@ export function createHubAutomationBacking(deps: {
 
     async onProgram({ bed, endpoint, certificateSha256 }) {
       const environment = bed.inventory.bed_id;
-      if (deps.environments?.attachProgram === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的执行器登记，登记不了验证程序。请管理员检查组件是否由 Hub 托管。' };
+      if (deps.environments?.attachProgram === undefined) return { ok: false, code: 'temporarily_unavailable', message: formatCallErrorEnglish('temporarily_unavailable', 'This component is not connected to the executors of a Hub, so no verification program can be registered', 'An administrator checks that the Hub hosts this component') };
       // The environment's own owner is the member named, whoever hands the receipt in (an administrator may, for him).
       const named = { id: bed.owner.user_id, name: bed.owner.display_name };
       const attached = await deps.environments.attachProgram({ owner: named, environment, host: bed.inventory.jump_host, endpoint, certificateSha256 });
       if (!attached.ok) {
         return attached.kind === 'receipt'
-          ? { ok: false, code: 'invalid_parameters', message: `参数无效：环境 ${environment} 的验证程序没有登记。${attached.said}` }
-          : { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${environment} 的验证程序没有登记。${attached.said}` };
+          ? { ok: false, code: 'invalid_parameters', message: formatCallErrorEnglish('invalid_parameters', `The verification program of the environment ${environment} is not registered. ${attached.said}`) }
+          : { ok: false, code: 'temporarily_unavailable', message: formatCallErrorEnglish('temporarily_unavailable', `The verification program of the environment ${environment} is not registered. ${attached.said}`) };
       }
       // The program is registered at that address: the environment is bound to it with the inventory it is registered with.
-      const checked = `环境 ${environment} 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功）`;
+      const checked = `The verification program of the environment ${environment} is registered: the certificate on the jump host is the one in the receipt, and a call with the key made for the program succeeded.`;
       const withProgram: StoredBedRecord = { ...bed, inventory: { ...bed.inventory, gateway_endpoint: attached.endpoint } };
       const document = inventoryDocumentOf(withProgram.inventory);
-      if (!document.ok) return { ok: true, bound: false, endpoint: attached.endpoint, said: `${checked}，但环境还没有绑上：${document.message}` };
+      if (!document.ok) return { ok: true, bound: false, endpoint: attached.endpoint, said: `${checked} The environment is not bound to it yet. ${document.message}` };
       const published = await deps.environments.publishInventory({ owner: named, environment, manifest: document.manifest });
-      if (!published.ok) return { ok: true, bound: false, endpoint: attached.endpoint, said: `${checked}，但环境还没有绑上：${published.message}` };
+      if (!published.ok) return { ok: true, bound: false, endpoint: attached.endpoint, said: `${checked} The environment is not bound to it yet. ${published.message}.` };
       const verification = await bindToProgram(withProgram, named, published.sha256);
       return {
         ok: true,
         bound: verification.bound,
         endpoint: attached.endpoint,
-        said: verification.bound ? `${checked}，环境已绑定它，测试执行可以做了。${await bookedBeforeBinding(environment)}` : `${checked}，但环境还没有绑上：${verification.said}`,
+        said: verification.bound ? `${checked} The environment is bound to it. Test execution is possible.${await bookedBeforeBinding(environment)}` : `${checked} The environment is not bound to it yet. ${verification.said}`,
       };
     },
 
@@ -545,8 +547,8 @@ export function createHubAutomationBacking(deps: {
       const existing = (await activeBedEntries(bed.inventory.bed_id)).filter((entry) => holdsDevice(entry.key, bed.inventory.bed_id));
       if (existing.length > 0) {
         const first = existing[0]!;
-        const holder = await nameOf(first.user, '另一位用户');
-        return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 已由 ${holder} 自 ${localMinute(first.since)} 起占用，未设排队。请等待其释放，或经用户确认后用 bed/force_release。` };
+        const holder = await nameOf(first.user, 'another user');
+        return { ok: false, code: 'occupied', message: formatCallErrorEnglish('occupied', `The environment ${bed.inventory.bed_id} is in use by ${quoted(holder)} since ${localMinute(first.since)}. There is no queue`, 'Wait until it is released. When the user confirms it, bed/force_release ends the booking') };
       }
       if (!isId('usr', caller.user_id)) return { ok: true };
       if (bed.known === undefined && !isBound(coveredBy(await knownNow(), bed.inventory.bed_id))) {
@@ -556,14 +558,14 @@ export function createHubAutomationBacking(deps: {
         const keys = deviceKeysOf(bed);
         const outcome = await deps.leases.acquire({ keys: keys.length > 0 ? keys : [`bed/${bed.inventory.bed_id}`], prefix: 'bed/', holder: { user: caller.user_id, run: bookingId } });
         if (!outcome.ok) {
-          const holder = outcome.holder === undefined ? null : await nameOf(outcome.holder.user, '另一位用户');
-          return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 刚被别人占用${holder === null ? '' : `（${holder} 自 ${localMinute(outcome.holder!.acquired_at)} 起）`}，没有预订成功。请重新查看谁占着，不排队。` };
+          const holder = outcome.holder === undefined ? null : await nameOf(outcome.holder.user, 'another user');
+          return { ok: false, code: 'occupied', message: formatCallErrorEnglish('occupied', `The environment ${bed.inventory.bed_id} was taken just now${holder === null ? '' : ` by ${quoted(holder)} (${localMinute(outcome.holder!.acquired_at)})`}, and nothing was booked. There is no queue`, 'Look up again who holds it') };
         }
         return { ok: true, bookingId };
       }
       const member = await principalOf(caller.user_id);
-      if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能预订环境' };
-      if (deps.runs === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的运行，开不了预订运行。' };
+      if (member === null) return { ok: false, code: 'permission_denied', message: formatCallErrorEnglish('permission_denied', 'Your account may not book environments now') };
+      if (deps.runs === undefined) return { ok: false, code: 'temporarily_unavailable', message: formatCallErrorEnglish('temporarily_unavailable', 'This component is not connected to the runs of a Hub, so nothing can be booked') };
       const inventory = await inventoryOf(bed);
       if (!inventory.ok) return inventory;
       // The executors of a member's environment follow its inventory: a document that changed since they were bound (its devices were
@@ -571,7 +573,7 @@ export function createHubAutomationBacking(deps: {
       // the booking name the same inventory.
       if (bed.known === undefined && inventory.sha256 !== undefined && coveredBy(await knownNow(), bed.inventory.bed_id)?.document !== inventory.document) {
         const stopped = await followInventory(bed, inventory.sha256);
-        if (stopped !== null) return { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${bed.inventory.bed_id} 这次没有预订。${stopped}` };
+        if (stopped !== null) return { ok: false, code: 'temporarily_unavailable', message: formatCallErrorEnglish('temporarily_unavailable', `The environment ${bed.inventory.bed_id} was not booked. ${stopped}`) };
       }
       // The booking is a run of the booking workflow with the member as its runner: its number is the booking number, and the lease rows
       // are held under it, so it is the same after a restart and the compile finds it (list_task_packs with the booking).
@@ -580,7 +582,7 @@ export function createHubAutomationBacking(deps: {
         inputs: { inventory: { external: `doc:doc:${inventory.document}` } },
         parameters: { action: 'acquire', bed: bed.inventory.bed_id, need: { devices: inventory.need } },
       });
-      if (started.call_result !== 'ok' || started.run === undefined) return refusedByRun(bed.inventory.bed_id, started.errors, '预订');
+      if (started.call_result !== 'ok' || started.run === undefined) return refusedByRun(bed.inventory.bed_id, started.errors, 'The booking');
       return { ok: true, bookingId: started.run.run };
     },
 
@@ -699,19 +701,19 @@ export function createHubAutomationBacking(deps: {
       if (!isId('usr', caller.user_id)) return { ok: true };
       const others = active.filter((entry) => holdsDevice(entry.key, bed.inventory.bed_id) && entry.user !== undefined && entry.user !== caller.user_id);
       if (others.length > 0) {
-        const holder = await nameOf(others[0]!.user, '另一位用户');
-        return { ok: false, code: 'permission_denied', message: `无权限：环境 ${bed.inventory.bed_id} 的预订由 ${holder} 持有，释放只能由持有人做。确要接管，请用 bed/force_release：先向用户说明谁占着、占了多久，取得确认后再释放。` };
+        const holder = await nameOf(others[0]!.user, 'another user');
+        return { ok: false, code: 'permission_denied', message: formatCallErrorEnglish('permission_denied', `The booking of the environment ${bed.inventory.bed_id} is held by ${quoted(holder)}, and only its holder releases it`, 'To take it over, use bed/force_release: first tell the user who holds it and for how long, and ask') };
       }
       const releaseKeys = active.filter((entry) => entry.run === bookingId).map((entry) => entry.key);
       if (releaseKeys.length === 0) return { ok: true };
       const member = await principalOf(caller.user_id);
-      if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能释放环境' };
+      if (member === null) return { ok: false, code: 'permission_denied', message: formatCallErrorEnglish('permission_denied', 'Your account may not release environments now') };
       const booked = deps.runs === undefined ? null : await deps.runs.getRun(member, bookingId);
       if (booked === null) {
         // A booking made before bookings were runs holds lease rows and nothing else: the rows are what there is to release.
         const res = await deps.leases.release({ keys: releaseKeys, holder: { user: caller.user_id, run: bookingId } });
         if (!res.ok && res.code !== 'LEASE_NO_ROW') {
-          return { ok: false, code: 'permission_denied', message: `无权限：环境 ${bed.inventory.bed_id} 的租约释放没有成功（${res.message}）。请重新查看谁占着。` };
+          return { ok: false, code: 'permission_denied', message: formatCallErrorEnglish('permission_denied', `The lease of the environment ${bed.inventory.bed_id} was not released. ${res.english.message}`, 'Look up again who holds it') };
         }
         return { ok: true };
       }
@@ -724,7 +726,7 @@ export function createHubAutomationBacking(deps: {
         predecessor: bookingId,
         parameters: { action: 'release', booking: bookingId },
       });
-      return started.call_result === 'ok' ? { ok: true } : refusedByRun(bed.inventory.bed_id, started.errors, '释放');
+      return started.call_result === 'ok' ? { ok: true } : refusedByRun(bed.inventory.bed_id, started.errors, 'The release');
     },
 
     async onReleaseAddresses({ bed, caller, bookingId }): Promise<{ ok: true; addresses: string[] } | { ok: false; code?: CallErrorCategory; message: string; addresses?: string[] }> {
@@ -744,9 +746,9 @@ export function createHubAutomationBacking(deps: {
         if (activeJobs.length > 0) return unfinishedJobs(environment, activeJobs);
       }
       const member = await principalOf(caller.user_id);
-      if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能释放环境' };
+      if (member === null) return { ok: false, code: 'permission_denied', message: formatCallErrorEnglish('permission_denied', 'Your account may not release environments now') };
       const runs = deps.runs;
-      if (runs === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的运行，开不了释放运行。' };
+      if (runs === undefined) return { ok: false, code: 'temporarily_unavailable', message: formatCallErrorEnglish('temporarily_unavailable', 'This component is not connected to the runs of a Hub, so nothing can be released') };
       const inventory = await inventoryOf(bed);
       if (!inventory.ok) return inventory;
       // What this call ended: the addresses that went when a release run of its own was over, read back from the leases. An address that
@@ -768,7 +770,7 @@ export function createHubAutomationBacking(deps: {
         if (started.call_result !== 'ok') {
           // Refused with every row of the run let go meanwhile: another call of his ended them first, so nothing is left to do and nothing failed.
           if (gone.length === keys.length) continue;
-          return { ...(await refusedByRun(environment, started.errors, '释放', false)), addresses: ended };
+          return { ...(await refusedByRun(environment, started.errors, 'The release', false)), addresses: ended };
         }
         ended.push(...gone.map((key) => key.slice(prefix.length)));
       }
@@ -781,7 +783,7 @@ export function createHubAutomationBacking(deps: {
       if (deps.dispatch) {
         const activeJobs = await deps.dispatch.activeLeaseJobs(keys);
         if (activeJobs.length > 0) {
-          return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 尚有未终态远端作业（${activeJobs.map((a) => a.job).join('、')}），强制释放停不了设备上的作业，没有释放。请先查清作业状态，作业结束后再释放。` };
+          return { ok: false, code: 'occupied', message: formatCallErrorEnglish('occupied', `Jobs still run on the environment ${bed.inventory.bed_id}: ${activeJobs.map((a) => a.job).join(', ')}. A forced release does not stop them on the devices, and nothing was released`, 'Release it when they have ended, or find out their state first') };
         }
       }
       if (!isId('usr', caller.user_id)) return { ok: true };
@@ -789,13 +791,13 @@ export function createHubAutomationBacking(deps: {
       if (bed.known === undefined && !isBound(coveredBy(await knownNow(), bed.inventory.bed_id))) {
         const res = await deps.leases.forceRelease({ keys: active.map((entry) => entry.key), by: caller.user_id, reason });
         if (!res.ok && res.code !== 'LEASE_NO_ROW') {
-          return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 的强制释放没有成功（${res.message}）。请重新查看谁占着。` };
+          return { ok: false, code: 'occupied', message: formatCallErrorEnglish('occupied', `The forced release of the environment ${bed.inventory.bed_id} did not succeed. ${res.english.message}`, 'Look up again who holds it') };
         }
         return { ok: true };
       }
       const member = await principalOf(caller.user_id);
-      if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能强制释放环境' };
-      if (deps.runs === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的运行，开不了预订运行。' };
+      if (member === null) return { ok: false, code: 'permission_denied', message: formatCallErrorEnglish('permission_denied', 'Your account may not release environments by force now') };
+      if (deps.runs === undefined) return { ok: false, code: 'temporarily_unavailable', message: formatCallErrorEnglish('temporarily_unavailable', 'This component is not connected to the runs of a Hub, so nothing can be released') };
       const inventory = await inventoryOf(bed);
       if (!inventory.ok) return inventory;
       const started = await deps.runs.startRun(member, {
@@ -803,7 +805,7 @@ export function createHubAutomationBacking(deps: {
         inputs: { inventory: { external: `doc:doc:${inventory.document}` } },
         parameters: { action: 'force_release', bed: bed.inventory.bed_id, reason },
       });
-      return started.call_result === 'ok' ? { ok: true } : refusedByRun(bed.inventory.bed_id, started.errors, '强制释放');
+      return started.call_result === 'ok' ? { ok: true } : refusedByRun(bed.inventory.bed_id, started.errors, 'The forced release');
     },
 
     async onUnregister({ bed, caller, reason }) {
@@ -819,7 +821,7 @@ export function createHubAutomationBacking(deps: {
       const holding = async (): Promise<{ since: string; holder: string; booking: boolean } | undefined> => {
         const rows = await activeBedEntries(environment);
         const row = rows.find((entry) => holdsDevice(entry.key, environment)) ?? rows[0];
-        return row === undefined ? undefined : { since: row.since, holder: await nameOf(row.user, '另一位用户'), booking: holdsDevice(row.key, environment) };
+        return row === undefined ? undefined : { since: row.since, holder: await nameOf(row.user, 'another user'), booking: holdsDevice(row.key, environment) };
       };
       // The leases are asked now, before anything is changed: what the store read at the start of the call may be a moment old.
       const held = await holding();
@@ -828,8 +830,8 @@ export function createHubAutomationBacking(deps: {
           ok: false,
           code: 'occupied',
           message: held.booking
-            ? `已被占用：环境 ${environment} 现在由 ${held.holder} 自 ${localMinute(held.since)} 起占用，没有注销。请等这份预订释放后再注销。`
-            : `已被占用：环境 ${environment} 的网段里有一个地址现在由 ${held.holder} 自 ${localMinute(held.since)} 起占用，没有注销。`,
+            ? formatCallErrorEnglish('occupied', `The environment ${environment} is in use by ${quoted(held.holder)} since ${localMinute(held.since)}, and it was not unregistered`, 'Unregister it when the booking is released')
+            : formatCallErrorEnglish('occupied', `An address in a network of the environment ${environment} is held by ${quoted(held.holder)} since ${localMinute(held.since)}, and the environment was not unregistered`),
         };
       }
       // What the Hub made to verify on its devices goes first. Were the name let go first and this then failed, an enabled executor
@@ -839,12 +841,13 @@ export function createHubAutomationBacking(deps: {
       let dissolved = false;
       if (deps.environments?.unbind !== undefined) {
         const unbound = await deps.environments.unbind({ owner: { id: bed.owner.user_id, name: bed.owner.display_name }, environment });
-        if (!unbound.ok) return { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${environment} 没有注销：${unbound.said}` };
+        if (!unbound.ok) return { ok: false, code: 'temporarily_unavailable', message: formatCallErrorEnglish('temporarily_unavailable', `The environment ${environment} was not unregistered. ${unbound.said}`) };
         if (unbound.executors.length > 0) {
           dissolved = true;
-          note = `Hub 为它派生的执行器已停用${unbound.revoked > 0 ? `，分享出去的 ${unbound.revoked} 份使用权已收回` : ''}。`;
+          note = `The executors that the Hub made for it are disabled${unbound.revoked > 0 ? `, and it is shared with nobody any more (${unbound.revoked} taken back)` : ''}.`;
         }
       }
+      const after = note === '' ? '' : ` ${note}`;
       /** A stop after the binding was dissolved says what was done, and the store is told (it keeps no share of the environment either). */
       const stopped = (code: CallErrorCategory, message: string) => ({ ok: false as const, code, message, ...(dissolved ? { dissolved: true as const } : {}) });
       try {
@@ -856,14 +859,14 @@ export function createHubAutomationBacking(deps: {
             const taken = await holding();
             return taken !== undefined
               ? stopped('occupied', taken.booking
-                ? `已被占用：环境 ${environment} 刚被 ${taken.holder} 占用，登记没有撤掉。${note}请等这份预订释放后再注销一次。`
-                : `已被占用：环境 ${environment} 的网段里有一个地址刚被 ${taken.holder} 占用，登记没有撤掉。${note}`)
-              : stopped('permission_denied', `无权限：环境 ${environment} 的登记没有撤掉（${withdrawn.message}）。${note}请用 bed/list 检查它现在登记在谁名下。`);
+                ? formatCallErrorEnglish('occupied', `${quoted(taken.holder)} took the environment ${environment} just now, and its registration stands.${after}`, 'Unregister it again when this booking is released')
+                : formatCallErrorEnglish('occupied', `${quoted(taken.holder)} took an address in a network of the environment ${environment} just now, and its registration stands.${after}`))
+              : stopped('permission_denied', formatCallErrorEnglish('permission_denied', `The registration of the environment ${environment} stands. ${withdrawn.english.message}.${after}`, 'Look up with bed/list in whose name it is registered'));
           }
         }
       } catch (error) {
         if (!dissolved) throw error;
-        return stopped('temporarily_unavailable', `暂时不可用：环境 ${environment} 的注销没有做完（${error instanceof Error ? error.name : 'Error'}）。${note}环境名的登记可能还在，请再注销一次。`);
+        return stopped('temporarily_unavailable', formatCallErrorEnglish('temporarily_unavailable', `Unregistering the environment ${environment} stopped with ${error instanceof Error ? error.name : 'Error'}, and its name may still be registered.${after}`, 'Unregister it again'));
       }
       try {
         await forgetBed(environment);

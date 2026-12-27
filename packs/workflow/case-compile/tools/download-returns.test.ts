@@ -387,18 +387,18 @@ test('download-returns retries 503 Retry-After and ECONNREFUSED on reads, honors
 
 test('run31 not-dispatched downloads expose the outcome, reason and next action without claiming a device result', async t => {
   const answer = jobs();
-  Object.assign(answer.jobs[0], { outcome: 'not_dispatched', rows: null, device_return: null, missing_facts: [{ fact: '合成环境配置未恢复', next_action: '由测试环境管理员恢复后重开' }], next_action: '由测试环境管理员恢复后重开' });
+  Object.assign(answer.jobs[0], { outcome: 'not_dispatched', rows: null, device_return: null, missing_facts: [{ fact: '合成环境配置未恢复', next_action: '由测试环境管理员恢复后重开', english: { fact: 'The synthetic environment is not restored', next_action: 'Ask its owner to restore it' } }], next_action: '由测试环境管理员恢复后重开' });
   const h = await hub(answer, []); t.after(h.close);
   const out = join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns');
   const result = await run(h.url, out);
   assert.equal(result.code, 0, result.stderr);
   const index = JSON.parse(await readFile(join(out, 'index.json'), 'utf8'));
   assert.equal(index.jobs[0].outcome, 'not_dispatched');
-  assert.deepEqual(index.jobs[0].missing_facts, [{ fact: '合成环境配置未恢复', next_action: '由测试环境管理员恢复后重开' }]);
+  assert.deepEqual(index.jobs[0].missing_facts, [{ fact: '合成环境配置未恢复', next_action: '由测试环境管理员恢复后重开', english: { fact: 'The synthetic environment is not restored', next_action: 'Ask its owner to restore it' } }], 'the file keeps both: the delivery report tells people');
   const summary = JSON.parse(result.stdout).response;
   assert.deepEqual(summary.outcomes, { not_dispatched: 1 });
-  assert.match(summary.message, /^有 1 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写：按 missing_facts 的原因和下一步处理/);
-  assert.equal(summary.missing_facts[0].next_action, '由测试环境管理员恢复后重开');
+  assert.match(summary.message, /^Jobs that did not reach a device: 1\. This is no round of test execution/);
+  assert.deepEqual(summary.missing_facts, [{ fact: 'The synthetic environment is not restored', next_action: 'Ask its owner to restore it' }], 'the model that called the tool is told the English');
 });
 
 // Matrix row 606. On 2026-12-25 the 72 cases of a workbook had passed, and the Hub could not prove that the devices had been held all the time. Each row had no verdict, and each case would have been analysed, have lost a round and have been written again.
@@ -416,7 +416,7 @@ test('a verdict of the runner that the Hub gives none for, as a fact is missing 
 
   answer.jobs[0].items = items.slice(0, 2); answer.jobs[0].rows!.pop();
   const both = await run(h.url, join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'));
-  assert.equal(JSON.parse(both.stdout).response.message, '这一轮测试执行 2 条里 2 条没有得出结论，Hub 没能证实它们的结果');
+  assert.equal(JSON.parse(both.stdout).response.message, 'Test cases of this round without a conclusion, because the Hub could not prove their results: 2 of 2');
 });
 
 test('a workbook that the executor turned down is no run on the devices, and one that an administrator settled without a result is one that came to no conclusion for each of its cases', async (t) => {
@@ -431,13 +431,13 @@ test('a workbook that the executor turned down is no run on the devices, and one
   for (const [outcome, fact] of [['target_rejected', { fact: '执行器没有接收这份自动化用例 Excel', next_action: '请管理员在 Hub 上查看执行器拒绝的原因，并处理执行器' }], ['proven_not_executed', { fact: '执行器没有执行这份自动化用例 Excel', next_action: '请管理员在 Hub 上查看执行器没有执行的原因，并处理执行器' }]] as const) {
     const { index, said } = await read({ outcome });
     assert.deepEqual([index.outcome, index.missing_facts, said.unsent, said.missing_facts, said.verdicts], [outcome, [fact], 1, [fact], {}]);
-    assert.match(said.message, /^有 1 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写：按 missing_facts 的原因和下一步处理/);
+    assert.match(said.message, /^Jobs that did not reach a device: 1\. This is no round of test execution/);
     // What the Hub says of it itself comes first.
     assert.deepEqual((await read({ outcome, missing_facts: [{ fact: '合成：Hub 自己的原因', next_action: '合成：下一步' }] })).said.missing_facts, [{ fact: '合成：Hub 自己的原因', next_action: '合成：下一步' }]);
   }
   const { index, said } = await read({ outcome: 'unknown', frozen: false });
   assert.deepEqual([said.verdicts, 'unsent' in said, index.rows.map((row: { item: string; verdict: string; log: string | null }) => [row.item, row.verdict, row.log])], [{ none: 2 }, false, [['990000000000000301', 'none', null], ['990000000000000302', 'none', null]]]);
-  assert.equal(said.message, '这一轮测试执行 2 条里 2 条的报告不完整、没有得出结论');
+  assert.equal(said.message, 'Test cases of this round without a conclusion, because their report is incomplete: 2 of 2');
 });
 
 test('the answer names the outcome: all passed, failed rows, incomplete reports, nothing while a job runs', async (t) => {
@@ -446,12 +446,12 @@ test('the answer names the outcome: all passed, failed rows, incomplete reports,
   const h = await hub(passed, [deviceReturn]); t.after(h.close);
   const done = await run(h.url, join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'));
   assert.equal(done.code, 0, done.stderr);
-  assert.equal(JSON.parse(done.stdout).response.message, '这一轮测试执行 2 条全部通过');
+  assert.equal(JSON.parse(done.stdout).response.message, 'All 2 test cases of this round passed');
 
   const mixed = await hub(jobs(), [deviceReturn, log, session, held]); t.after(mixed.close);
   const some = await run(mixed.url, join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'));
   assert.equal(some.code, 0, some.stderr);
-  assert.equal(JSON.parse(some.stdout).response.message, '这一轮测试执行 2 条里 1 条未通过');
+  assert.equal(JSON.parse(some.stdout).response.message, 'Test cases of this round that failed: 1 of 2');
 
   const running = jobs();
   Object.assign(running.jobs[0], { ended: null, outcome: 'unknown', rows: null, device_return: null });
@@ -464,7 +464,7 @@ test('the answer names the outcome: all passed, failed rows, incomplete reports,
   const partial = await hub(incomplete, [deviceReturn]); t.after(partial.close);
   const open = await run(partial.url, join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'));
   assert.equal(open.code, 0, open.stderr);
-  assert.equal(JSON.parse(open.stdout).response.message, '这一轮测试执行 2 条里 1 条的报告不完整、没有得出结论，其余 1 条通过');
+  assert.equal(JSON.parse(open.stdout).response.message, 'Test cases of this round without a conclusion, because their report is incomplete: 1 of 2. Passed: 1');
 
   const resent = jobs();
   resent.jobs[0].rows = [{ item: '990000000000000301', verdict: 'pass' }, { item: '990000000000000302', verdict: 'pass' }] as typeof resent.jobs[0]['rows'];
@@ -472,7 +472,7 @@ test('the answer names the outcome: all passed, failed rows, incomplete reports,
   const later = await hub(resent, [deviceReturn]); t.after(later.close);
   const ran = await run(later.url, join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'));
   assert.equal(ran.code, 0, ran.stderr);
-  assert.equal(JSON.parse(ran.stdout).response.message, '这一轮测试执行 2 条全部通过', 'a job not dispatched before the one that ran is no reason to call the round not dispatched');
+  assert.equal(JSON.parse(ran.stdout).response.message, 'All 2 test cases of this round passed', 'a job not dispatched before the one that ran is no reason to call the round not dispatched');
 });
 
 const stoppedLog = text([

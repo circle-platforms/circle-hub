@@ -8,7 +8,7 @@ import { CheckOutcome } from '../../../../contracts/src/tables.ts';
 import { callPackFunction, osIsolationAvailable } from '../../../../hub/rules/api.ts';
 import { COMMAND_NOT_IN_CASE, HINT_ONLY, LOCATION_MISSING, QUOTE_MISSING, findingSources, negativeCommands } from './checks.ts';
 import expectedFn, { HISTORY_SEARCH, STRATEGY_SEARCH, expected } from './expected.ts';
-import { quotedFromCase } from './lines.ts';
+import { quotableLines, quotedFromCase } from './lines.ts';
 import { project as projectDirect, parseFixture, parseLarge, parseText } from '../testing/test-support.ts';
 import projectionFn, { MAX_ITEMS, MAX_SUMMARY, projection } from './projection.ts';
 import { projectItems } from './project.ts';
@@ -322,6 +322,11 @@ describe('subject builders', () => {
   it('scanSubject: the text lines of the case', () => {
     const item = { ...projected[0], fields: { ...projected[0].fields, title: 'a\nb', steps: [{ text: 'health interval pool1 5\nshow pool', expected: [] }], expected: ['x '], preconditions: [' '] } };
     assert.deepEqual(caseLines(item.fields), ['a', 'b', 'health interval pool1 5', 'show pool', 'x ', ' ']);
+    // A cell of expected results or of preconditions has its lines like a step, and each of them can be cited.
+    const cell = { ...item, fields: { ...item.fields, expected: ['1.显示 5\n2.show pool 有 pool1\n'], preconditions: ['甲\n乙'] } };
+    assert.deepEqual(caseLines(cell.fields).slice(4), ['1.显示 5', '2.show pool 有 pool1', '甲', '乙']);
+    // Cited whole, as it could be before, the cell is a line of the case as well.
+    const whole = quotableLines(cell, []); assert.ok(whole.includes('1.显示 5') && whole.includes('1.显示 5\n2.show pool 有 pool1\n') && whole.includes('甲\n乙'));
     const out = scanSubject({ applies: 'item', item, slots: null, evidence: [], context }) as { commands: string[]; id: string };
     assert.deepEqual(out.commands, ['a', 'b', 'health interval pool1 5', 'show pool', 'x ', ' ']);
     assert.equal(out.id, item.id);

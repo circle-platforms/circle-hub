@@ -1,5 +1,6 @@
 // Tests of the gold join script (synthetic defects and case documents): a double loop over defects and cases,
 // no index structures; the comparison is over normalised ids (a pure digit run loses its leading zeros).
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

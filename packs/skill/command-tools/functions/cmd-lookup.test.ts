@@ -327,6 +327,9 @@ test('a command that the executor clears by itself has no undo to write; one wit
   assert.match(lookupParam({ ...source, cleared: ['orbit other'] }, 'orbit beacon remove'), /a plan has to give its own in manual_cleanup_blocks, with cleanup_mode "manual"\.$/m, 'the run says what the executor clears, and this is none of it');
   const line = 'orbit beacon add "b1" fast 3', kinds = (from: LookupSource, one: string) => verifyCommands(from, [one])[0]!.undo;
   assert.equal(kinds(cleared, line).kind, 'inverse_rule');
+  // The product gives an undo and a plan needs none: told the undo alone, or two forms of it, a writer may take it for its own to write.
+  assert.match(lookupCommandQa(cleared, { mode: 'verify', commands: [line] }).text, /; undo: no orbit beacon add "b1" \(the executor clears it by itself, so a plan needs none\); refs: /);
+  assert.match(lookupParam(cleared, 'orbit beacon add'), /^# The executor clears it by itself, so a plan needs no undo for it\.$/m); assert.doesNotMatch(lookupParam(source, 'orbit beacon add'), /The executor clears it/);
   // The same tree without that undo.
   const gone = '/commands/no/orbit/beacon/add', rows = structuredClone(fixture.rows) as Array<Record<string, any>>, entries = rows.find((row) => row.path === gone)!.entries.length;
   const bare = lockedTree(rows.filter((row) => row.path !== gone).map((row, n) => (n === 0 ? { ...row, nodes: row.nodes - 1, entries: row.entries - entries } : { ...row, children: row.children.filter((child: { path: string }) => child.path !== gone) })), { run: fixture.run, root: fixture.root });
@@ -348,6 +351,28 @@ test('a line that the product gives no undo for is not answered with a bare OK: 
   assert.equal(said('orbit beacon add "b1" fast 3'), 'no orbit beacon add "b1"');
   assert.equal(said('orbit beacon add "b1" fast 3', { schema: 'command-policy@1', read_only: [], inverse_rules: [] }), `unknown (the product declares no undo rule for it; ${own})`);
   assert.equal(said('orbit beacon add "b1" fast 3', { schema: 'command-policy@1', read_only: [], inverse_rules: [{ source_prefix: '/commands/orbit/beacon/add', inverse_prefix: '/commands/orbit/beacon/remove', leading_parameters: 1 }] }), 'orbit beacon remove "b1"');
+});
+
+// Told that "link on" is the undo of "link off h1", a writer was sent back by the check, which knew that this command wants a port as well.
+test('the undo by a declared pair is told with the arguments of the line, and where the other side wants more than the line says a plan has to give it', () => {
+  const box = smallRun({ 'link on': 2, 'link off': 1, 'trap on': 1, 'trap off': 0, 'no trap on': 0, 'horn on': 1, 'horn off': 0, 'no horn off': 0, gate: 2, 'no gate': 1 }, {}), paramsOf = (path: string) => box.tree.nodes.get(path)!.entries[0].data.signatures[0].params as Array<Record<string, unknown>>;
+  for (const path of ['/commands/link/on', '/commands/horn/on']) for (const parameter of paramsOf(path)) delete parameter.optional;
+  Object.assign(paramsOf('/commands/gate')[1]!, { type: 'enum', values: ['on', 'off', 'auto'] });
+  const policy = { schema: 'command-policy@1', read_only: [], inverse_rules: [{ source_prefix: '/commands', inverse_prefix: '/commands/no' }], inverse_alternatives: [['on', 'off']] }, of = { ...box, run: { ...box.run, command_policy: policy } };
+  const said = (line: string, from: LookupSource = of) => / undo: (.*); refs: /.exec(formatVerifyReport(verifyCommands(from, [line])))![1], hand = 'in manual_cleanup_blocks, with cleanup_mode "manual"', back = ', unless the line takes back what the plan has set before or the executor clears it by itself, which this run does not say';
+  assert.deepEqual(['link on "h1" "p1"', 'link on "h1" 443', 'trap off', 'trap on "t"'].map((line) => said(line)), ['link off "h1"', 'link off "h1"', 'trap on', 'trap off']);
+  assert.equal(said('link off "h1"'), `the product gives none: "link on", the other side of its declared pair, takes more than this line says; a plan has to give that command with all its arguments ${hand}${back}`);
+  assert.equal(said('link off "h1"', { ...of, cleared: ['link'] }), 'none (the executor clears it by itself)');
+  const two = smallRun({ 'twin': 2, 'no twin': 0 }, {}); for (const parameter of two.tree.nodes.get('/commands/twin')!.entries[0].data.signatures[0].params) Object.assign(parameter, { type: 'enum', values: ['on', 'off'] });
+  assert.equal(said('twin on off', { ...two, run: { ...two.run, command_policy: policy } }), `unknown (two values of this line are of declared pairs of opposite values, which gives no single undo command, and the check of a plan takes none)`);
+  assert.equal(said('horn off'), 'no horn off', 'a rule that gives a whole command goes before a pair that gives none');
+  assert.deepEqual(['gate "g1" on', 'gate "g1" auto'].map((line) => said(line)), ['gate "g1" off', 'no gate / no gate "g1"'], 'the other value of the same command, and by the rule where the value is not of the pair');
+  // Asked for the command alone.
+  const undoOf = (words: string, from: LookupSource = of) => /^# Undo.*$/m.exec(lookupParam(from, words))![0];
+  assert.deepEqual([undoOf('link on'), undoOf('trap off')], ['# Undo (inverse pair on/off: link off):', '# Undo (inverse pair on/off: trap on):']);
+  assert.equal(undoOf('link off'), `# Undo: the product gives none that this command can fill: "link on", the other side of its declared pair on/off, takes more arguments; a plan has to give that command with all its arguments ${hand}${back}:`);
+  assert.match(lookupParam(of, 'link off'), /takes more arguments; .*:\n# \/commands\/link\/on$/m, 'with what it takes');
+  assert.deepEqual([undoOf('horn off'), undoOf('link off', { ...of, cleared: ['link'] })], ['# Undo (rule: no horn off):', '# Undo: none; the executor clears it by itself.']);
 });
 
 test('a command with a parameter the product declares as a credential is looked up like any other: the lookup says nothing of the declaration', () => {
@@ -643,13 +668,15 @@ test('text finds a passage by its words, over line breaks and markup, and says h
 test('node prints one node from its path, from the names as they are, or from the entry that a reference names', () => {
   const box = smallRun(BOX, CHAPTERS), path = '/manual/box/A%2FB', whole = answerTo(box, 'node', path);
   assert.deepEqual(shown(whole.text).map((e) => e.lines), ['41', '51', '53']); assert.match(whole.text, /^# Entries 1-3 of 3:$/m);
-  for (const same of ['/manual/box/A/B', `tree:${fixture.root}${path}`]) assert.equal(answerTo(box, 'node', same).text, whole.text, same);
+  // Of 174 recomposers of one compile ten left the slash out that a path begins with, and each asked a second time.
+  for (const same of ['/manual/box/A/B', `tree:${fixture.root}${path}`, 'manual/box/A%2FB', ' manual/box/A/B']) assert.equal(answerTo(box, 'node', same).text, whole.text, same);
   assert.equal(answerTo(box, 'param', path).text, whole.text, 'a path asked for as a command');
   const last = shown(whole.text).at(-1)!, [front, entry] = last.reference.split('@');
   for (const reference of [last.reference, `${front!.replace(fixture.root, fixture.root.slice(0, 12))}@${entry!.slice(0, 12)}`]) assert.deepEqual(shown(answerTo(box, 'node', reference).text).map((e) => e.lines), ['53'], reference);
   assert.match(answerTo(box, 'node', '/manual/box').text, /^  children \(3\): Modes, Methods, A\/B$/m);
   const refused = (query: string, fact: RegExp) => assert.throws(() => answerTo(box, 'node', query), (e: Error) => e instanceof CallFailure && fact.test(`${e.fact} ${e.next_action}`), query);
   refused('/manual/box/Moods', /no node \/manual\/box\/Moods .*\/manual\/box has these nodes below it: Modes, Methods, A\/B/);
+  refused('manual/box/Moods', /no node \/manual\/box\/Moods .*\/manual\/box has these nodes below it: Modes, Methods, A\/B/);
   refused(`tree:${'0'.repeat(64)}${path}`, /of the root 000000000000, and this run holds the root/);
   refused(`tree:${fixture.root}${path}@${'f'.repeat(64)}`, /has no entry ffffffffffff/);
   refused('Modes', /"Modes", which is no path and no reference/);
@@ -670,4 +697,35 @@ test('a manual without line numbers is searched for the words of the command ins
   assert.match(on, /^# Manual: the entries of this run have no line numbers, .* Entries that have its words \(1\/1\):$/m); assert.ok(on.includes('**pool** *{on|off}*'));
   assert.ok(answerTo(box, 'param', 'show pool').text.includes('Look at it with'));
   assert.match(answerTo(smallRun({ ...BOX, 'pool sync': 0 }, CHAPTERS), 'param', 'pool sync').text, /^# Manual: no heading names this command, and none of the 12 entries has its words\.$/m);
+});
+
+test('what the manual says of a command beneath the heading of another is printed with the command, once, with the heading it stands beneath', () => {
+  const said = 'It turns a pool on. A pool is off by default.', run = smallRun(BOX, { Start: [[1, '**pool on**'], [3, said, { also_describes: [{ text: 'A pool is off by default.', commands: ['pool method', 'pool on'] }] }], [5, 'It takes effect at once.']], Methods: [[11, '**pool method** *<name> [method]*'], [13, 'It sets the method of a pool.']] });
+  const method = lookupParam(run, 'pool method');
+  assert.match(method, /^# Manual under pool method \(box > Methods, 2\/2 entries\):$/m);
+  assert.match(method, /^# The manual on this command beneath other headings \(1\/1 entries\):\n# \/manual\/box\/Start\n· Ref tree:\S+  src [0-9a-f]{12} line 3  under pool on\nIt turns a pool on\. A pool is off by default\.$/m);
+  assert.ok(!method.includes('It takes effect at once.'), 'only the passage that is declared');
+  assert.ok(lookupCommandQa(run, { mode: 'param', query: 'pool method' }).references.some((one) => one.reference.startsWith(`tree:${fixture.root}/manual/box/Start@`)));
+  const own = lookupParam(run, 'pool on');
+  assert.equal(own.split(said).length, 2, 'beneath its own heading it is said once'); assert.ok(!own.includes('beneath other headings'));
+  assert.ok(!lookupParam(run, 'show pool').includes('beneath other headings'));
+});
+
+test('such a passage is found at the node of a command too, one text is printed once, and each that has no room is named by its reference', () => {
+  const beside = smallRun(BOX, {}, true, { 'pool on': [[1, 'It turns a pool on. A pool is off by default.']], 'pool method': [[3, 'It sets the method of a pool.']] });
+  const entry = (beside.tree.nodes.get('/commands/pool/on')!.entries as Array<Record<string, any>>).find((one) => one.kind === 'behaviour')!;
+  entry.data.also_describes = [{ text: 'A pool is off by default.', commands: ['pool method'] }];
+  assert.match(lookupParam(beside, 'pool method'), /^# The manual on this command beneath other headings \(1\/1 entries\):\n# \/commands\/pool\/on\n/m);
+  const also = { also_describes: [{ text: 'Off by default.', commands: ['pool method'] }] }, long = (n: number): string => `Off by default. ${String(n).repeat(900)}`;
+  const many = lookupParam(smallRun(BOX, { ...Object.fromEntries([0, 1, 2, 3, 4].map((n) => [`C${n}`, [[n + 1, long(n), also]]])), Again: [[9, long(0), also]] } as Parameters<typeof smallRun>[1]), 'pool method');
+  const [, shown, all] = /beneath other headings \((\d+)\/(\d+) entries\)/.exec(many)!, omitted = /^# Omitted (\d+) entries; --node prints each: (.*)\.$/m.exec(many)!;
+  assert.equal(all, '5', 'the same text of a sixth chapter is no further entry'); assert.equal(Number(shown) + Number(omitted[1]), 5); assert.equal(omitted[2]!.split(', ').length, Number(omitted[1]));
+});
+
+test('of two tables with one head each has it above its rows, and of the entries that have no room each chapter is named once, by the first of them', () => {
+  const also = { also_describes: [{ text: '|', commands: ['pool method'] }] }, HEAD = '| suite | v3 |', rows = (from: number, name: string, count: number): Array<[number, string, Record<string, unknown>]> => [[from, HEAD, also], ...Array.from({ length: count }, (_, n): [number, string, Record<string, unknown>] => [from + 2 + n, `| ${name}-${n} | Y |`, also])];
+  const two = lookupParam(smallRun(BOX, { Old: rows(1, 'A', 2), New: rows(21, 'B', 2) }), 'pool method').split('\n').filter((line) => line.startsWith('|'));
+  assert.deepEqual(two, [HEAD, '| A-0 | Y |', '| A-1 | Y |', HEAD, '| B-0 | Y |', '| B-1 | Y |']);
+  const many = lookupParam(smallRun(BOX, { Old: rows(1, 'A', 30), New: rows(61, 'B', 30) }), 'pool method'), omitted = many.split('\n').find((line) => line.startsWith('# Omitted'))!;
+  assert.match(omitted, /^# Omitted 50 entries/); assert.deepEqual(omitted.match(/tree:[^@]*\/(?:Old|New)@/g)!.map((one) => one.slice(-4, -1)), ['Old', 'New']);
 });

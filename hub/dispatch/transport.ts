@@ -44,6 +44,8 @@ export class RpcClient {
   readonly #save: SaveResponse;
   readonly #now: () => Date;
   serverVersion: string | null = null;
+  // The arguments used for the intent digest and any permitted resend must be identical.
+  #clockByRequest = new Map<string, { hub_time: string; hub_timezone: string }>();
   #schemas = new Map<string,Record<string,unknown>>();
   #readOnly = new Set<string>();
   declaresReadOnly(tool: string): boolean { return this.#readOnly.has(tool); }
@@ -109,6 +111,16 @@ export class RpcClient {
     const schema=this.#schemas.get(declaration.tool);
     if(!schema)throw new InvocationDefinitionError();
     const props=object(schema.properties)?schema.properties:{};
+    if (declaration === this.definition.calls.submit && typeof context.request_id === 'string' &&
+        object(props.hub_time) && props.hub_time.type === 'string' &&
+        object(props.hub_timezone) && props.hub_timezone.type === 'string') {
+      const clock = this.#clockByRequest.get(context.request_id) ?? {
+        hub_time: this.#now().toISOString(),
+        hub_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      };
+      this.#clockByRequest.set(context.request_id, clock);
+      Object.assign(args, clock);
+    }
     if(schema.required!==undefined && (!Array.isArray(schema.required) || schema.required.some(key=>typeof key!=='string' || !Object.hasOwn(args,key))))throw new InvocationDefinitionError();
     if(schema.additionalProperties===false) {
       const patterns=object(schema.patternProperties)?Object.keys(schema.patternProperties):[];

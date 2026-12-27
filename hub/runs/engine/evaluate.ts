@@ -294,15 +294,23 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
   const retryAttempts: Array<Record<string, unknown>> = [];
   let parentObservedSuccess=false;
   let groupObjects: Record<string, unknown> | undefined;
-  const sandboxFor = (_operation: string, module?: string, item?: string, extra: Record<string, unknown> = {}): SandboxOptions => ({
+  // Functions that run side by side end in any order. What is stored of the attempts keeps the order they had one after another: that
+  // of the check or builder that asked for them, `turn` while the checks read.
+  let turn = -1;
+  const turns = new WeakMap<Record<string, unknown>, number>();
+  const inTurn = (from: number): void => { retryAttempts.push(...retryAttempts.splice(from).sort((a, b) => (turns.get(a) ?? -1) - (turns.get(b) ?? -1))); };
+  const sandboxFor = (_operation: string, module?: string, item?: string, extra: Record<string, unknown> = {}, asked = turn): SandboxOptions => ({
     ...ctx.deps.sandbox,
     ...(groupObjects !== undefined ? { objects: groupObjects } : {}),
     retryWallTimeout: true,
     onAttempt: attempt => {
       if(attempt.code===undefined)parentObservedSuccess=true;
-      if (attempt.retry || attempt.attempt > 1) retryAttempts.push(attemptEvidence('validate', run.pack, attempt, { ...extra,
-        ...(attempt.code==='SANDBOX_UNAVAILABLE'&&!attempt.retry&&attempt.attempt>1?{parent_unavailable:true}:{}),
-        ...(module !== undefined ? { module } : {}), ...(item !== undefined ? { item } : {}) }));
+      if (attempt.retry || attempt.attempt > 1) {
+        const evidence = attemptEvidence('validate', run.pack, attempt, { ...extra,
+          ...(attempt.code==='SANDBOX_UNAVAILABLE'&&!attempt.retry&&attempt.attempt>1?{parent_unavailable:true}:{}),
+          ...(module !== undefined ? { module } : {}), ...(item !== undefined ? { item } : {}) });
+        turns.set(evidence, asked); retryAttempts.push(evidence);
+      }
       try { ctx.deps.sandbox?.onAttempt?.(attempt); } catch { /* Diagnostics cannot change a check. */ }
     },
   });
@@ -677,7 +685,8 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     return own;
   };
 
-  const callCheck = async (check: CheckEntry, subject: unknown, texts: ReadonlyMap<string, string>, item?: string): Promise<CheckOutcome[]> => {
+  /** `ready` is called once everything the check reads has been read; what is left is what it runs. `digest`: of the subject, where it is known. */
+  const callCheck = async (check: CheckEntry, subject: unknown, texts: ReadonlyMap<string, string>, item?: string, ready?: () => void, digest?: string): Promise<CheckOutcome[]> => {
     const gap=runtimeCatalogGaps.get(check.id);
     if(gap)return [{verdict:'inconc',reason:'missing_input',statement:gap.missing,missing:gap.missing,grounds:[],tier:'advisory',data:{fix:gap.next_action}}];
     let table: unknown = runtimeChecks.get(check.id)?.table;
@@ -747,7 +756,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       sandboxLimits: ctx.deps.sandboxLimits ?? null,
       check: { id: check.id, interpreter: check.interpreter ?? null, fn: check.function ?? null, table: check.table ?? null, tier: check.tier ?? null, basis: check.basis ?? null, catalogEntries: check.catalog !== undefined && check.function !== undefined, limits: check.limits ?? null },
       tableDigest: table === undefined ? null : receivedDigest(table).digest,
-      subjectDigest: receivedDigest(subject).digest,
+      subjectDigest: digest ?? receivedDigest(subject).digest,
       objectDigests: groupObjects === undefined ? [] : Object.keys(groupObjects).sort(),
       context: { requirement: reqs[0]?.key ?? null, pack: workflow.pack.id, sets },
       sources: Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => [k, sha256Hex(Buffer.from(v, 'utf8'))]),
@@ -756,6 +765,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       lateBound: late !== undefined,
     }).digest : null;
     const cachedOutcomes = actionKey !== null ? checkActionCache.get(actionKey) : undefined;
+    ready?.();
     let outcomes: CheckOutcome[];
     if (cachedOutcomes !== undefined) {
       checkActionCache.delete(actionKey!); checkActionCache.set(actionKey!, cachedOutcomes);
@@ -804,31 +814,46 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     });
   };
   const prepared = new Map<string, SandboxBatchItem>();
+  /** The digest of each subject built for all cases together, by the key of its build: digested once, not for every check that judges it. */
+  const preparedDigests = new Map<string, string>();
   let subjectCancelled = false; let subjectCancellation: unknown;
-  const functionBatches = createFunctionBatches((check, target, count) => sandboxFor('check_batch', target.module, undefined, { check, items: count, export: target.export ?? 'default' }), error => { subjectCancelled = true; subjectCancellation = error; }, workflow.pack.digest);
-  const subjectBuilder = () => createSubjectBuilder(async (target, subjectInput) => {
+  const functionBatches = createFunctionBatches((check, target, count) => sandboxFor('check_batch', target.module, undefined, { check, items: count, export: target.export ?? 'default' }, perItem.findIndex(one => one.id === check)), error => { subjectCancelled = true; subjectCancellation = error; }, workflow.pack.digest);
+  // What a selection or a subject is made from holds the frozen groups of the run, the same for every case: with a workbook of 24
+  // cases 0.9 MB, written out and hashed five times for each check and case. An input is digested once for the checks that share it,
+  // the context once for all, in canonical form: the recheck before a dispatch reads the plans as they are stored, their members in
+  // another order than they were handed in, and is answered from what was kept (function-batches.ts).
+  let contextDigest: string | undefined;
+  const inputDigests = new WeakMap<object, string>();
+  const digestOfInput = (value: unknown): string => {
+    if (!isObject(value)) return receivedDigest(value).digest;
+    let digest = inputDigests.get(value);
+    if (digest === undefined) inputDigests.set(value, digest = receivedDigest(value.context === context ? { ...value, context: contextDigest ??= receivedDigest(context).digest } : value).digest);
+    return digest;
+  };
+  const subjectBuilder = () => createSubjectBuilder(async (target, subjectOf, key) => {
     if (subjectCancelled) throw subjectCancellation;
-    const key = subjectKey(target, JSON.stringify(subjectInput));
     const cached = prepared.get(key);
     if (cached) {
       if (cached.ok || !(cached.error.code === 'SANDBOX_UNAVAILABLE' && cached.error.detail.reason === 'stopping')) prepared.delete(key);
       if (cached.ok) return cached.result.output;
       throw cached.error;
     }
+    const subjectInput = subjectOf();
     return (await callPackFunction(target, subjectInput, ctx.deps.sandboxLimits, sandboxFor('subject', target.module,
       isObject(subjectInput) && isObject(subjectInput.item) && typeof subjectInput.item.id === 'string' ? subjectInput.item.id : undefined))).output;
-  });
-  const buildSubject = async (subjectFor: ReturnType<typeof createSubjectBuilder>, check: CheckEntry, builderInput: unknown, fallback: () => unknown): Promise<{ subject: unknown } | { failure: CheckOutcome }> => {
+  }, digestOfInput);
+  const buildSubject = async (subjectFor: ReturnType<typeof createSubjectBuilder>, check: CheckEntry, builderInput: unknown, fallback: () => unknown): Promise<{ subject: unknown; digest?: string } | { failure: CheckOutcome }> => {
     if (lateFailed) return { failure: refreshFailureOf(check) };
     if (check.subject === undefined) return { subject: fallback() };
     try {
-      const subject = await subjectFor({ packDir: workflow.pack.directory, module: check.subject.module, export: check.subject.export }, builderInput);
+      const target = { packDir: workflow.pack.directory, module: check.subject.module, export: check.subject.export };
+      const subject = await subjectFor(target, builderInput);
       const blocked = SubjectBlocked.safeParse(subject);
       if (blocked.success) {
         const rows = blocked.data.blocked;
         return { failure: { verdict: 'inconc', reason: 'awaiting_step', missing: `前置 ${rows.map(row => `${row.check}${row.pointer}（${row.code}）`).join('；')} 修正后的事实；下一步：修正这些驳回后自动重核`, code: rows[0].code, pointer: rows[0].pointer, statement: `前置驳回：${rows.map(row => `${row.check}${row.pointer}（${row.code}）`).join('；')}。下一步：修正这些驳回后自动重核`, grounds: [], tier: check.tier ?? 'blocking', data: { blocked: rows } } };
       }
-      return { subject };
+      return { subject, digest: preparedDigests.get(subjectKey(target, digestOfInput(builderInput))) };
     } catch (error) {
       onError(error, `${check.id} subject`);
       return { failure: builderFailure(check, error) };
@@ -837,6 +862,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
 
   // ---- run every check
   const used = [...checks.values()].filter((c) => requirementsOf.has(c.id) && (input.replayChecks===undefined||input.replayChecks.has(c.id)));
+  const perItem = used.filter((c) => c.applies === 'item');
   const runOutcomes = new Map<string, { own: Map<string, CheckOutcome[]>; loose: CheckOutcome[] }>();
   const itemOutcomes = new Map<string, Map<string, CheckOutcome[]>>();
   const judgmentOnly = (check: CheckEntry): boolean => (requirementsOf.get(check.id) ?? []).every(isJudgment);
@@ -872,7 +898,6 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     if (failing.length > 0) for (const it of checkItems) if (!own.has(it.id)) own.set(it.id, failing);
     runOutcomes.set(check.id, { own, loose });
   }
-  const perItem = used.filter((c) => c.applies === 'item');
   const eligible = (check: CheckEntry, id: string): boolean => !deniedArtifact(check,id) && !(artifactCheck(check) && missingItemArtifact(id))
     && !(judgmentOnly(check) && (handlingOf(id) !== 'handled' || exclude.has(id) || submission === null));
   const rawInput = (it: ItemProjection) => {
@@ -885,7 +910,14 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     if(!isObject(selection)||typeof selection.base!=='string'||!Array.isArray(selection.lines)||selection.lines.length>128||selection.lines.some(line=>typeof line!=='string'||Buffer.byteLength(line)>8192))throw new RangeError('目录选择必须声明路径和最多 128 条完整命令，每条最多 8192 字节；拆分计划后重核');
     return run.root?ctx.deps.knowledge.catalog(run.root,check.catalog!,selection as {base:string;lines:string[]}):null;
   })().catch(error=>{onError(error,'catalog selection');selectionMissing.set(key,error instanceof RangeError?error.message:error instanceof SandboxError&&error.code==='SANDBOX_UNAVAILABLE'?'缺所选命令目录：Hub 的沙箱这次没能运行目录选择函数（不是目录、计划或包的错），已在服务内重试过；原样重新提交再核':'缺锁定目录的所选路径；管理员修复目录读取后原样重新提交，不用整棵目录代替');return null;});
-  const builderInput = async (it: ItemProjection, check: CheckEntry) => {
+  const builderInputs = new Map<string, ReturnType<typeof makeBuilderInput>>();
+  const builderInput = (it: ItemProjection, check: CheckEntry): ReturnType<typeof makeBuilderInput> => {
+    const key = selectionKey(check, it.id);
+    let made = builderInputs.get(key);
+    if (made === undefined) builderInputs.set(key, made = makeBuilderInput(it, check));
+    return made;
+  };
+  const makeBuilderInput = async (it: ItemProjection, check: CheckEntry) => {
     const raw=rawInput(it);
     let view=check.catalog?views.get(check.catalog):null;
     if(check.catalog_select&&check.catalog){
@@ -944,9 +976,11 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     const todo = items.filter(it => eligible(check, it.id) && !selectedViews.has(selectionKey(check, it.id)));
     if (todo.length < 2) continue;
     const target = { packDir: workflow.pack.directory, ...check.catalog_select };
-    const answered = await callOverInputs({ target, inputs: todo.map(rawInput), limits: ctx.deps.sandboxLimits ?? {},
+    const raws = todo.map(rawInput);
+    const answered = await callOverInputs({ target, inputs: raws, limits: ctx.deps.sandboxLimits ?? {},
       shared: count => sandboxFor('catalog_select_batch', target.module, undefined, { items: count, export: target.export ?? 'default' }),
       alone: index => sandboxFor('catalog_select', target.module, todo[index].id), pack: workflow.pack.digest,
+      identity: index => digestOfInput(raws[index]),
       onShareFailure: (error, count) => onError(error, `${target.module} catalog selection of ${count} items; running it in smaller shares`) })
       .catch((error: unknown) => todo.map(() => ({ ok: false as const, error })));
     // One reading for all of them: the commands of one compile share most of the tree's nodes, and each selection read them again.
@@ -967,41 +1001,62 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     const identity = JSON.stringify([target.module, target.export ?? 'default']);
     const group = builders.get(identity) ?? { target, entries: new Map<string, unknown>() }; builders.set(identity, group);
     for (const it of items) if (eligible(check, it.id)) {
-      const value = await builderInput(it, check); group.entries.set(subjectKey(target, JSON.stringify(value)), value);
+      const value = await builderInput(it, check); group.entries.set(subjectKey(target, digestOfInput(value)), value);
     }
   }
-  for (const group of builders.values()) {
-    if (group.entries.size < 2) continue;
+  const beforeBuilders = retryAttempts.length;
+  await Promise.all([...builders.values()].map(async (group, asked) => {
+    if (group.entries.size < 2) return;
     const entries = [...group.entries];
     const itemOf = (value: unknown): string | undefined => isObject(value) && isObject(value.item) && typeof value.item.id === 'string' ? value.item.id : undefined;
     try {
       const answered = await callOverInputs({ target: group.target, inputs: entries.map(([, value]) => value), limits: ctx.deps.sandboxLimits ?? {},
-        shared: count => sandboxFor('subject_batch', group.target.module, undefined, { items: count, export: group.target.export ?? 'default' }),
-        alone: index => sandboxFor('subject', group.target.module, itemOf(entries[index][1])), pack: workflow.pack.digest, stopped: () => subjectCancelled,
+        shared: count => sandboxFor('subject_batch', group.target.module, undefined, { items: count, export: group.target.export ?? 'default' }, asked),
+        alone: index => sandboxFor('subject', group.target.module, itemOf(entries[index][1]), {}, asked), pack: workflow.pack.digest, stopped: () => subjectCancelled,
+        identity: index => digestOfInput(entries[index][1]),
         onShareFailure: (error, count) => onError(error, `${group.target.module} subject share of ${count}; running it in smaller shares`) });
       // A subject that could not be built in the sandbox is kept as that failure; one the call itself refused is asked again where it is used.
-      for (const [index, value] of answered.entries()) if (value.ok) prepared.set(entries[index][0], value); else if (value.error instanceof SandboxError) prepared.set(entries[index][0], { ok: false, error: value.error });
-    } catch (error) { functionBatches.cancel(error); break; }
-  }
-  try {
-    await Promise.all(items.map(async it => {
-      const itemSubjects = subjectBuilder(); const ev = evidenceOf(it.id);
-      for (const check of perItem) {
-        if (!eligible(check, it.id)) continue;
-        try {
-          const itemInput = await builderInput(it, check);
-          const built = await buildSubject(itemSubjects, check, itemInput, () => ({
-            item: it.id, label: it.label, location: it.location, fields: it.fields,
-            slots: itemInput.slots, evidence: itemInput.evidence, ...lateOf(it.id),
-          }));
-          const outcomes = 'failure' in built ? [built.failure] : await callCheck(check, built.subject, ev.texts, it.id);
-          let byItem = itemOutcomes.get(check.id);
-          if (!byItem) itemOutcomes.set(check.id, (byItem = new Map()));
-          byItem.set(it.id, outcomes);
-        } finally { functionBatches.finish(check.id, it.id); }
+      for (const [index, value] of answered.entries()) {
+        const [key] = entries[index];
+        if (value.ok) { prepared.set(key, value); preparedDigests.set(key, sha256Hex(JSON.stringify(value.result.output))); }
+        else if (value.error instanceof SandboxError) prepared.set(key, { ok: false, error: value.error });
       }
-    }));
+    } catch (error) { functionBatches.cancel(error); }
+  }));
+  inTurn(beforeBuilders);
+  // A check does not wait for the functions of the check before it. The checks read one after another, each for all its items, for the
+  // reading has one budget and a refusal names the source it ended at; what a check runs then goes on beside the others, in the
+  // children the sandbox allows at a time. Each check waited for the slowest share of the one before: 8 times for a workbook.
+  const beforeChecks = retryAttempts.length;
+  try {
+    const running: Promise<void>[] = [];
+    const subjectsOf = new Map(items.map(it => [it.id, subjectBuilder()]));
+    for (const check of perItem) {
+      turn++;
+      await Promise.all(items.filter(it => eligible(check, it.id)).map(it => new Promise<void>((read, fail) => {
+        const work = (async () => {
+          try {
+            const itemInput = await builderInput(it, check);
+            const built = await buildSubject(subjectsOf.get(it.id)!, check, itemInput, () => ({
+              item: it.id, label: it.label, location: it.location, fields: it.fields,
+              slots: itemInput.slots, evidence: itemInput.evidence, ...lateOf(it.id),
+            }));
+            const outcomes = 'failure' in built ? [built.failure] : await callCheck(check, built.subject, evidenceOf(it.id).texts, it.id, read, built.digest);
+            let byItem = itemOutcomes.get(check.id);
+            if (!byItem) itemOutcomes.set(check.id, (byItem = new Map()));
+            byItem.set(it.id, outcomes);
+          } finally { functionBatches.finish(check.id, it.id); }
+        })();
+        running.push(work); work.then(() => read(), fail);
+      })));
+      for (const attempt of retryAttempts) if (!turns.has(attempt)) turns.set(attempt, turn);
+      // Checks that have nothing to fetch would be read in one go: with 0.8 MB of slot records a case, 75 cases and 8 checks the Hub
+      // answered no request and took no child's answer for 4 to 13 s (2026-12-24). The event loop gets a turn after each of them.
+      await new Promise<void>(resolve => { setImmediate(resolve); });
+    }
+    await Promise.all(running);
   } catch (error) { functionBatches.cancel(error); throw error; }
+  inTurn(beforeChecks);
 
   if(input.replayChecks!==undefined) {
     const outcomes:Record<string,CheckOutcome[]>={};
@@ -1311,7 +1366,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       const list =
         check.applies === 'run'
           ? [...[...(runOutcomes.get(cid)?.own.values() ?? [])].flat().filter((o) => o.item !== undefined), ...(runOutcomes.get(cid)?.loose ?? [])]
-          : [...(itemOutcomes.get(cid)?.values() ?? [])].flat();
+          : items.flatMap((it) => itemOutcomes.get(cid)?.get(it.id) ?? []);
       for (const o of unique(list)) cross.push(factOf(o, check, t.key));
     }
   }

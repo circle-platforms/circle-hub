@@ -4,6 +4,7 @@
 // The unit runner may publish one already-migrated cluster through HUB_UNIT_PG_* (not CIRCLE_HUB_*, which the Hub refuses
 // when unknown). startPostgres then clones a database with CREATE DATABASE ... TEMPLATE and stop() drops only those
 // databases. A test that asks for its own socket still gets a private postmaster.
+import './own-folder.ts';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';

@@ -10,6 +10,7 @@ import { shownUnsupported } from './unsupported.ts';
 import { HubReplyError, RUN_ID, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { fetchBytesRetrying, getRetrying, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TIMEOUT_MS, type RetryControl } from './hub-retry.ts';
 import { RETURNS_FORMAT } from './returns-format.ts';
+import { pathOfExternal } from './specification-search.ts';
 import { failCall, isRecord } from './text.ts';
 
 export function planOriginal(item: Record<string, unknown>): Original | null {
@@ -52,7 +53,7 @@ export async function citedSpecifications(origin: string, bearer: string, cited:
   const run = isRecord(exported) && isRecord(exported.run) && exported.run.run === recomposeRun ? exported.run : {}, bound = Array.isArray(run.sources) ? run.sources.filter(isRecord).filter((source) => source.slot === 'evidence') : [];
   for (const reference of wanted) {
     const source = bound.find((one) => one.reference === reference), bytes = source === undefined ? null : await read(`sources/${reference.slice(4)}`);
-    if (bytes !== null && 'src:' + sha256(bytes) === reference) found.set(reference, { text: new TextDecoder().decode(bytes), ...(typeof source!.external === 'string' ? { document: source!.external.split('/').at(-1)! } : {}) });
+    if (bytes !== null && 'src:' + sha256(bytes) === reference) found.set(reference, { text: new TextDecoder().decode(bytes), ...(typeof source!.external === 'string' ? { document: pathOfExternal(source!.external).split('/').at(-1)! } : {}) });
   }
   return found;
 }

@@ -145,9 +145,9 @@ export async function writeBriefs(directory: string, options: { indices?: readon
   const policy = policyOf(isRecord(run) ? run.command_policy : null);
   const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups.filter(isRecord) : [];
   const bed = groups.map((group) => (typeof group.bed === 'string' ? group.bed : isRecord(group.profile) && typeof group.profile.bed === 'string' ? group.profile.bed : null)).find((value) => value !== null) ?? null;
-  const { runnerCleanup, sessions, certification, bedFactsData, allowedCalls, responderServices, seats, scripts } = await loadOptionalBoundSources(directory, bed);
+  const { runnerCleanup, destructive, sessions, certification, bedFactsData, allowedCalls, responderServices, seats, scripts } = await loadOptionalBoundSources(directory, bed);
   for (const { index, item } of pending) {
-    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions, certification, bedFactsData?.services, { allowedCalls, responderServices, seats, scripts });
+    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions, certification, bedFactsData?.services, { allowedCalls, responderServices, seats, scripts, destructive });
     if (!brief) { report.without_record++; continue; }
     await writeBriefCommands(directory, index, brief.words);
     await mkdir(join(directory, RECORDS_DIRECTORY), { recursive: true, mode: 0o700 });
@@ -425,7 +425,7 @@ export function buildSingleCaseStructuredBrief(params: {
     scripts: params.ctx.scripts,
     maxWaitSeconds: params.ctx.maxWaitSeconds,
     ...(params.scopeText === undefined ? {} : {scopeRulings: extractScopeUserRulings(params.scopeText, ids, target)}),
-    runnerCleanup: params.ctx.runnerCleanup,
+    runnerCleanup: params.ctx.runnerCleanup, destructive: params.ctx.destructive,
     sessions: params.ctx.sessions, certification: params.ctx.certification,
     allowedCalls: params.ctx.allowedCalls, responderServices: params.ctx.responderServices, seats: params.ctx.seats,
     round: params.round,

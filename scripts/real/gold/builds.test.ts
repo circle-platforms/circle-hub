@@ -4,6 +4,7 @@
 // - One alias: an FAMY build with based on resolving to its base FAMX build
 // - One unreleased build: no release date (released is null)
 // - One build of another version line: excluded when filtering by version line
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

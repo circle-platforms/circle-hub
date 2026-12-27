@@ -82,7 +82,7 @@
     {
       "name": "tree",
       "external": "agile:tree",
-      "description": "一个根的整棵子树和根的标题；键 roots 读配置的每个根（每轮最多 4 个请求），列出全部文档",
+      "description": "一个根的整棵子树和根的标题；键 roots 读配置的每个根（同时最多 4 个请求），列出全部文档",
       "plan": { "module": "functions/agile.ts", "export": "treePlan" },
       "project": { "module": "functions/agile.ts", "export": "treeProject" },
       "max_requests": 51

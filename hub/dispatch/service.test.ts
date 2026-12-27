@@ -130,6 +130,9 @@ test('dispatch runs extra prechecks and device probes even when gateway conditio
   assert.equal(state.outcome, 'not_dispatched');
   assert.equal(state.frozen, false);
   assert.deepEqual(state.failed_conditions, [{ pointer: '/seats', operator: 'at_least' }, { pointer: '/ready', operator: 'equals' }]);
+  assert.deepEqual(state.condition_readings?.map(one => [one.pointer, one.read === one.expected]), [['/seats', false], ['/ready', false]], 'the administrator is told what each unmet condition read');
+  assert.deepEqual(state.condition_readings?.[1], { pointer: '/ready', read: 'false', expected: 'true' });
+  assert.doesNotMatch(JSON.stringify(state.member_missing_facts), /false|true/, 'the member is told the pointer and the operator');
   assert.deepEqual(state.failed_checks?.filter(x => x.seat).map(x => [x.seat, x.check]), [['synthetic-0', 'version'], ['synthetic-1', 'version']]);
   assert.ok(c.calls.includes('peek_extra') && c.calls.includes('inspect_bound_seat') && c.calls.includes('close_slot'));
   assert.equal(c.calls.includes('send_blob'), false);

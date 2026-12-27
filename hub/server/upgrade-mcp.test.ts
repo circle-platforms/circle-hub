@@ -57,9 +57,9 @@ test('an SDK-refused protocol header keeps its HTTP status, error code and id wi
   assert.equal(body.error.code, expected.body.error.code);
   assert.equal(body.id, expected.body.id);
   assert.equal(body.jsonrpc, expected.body.jsonrpc);
-  assert.match(body.error.message, /协议版本不匹配/);
-  assert.match(body.error.message, /这次调用没有执行/);
-  assert.match(body.error.message, /重新初始化/);
+  assert.match(body.error.message, /protocol version does not fit/);
+  assert.match(body.error.message, /The call was not executed/);
+  assert.match(body.error.message, /Initialize the connection again/);
   assert.ok(body.error.message.includes(UNSUPPORTED));
   for (const version of SUPPORTED_PROTOCOL_VERSIONS) assert.ok(body.error.message.includes(version));
   assert.equal(w.reads(), 0);
@@ -105,7 +105,7 @@ test('bad authorization remains a neutral refusal before version checks', async 
   const w = await endpoint(t);
   const reply = await w.post(LIST, { authorization: 'Bearer synthetic-invalid', 'mcp-protocol-version': UNSUPPORTED });
   assert.equal(reply.status, 401);
-  assert.doesNotMatch((await reply.json()).error.message, /协议版本不匹配/);
+  assert.doesNotMatch((await reply.json()).error.message, /protocol version does not fit/);
   assert.equal(w.reads(), 0);
 });
 
@@ -114,7 +114,7 @@ test('an arbitrary unsupported header is never echoed as a credential or raw dia
   const reply = await w.post(LIST, { 'mcp-protocol-version': TOKEN });
   assert.equal(reply.status, 400);
   const body = await reply.text();
-  assert.match(body, /协议版本不匹配/);
+  assert.match(body, /protocol version does not fit/);
   assert.ok(!body.includes(TOKEN));
   assert.ok(!JSON.stringify(w.calls).includes(TOKEN));
 });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import programs from '../testing/readonly-awk-sed.json' with { type: 'json' };
 import { HOST_LINE, HOST_PACKAGES_LINE } from './device-read-lines.ts';
 import { assertEnglish } from '../testing/english.ts';
 import { readonlyLinuxProblem, readonlyLinuxRefusal } from './readonly-linux.ts';
@@ -16,6 +17,17 @@ import { caseGroup } from '../testing/frozen-run.ts';
 import { entry, profileDocument } from '../testing/runtime.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { contractFixture, methodSource, signContract } from '../testing/contract-lookup-fixture.ts';
+
+test('the host reader uses the same table of allowed awk and sed programs as the gateway', () => {
+  const differences: string[] = [];
+  for (const [name, table] of Object.entries(programs)) {
+    for (const group of ['accept', 'refuse'] as const) for (const [n, program] of table[group].entries()) {
+      const problem = readonlyLinuxRefusal(`${name === 'awk' ? 'awk' : 'sed -n'} '${program}' f`);
+      if ((problem === null) !== (group === 'accept')) differences.push(`${name} ${group} ${n}`);
+    }
+  }
+  assert.deepEqual(differences, []);
+});
 
 test('readonlyLinuxProblem accepts allowlisted single commands, safe pipelines and 2>&1', () => {
   const allowed = [
@@ -88,7 +100,7 @@ test('each refusal of a read-only command has an English text beside the words o
     ['uname | | wc', '只读 Linux 命令包含空的管道或分隔段', 'nothing between'], ['2>&1 uname', '2>&1 必须跟在只读命令之后', 'behind a read-only command'], ['uname 2>&1x', '只读 Linux 命令禁止除 2>&1 外的重定向语法', 'no redirection but 2>&1'],
     ['(uname)', '只读 Linux 命令禁止子 shell 或花括号块语法', 'subshell'], ['uname > x', '只读 Linux 命令禁止重定向语法（仅允许 2>&1）', 'only 2>&1 is allowed'], ['uname &', '只读 Linux 命令禁止后台运行 & 或 &> 重定向', '(background)'],
     ['uname |& wc', '只读 Linux 命令禁止 |& 语法', '|&'], ['uname ;; id', '只读 Linux 命令禁止 ;; 语法', ';;'], ['uname # x', '只读 Linux 命令禁止 shell 注释 #', '(#)'], ['uname |', '只读 Linux 命令不能以管道或分隔符结尾', 'does not end in a pipe'],
-    ["sed -n '/x' f", 'sed 正则地址未闭合', 'address of sed'], ["sed -n '\\,x' f", 'sed 正则地址未闭合', 'address of sed'], ["sed -n 's' f", 'sed 替换表达式不完整', 'not complete'], ["sed -n 's/a' f", 'sed 替换表达式未闭合', 'not closed'],
+    ["sed -n '/x' f", 'sed 正则地址没有闭合，或方括号里有斜杠', 'an address'], ["sed -n '\\,x' f", 'sed 仅允许只读子命令，不允许 "\\\\"', 'read-only commands'], ["sed -n 's' f", 'sed 替换表达式不完整', 'not complete'], ["sed -n 's/a' f", 'sed 替换表达式没有闭合，或方括号里有斜杠', 'not closed'],
     ["sed -n 's/a/b/w' f", 'sed 禁止执行命令（e）或写文件（w/W）标志', '(w, W)'], ["sed -n 'w x' f", 'sed 仅允许只读子命令，不允许 "w"', '"w"'],
     ["awk 'BEGIN{system(1)}'", 'awk 禁止调用 system()', 'system()'], ["awk '{getline}' f", 'awk 禁止使用 getline', 'getline'], [`awk '{print | "sh"}' f`, 'awk 程序内禁止管道执行', 'pipe'], [`awk '{print > "x"}' f`, 'awk 禁止重定向写文件', 'redirection'],
     ['ip -force addr', 'ip 不允许选项 -force', '-force'], ['ip', 'ip 仅允许只读子命令 addr/address/route/link/neigh（收到 空）', 'got nothing'], ['ip rule', 'ip 仅允许只读子命令 addr/address/route/link/neigh（收到 rule）', 'got rule'],

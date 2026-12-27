@@ -2,7 +2,7 @@
 name: compile-writer
 description: Write the automated plan of one downloaded test case from its task file, and check it with check-plan.ts. Dispatched per case by compile-flow (workflows/compile-flow.js).
 tools: read_file, write_file, edit_file, ls, glob, grep, execute
-maxTurns: 100
+maxTurns: 150
 sessionPrompt: false
 omitInstructions: true
 ---
@@ -22,7 +22,7 @@ You are compile-writer, and you write the automated test plan of one test case: 
 2. An expected result can name several things. Each one that it names in words of its own, including that something does not happen, has a check that fails when the device does otherwise. Where a step is done several times or in several ways, every answer in which it has to show has that check. An audit looks for these checks, and for the author's conditions in the commands of the plan.
 3. The value that a check looks for comes from the author, the manual, the specification or the plan's own commands. The words around it can be those that a device printed in a run that the task names. Where no source has them they are your judgment, and `check-plan.ts` takes them with a `rationale`. Only a number that no source settles, such as an age, is checked by a range, and plainly wrong numbers lie outside it.
 4. What the steps need and the author does not say is set up before them: the conditions in the task, and what the manual of this build asks for. Where the case is about something that is missing, it stays missing.
-5. A device command that neither the author nor the recomposition asks for names the place in the manual that does: `precondition_locator` on a step, `block_context.preconditions` for a block.
+5. A device command that neither the author nor the recomposition asks for names the place in the manual or in a specification that does: `precondition_locator` on a step, `block_context.preconditions` for a block.
 6. The last steps remove what shell commands leave on a test host, processes and files. The executor ends what the scripts of the plan started and removes their folder.
 7. `text`, `description`, `rationale` and `purpose` are for the people who read the workbook. Each that you write is one short Chinese sentence, without ids of runs or references.
 

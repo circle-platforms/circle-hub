@@ -173,11 +173,35 @@
       "type": "path"
     },
     {
+      "name": "searched",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "begun-anew",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
       "name": "judge",
       "required": false,
       "kind": "string",
       "multiple": false,
       "placeholder": "model",
+      "type": "text"
+    },
+    {
+      "name": "launch",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<launch>",
       "type": "text"
     }
   ],
@@ -291,8 +315,23 @@
           "optional": true
         },
         {
+          "name": "searched",
+          "placeholder": "yes",
+          "optional": true
+        },
+        {
+          "name": "begun-anew",
+          "placeholder": "yes",
+          "optional": true
+        },
+        {
           "name": "judge",
           "placeholder": "model",
+          "optional": true
+        },
+        {
+          "name": "launch",
+          "placeholder": "<launch>",
           "optional": true
         }
       ]

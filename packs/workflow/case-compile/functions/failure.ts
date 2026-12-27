@@ -6,11 +6,11 @@ import { CallFailure, englishCallError, isRecord } from './text.ts';
 
 /** `fault` is what none of the others is: something that went wrong in the compile itself. */
 export const FAILURE_KINDS = ['hub_silent', 'hub_failed', 'hub_denied', 'hub_refused', 'key_missing', 'booking_none', 'booking_over', 'booking_other', 'booking_no_device', 'workflow_missing', 'workflow_old', 'skill_other', 'builds_differ', 'build_unread', 'build_other', 'install_unproven',
-  'executor_unset', 'executor_differs', 'mind_map_unreadable', 'mind_map_refused', 'source_unread', 'product_none', 'spec_unbound', 'arguments', 'record_unreadable', 'pack_changed', 'workbook_full', 'fault'] as const;
+  'executor_unset', 'executor_differs', 'mind_map_unreadable', 'mind_map_refused', 'mind_maps_unread', 'source_unread', 'specification_unreadable', 'product_none', 'arguments', 'record_unreadable', 'pack_changed', 'workbook_full', 'step_differs', 'folder_changed', 'run_lacks', 'task_not_made', 'taken_over', 'fault'] as const;
 export type FailureKind = (typeof FAILURE_KINDS)[number];
-/** With the kind go the facts that people are told: the key that is missing, the devices, the build, the workflow and its versions, what of the mind map the Hub does not take, or what could not be read. `english`: what the
+/** With the kind go the facts that people are told: the key that is missing, the devices, the build, the workflow and its versions, what of the mind map the Hub does not take, or what could not be read; of a step the case (`k`, its number in the compile, or `autoid`), and where the records of the launch and the work folder have it (`was`, `now`). `english`: what the
     error says to a model, where it says that; the line that the tool prints for it is Chinese. */
-export interface Failure { kind: FailureKind; english?: string; key?: string; bed?: string; devices?: string[]; builds?: Array<{ device: string; build: string }>; build?: string; workflow?: string; version?: string; needed?: string; what?: string }
+export interface Failure { kind: FailureKind; english?: string; key?: string; bed?: string; devices?: string[]; builds?: Array<{ device: string; build: string }>; build?: string; workflow?: string; writing_batch?: number; version?: string; needed?: string; what?: string; k?: string; autoid?: string; was?: string; now?: string }
 export const FAILURE_SCHEMA = 'tool-failure@1';
 
 /** Gives an error its kind. */
@@ -61,6 +61,8 @@ export function failureOfRefusal(errors: unknown): Failure {
   if (rows.some((row) => NOT_READABLE.has(row.code) && at(row.path, '/inputs/subject'))) return { kind: 'mind_map_unreadable' };
   const unread = rows.find((row) => UNREAD.has(row.code));
   if (unread) return { kind: 'source_unread', what: at(unread.path, '/inputs/subject') ? 'subject' : at(unread.path, '/inputs/evidence') ? 'evidence' : MANUALS.has(unread.path) ? 'knowledge' : 'documents' };
+  // What is wrong with a specification does not pass, and is no matter of the account or of who maintains the compile.
+  if (rows.some((row) => at(row.path, '/inputs/evidence'))) return { kind: 'specification_unreadable' };
   const what = rows.map((row) => NUMBERS[String(row.code).split('.').at(-1)!]).find(Boolean);
   if (what) return { kind: 'mind_map_refused', what };
   return { kind: rows.some((row) => row.code === 'IDENTITY_UNMAPPED' || row.code === 'SOURCE_NOT_PERMITTED') ? 'hub_denied' : 'hub_refused' };

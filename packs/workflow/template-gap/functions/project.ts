@@ -206,7 +206,7 @@ export function projectDocuments(input: unknown, options: ProjectOptions = {}): 
   }
   const outputBytes = options.outputBytes ?? LIMITS.outputBytes;
   const template = readTemplate(options.table ?? TEMPLATE_TABLE);
-  if (typeof template === 'string') return failure('template_invalid', `模板表不可用：${template}`, '这是任务包的缺陷：按 template-gap.template@1 改正 tables/template-v3.json');
+  if (typeof template === 'string') return failure('template_invalid', `模板表不可用：${template}`, '这是任务包的缺陷：按 template-gap.template@2 改正 tables/template-v3.json');
   const parameters = isRecord(input.parameters) ? input.parameters : {};
   const caseRule: 'marked' | 'tagged' = parameters.case_rule === 'tagged' ? 'tagged' : 'marked';
 

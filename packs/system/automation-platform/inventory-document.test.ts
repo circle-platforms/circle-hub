@@ -43,25 +43,25 @@ test('a device under test is a load balancer whatever its role is called; any ot
   assert.equal((dut.manifest.beds[0]!.devices[0] as { type: string }).type, 'load-balancer');
   const built = inventoryDocumentOf(inventory({ devices: [{ ...inventory().devices[2]!, name: 'host0', role: 'host' }] }));
   assert.ok(!built.ok);
-  assert.match(built.message, /^参数无效：/);
-  assert.match(built.message, /host0（角色 host）/);
+  assert.match(built.message, /^Invalid parameters: /);
+  assert.match(built.message, /host0 \(“host”\)/);
   assert.match(built.message, /dispatch_target/);
   for (const type of ['load-balancer', 'router', 'client', 'server', 'console']) assert.match(built.message, new RegExp(type));
-  assert.doesNotMatch(built.message, /等 \d+ 台设备/, 'one device is named and no more are meant');
+  assert.doesNotMatch(built.message, /more device/, 'one device is named and no more are meant');
   // More devices than the message names: it says how many there are, so nobody reads the three it names as all of them.
   const many = inventoryDocumentOf(inventory({ devices: ['a', 'b', 'c', 'd', 'e'].map((name) => ({ ...inventory().devices[2]!, name: `host-${name}`, role: 'unknown' })) }));
   assert.ok(!many.ok);
-  assert.match(many.message, /设备 host-a（角色 unknown）、host-b（角色 unknown）、host-c（角色 unknown） 等 5 台设备 的角色/);
+  assert.match(many.message, /host-a \(“unknown”\), host-b \(“unknown”\), host-c \(“unknown”\) and 2 more devices/);
   assert.doesNotMatch(many.message, /host-d/);
 });
 
 test('what the workflow\'s own parser refuses is refused with its reason: a device without an interface address, an address on two devices', () => {
   const bare = inventoryDocumentOf(inventory({ devices: [{ ...inventory().devices[2]!, interfaces: [] }] }));
   assert.ok(!bare.ok);
-  assert.match(bare.message, /client_0.*没有接口地址/);
+  assert.match(bare.message, /client_0 has no interface address/);
   const twice = inventoryDocumentOf(inventory({ devices: [inventory().devices[1]!, { ...inventory().devices[2]!, interfaces: ['192.0.2.11/26'] }] }));
   assert.ok(!twice.ok);
-  assert.match(twice.message, /192\.0\.2\.11.*同时属于设备/);
+  assert.match(twice.message, /192\.0\.2\.11 is on the device .* and on the device/);
 });
 
 test('the names are the workflow\'s: letters, digits and hyphens for an environment (short enough for the Hub\'s document name), and underscores too for a device', () => {
@@ -109,22 +109,22 @@ test('a service whose host is missing or whose ip is not on that host is refused
     services: [{ host: 'server_missing', ip: '192.0.2.90', proto: 'tcp', port: 80 }],
   }));
   assert.ok(!missingHost.ok);
-  assert.match(missingHost.message, /^参数无效：/);
-  assert.match(missingHost.message, /server_missing.*不是.*里的设备/);
+  assert.match(missingHost.message, /^Invalid parameters: /);
+  assert.match(missingHost.message, /server_missing.* is not a device of the test environment/);
 
   const wrongHostIp = inventoryDocumentOf(inventory({
     services: [{ host: 'client_0', ip: '192.0.2.10', proto: 'tcp', port: 80 }],
   }));
   assert.ok(!wrongHostIp.ok);
-  assert.match(wrongHostIp.message, /^参数无效：/);
-  assert.match(wrongHostIp.message, /192\.0\.2\.10.*不是设备 client_0 的接口地址/);
+  assert.match(wrongHostIp.message, /^Invalid parameters: /);
+  assert.match(wrongHostIp.message, /192\.0\.2\.10 of a service is not an interface address of the device client_0/);
 
   const prefixedIp = inventoryDocumentOf(inventory({
     services: [{ host: 'client_0', ip: '192.0.2.80/26', proto: 'tcp', port: 80 }],
   }));
   assert.ok(!prefixedIp.ok);
-  assert.match(prefixedIp.message, /^参数无效：/);
-  assert.match(prefixedIp.message, /192\.0\.2\.80\/26.*不是合法地址/);
+  assert.match(prefixedIp.message, /^Invalid parameters: /);
+  assert.match(prefixedIp.message, /192\.0\.2\.80\/26.* is not a valid address/);
 
   assert.equal(AutomationBedInventorySchema.safeParse(inventory({
     services: [{ host: 'client_0', ip: '192.0.2.80', proto: 'icmp' as never, port: 80 }],

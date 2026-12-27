@@ -93,7 +93,7 @@ function readParams(raw: unknown, warnings: WarningSink): Params {
   }
   if (raw.specSearch !== undefined) {
     if (typeof raw.specSearch === 'boolean') params.specSearch = raw.specSearch;
-    else ignored('specSearch', '参数 specSearch 不是布尔值，按 true 处理');
+    else ignored('specSearch', '参数 specSearch 不是布尔值，按 false 处理');
   }
   if (raw.maxTerms !== undefined) {
     if (typeof raw.maxTerms === 'number' && Number.isInteger(raw.maxTerms) && raw.maxTerms >= 1 && raw.maxTerms <= MAX_TERMS) params.maxTerms = raw.maxTerms;

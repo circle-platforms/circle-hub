@@ -1,3 +1,4 @@
+import '../../hub/testing/own-folder.ts';
 // Story step 05, the components a compile is made of: an administrator updates one of the packs, and the next compile of a mind map works with what is
 // installed then. What a pack derives from another place (the copy of a module it embeds, the file of a role, a field list, its manifest) has to follow
 // the change before anything is published; a file that was left behind is otherwise met in the middle of a compile.

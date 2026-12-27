@@ -30,7 +30,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const drawn = (...what: unknown[]): number => parseInt(sha256(JSON.stringify([seed, ...what])).slice(0, 8), 16) / 0xffffffff, of = <T,>(list: readonly T[], ...what: unknown[]): T => list[Math.floor(drawn('of', ...what) * list.length)] ?? list.at(-1)!, int = (from: number, to: number, what: string): number => from + Math.floor(drawn(what) * (to - from + 0.999));
   // Number 0 is no drawn one: nothing goes wrong in it, and the device does it in the first and the fourth run of one of two cases. What is drawn meets that only by chance, and by another chance after every change of the flow.
   const calm = seed === 0, trouble = (list: readonly number[], what: string): number => (calm ? 0 : of(list, what)), n = calm ? 2 : int(1, 5, 'cases'), older = !calm && seed % 3 === 0, renewals = calm ? 0 : int(older ? 1 : 0, 2, 'renewals'), cuts = calm ? [] : [1, 2, 3, 4].map((at) => (drawn('cut', at) < 0.3 ? int(1, 60 + 25 * n, 'cut at ' + at) : 0));
-  const silentRuns = trouble([0, 0, 0.15, 0.4], 'silent runs'), silentModels = trouble([0, 0, 0.2], 'silent'), wrongReaders = trouble([0, 0.1, 0.4], 'readers'), wrongAnalyses = trouble([0, 0.15, 0.4], 'analyses'), refused = trouble([0, 0, 0.2], 'refused'), together = trouble([0, 0, 0.3], 'together'), decides = trouble([0, 0, 0.1], 'decides'), passing = trouble([0, 0, 0.2], 'passing');
+  const silentRuns = trouble([0, 0, 0.15, 0.4], 'silent runs'), silentModels = trouble([0, 0, 0.2], 'silent'), wrongReaders = trouble([0, 0.1, 0.4], 'readers'), wrongAnalyses = trouble([0, 0.15, 0.4], 'analyses'), refused = trouble([0, 0, 0.2], 'refused'), together = trouble([0, 0, 0.3], 'together'), decides = trouble([0, 0, 0.1], 'decides'), passing = trouble([0, 0, 0.2], 'passing'), shortened = trouble([0, 0, 0.3], 'shortened');
   const all = Array.from({ length: n }, (_, at) => labelOf(at)), kinds = new Map<string, (typeof KINDS)[number]>(all.map((k) => [k, calm ? (k === '00' ? 'sometimes' : 'good') : of(KINDS, 'kind', k)])), ranAt = new Map<string, number>(), wrong: string[] = [], met = new Set<string>(), trace: string[] = [], passed = new Map(all.map((k) => [k, new Set<string>()])), again = new Map<string, number>();
   // The auditors of these cases find something against every plan and never agree to one.
   const stubborn = new Set(all.filter((k) => drawn('auditor', k) < trouble([0, 0, 0.6], 'auditors')));
@@ -52,7 +52,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     if (calm) { ranAt.set(k, (ranAt.get(k) ?? 0) + 1); return [1, 4].includes(ranAt.get(k)!) ? 'device' : null; }
     return kind === 'defect' || drawn('sometimes', merge, k) < 0.6 ? 'device' : null;
   };
-  const last = new Map<string, { steps: string[]; fails: 'device' | 'plan' | 'host' | null }>();
+  // Of a long session the end alone comes back. A run of which the replies to what it configured are not there is none that shows a defect.
+  const last = new Map<string, { steps: string[]; fails: 'device' | 'plan' | 'host' | null; cut: boolean }>(), shownFailures = new Map<string, number>(), showsOf = (fails: 'device' | 'plan' | 'host' | null): string => (fails === null ? 'state up' : fails === 'host' ? 'state odd' : 'state down');
   /** The task of an analysis is not written in this world, so what an analyst would name there is put into the note. An older version did not ask for it. */
   const complete = (): void => {
     for (const file of readdirSync('.', { recursive: true }).map(String)) {
@@ -104,18 +105,21 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (found !== (stateOf(caseOf(autoid))?.audit_advice !== undefined) || stubborn.has(caseOf(autoid)) && !found) wrong.push(`${caseOf(autoid)} runs ${found ? 'with' : 'without'} what an audit found, and its state has ${String(stateOf(caseOf(autoid))?.audit_advice)}`);
       if (found) met.add('a plan runs with what an audit found');
       const k = caseOf(autoid), lines = linesOf(plan), fails = does(k, lines, merge), verdict = drawn('no conclusion', merge, k) < silentRuns ? 'none' : fails === null ? 'pass' : 'fail';
-      last.set(k, { steps: stepsIn(plan), fails });
+      const cut = drawn('shortened', merge, k) < shortened;
+      last.set(k, { steps: stepsIn(plan), fails, cut });
+      if (verdict === 'fail') { if (cut) met.add('the replies to what a plan configured do not come back'); else shownFailures.set(`${k} ${lines.join('; ')}`, (shownFailures.get(`${k} ${lines.join('; ')}`) ?? 0) + 1); }
       if (verdict === 'pass') passed.get(k)!.add(lines.join('; '));
       if (stateOf(k)?.again !== undefined) again.set(k, (again.get(k) ?? 0) + 1);
       if ((again.get(k) ?? 0) >= RUNS_IN_ALL) wrong.push(`${k} ran ${again.get(k)} times behind a finding without a writer`);
       trace.push(`[${launch}] ${merge.slice(-4)}${wholes.has(merge) ? ' (all)' : ''} ${k} ${kinds.get(k)} ${lines.join('; ')} -> ${verdict}${verdict === 'fail' ? ` (${fails})` : ''}${stateOf(k)?.again === undefined ? '' : ' again'}`);
       return verdict;
     },
+    session: (autoid) => { const said = last.get(caseOf(autoid)); return said && [...(said.cut ? ['(90000 characters before this line are left out)', 'the end of a reply'] : ['', ...said.steps.slice(0, -1).flatMap((line) => [`dut0#${line}`, 'rule r1 hit'])]), `dut0#${said.steps.at(-1)}`, showsOf(said.fails), 'dut0#'].join('\n'); },
     says: (autoid) => {
       const said = last.get(caseOf(autoid));
       if (!said) return undefined;
-      const { steps, fails } = said, check = fails === null ? '#### Success Num 1: successed to find' : '#### Fail Num 1: fail to find', shows = fails === null ? 'state up' : fails === 'host' ? 'state odd' : 'state down';
-      return [...steps.slice(0, -1).flatMap((line, at) => [`#######   step${at + 2}: `, `192.0.2.70 - sends command in config: ${line}`]), `#######   step${steps.length + 1}: `, `192.0.2.70 - sends command in enable: ${steps.at(-1)}`, `${check} state up in : `, steps.at(-1)!, 'rule r1 hit', shows, 'DUT#', `################# The failed check point num:   ${fails === null ? 0 : 1}   ####`, `${check}: state up`].map((line) => `2026-12-25 08:00:00 ${line}`).join('\n');
+      const { steps, fails } = said, check = fails === null ? '#### Success Num 1: successed to find' : '#### Fail Num 1: fail to find', shows = showsOf(fails);
+      return [...steps.slice(0, -1).flatMap((line, at) => [`#######   step${at + 2}: `, `192.0.2.70 - sends command in config: ${line}`]), 'rule r1 hit', `#######   step${steps.length + 1}: `, `192.0.2.70 - sends command in enable: ${steps.at(-1)}`, `${check} state up in : `, steps.at(-1)!, shows, 'DUT#', `################# The failed check point num:   ${fails === null ? 0 : 1}   ####`, `${check}: state up`].map((line) => `2026-12-25 08:00:00 ${line}`).join('\n');
     },
     attributor: ({ autoid, run }) => {
       const k = caseOf(autoid), { fails } = last.get(k)!, right = fails === 'device' ? 'target_side' : fails === 'host' ? 'transient' : drawn('blames', k, run) < 0.4 ? 'target_side' : 'producer_error', attribution = drawn('analysis', k, run, launch) < wrongAnalyses ? of(['target_side', 'producer_error', 'transient', 'unattributed'], 'errs', k, run) : right;
@@ -175,6 +179,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     met.add(`out: ${leftAsDefect(c.excluded) ? 'a defect of the device' : leftUnsolved(c.excluded) ? 'no solution' : 'another reason'}`);
     const { device_defect: defect } = c;
     if (c.excluded === '设备缺陷' && !(defect && defect.in_force !== undefined && defect.failed > 1 && defect.failed <= defect.runs)) wrong.push(`${c.k} is a defect of the device by ${JSON.stringify(defect)}`);
+    if (c.excluded === '设备缺陷' && defect && defect.failed > (shownFailures.get(`${c.k} ${linesOf(readFileSync(defect.plan, 'utf8')).join('; ')}`) ?? 0)) wrong.push(`${c.k} has ${defect.failed} failures, some of which show nothing of the device`);
     if (defect && defect.failed === 2) met.add('a defect that comes and goes');
   }
   process.chdir('/'); rmSync(folder, { recursive: true, force: true });
@@ -194,5 +199,5 @@ test('whatever the device, the plans, the analyses and the readers do, a compile
   if (process.env.RANDOM_COMPILES !== undefined) console.log([...met].sort().map(([what, times]) => `${times}  ${what}`).join('\n'));
   assert.deepEqual(wrong, []);
   // Of numbers that someone asks for nothing is asked but that nothing is wrong.
-  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a plan runs again as it is', 'out: a defect of the device', 'out: no solution', 'a defect that comes and goes', 'the last question finds a fault', 'the last question finds none', 'nobody answers the last question', 'a case is closed by hand', 'the pack is published anew', 'a launch is cut', 'delivered: sometimes', 'a plan runs with what an audit found', 'an audit asks another question']) assert.ok(met.has(what), 'no compile met: ' + what);
+  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a plan runs again as it is', 'out: a defect of the device', 'out: no solution', 'a defect that comes and goes', 'the last question finds a fault', 'the last question finds none', 'nobody answers the last question', 'a case is closed by hand', 'the pack is published anew', 'a launch is cut', 'delivered: sometimes', 'a plan runs with what an audit found', 'an audit asks another question', 'the replies to what a plan configured do not come back']) assert.ok(met.has(what), 'no compile met: ' + what);
 });

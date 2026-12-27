@@ -1,5 +1,5 @@
 {
-  "version": 109,
+  "version": 110,
   "elements": [
     {
       "id": "B01",
@@ -2815,6 +2815,9 @@
       "fields": [],
       "changes10": [
         "片段读取状态补充完整性未证明，与暂时读取故障分开，恢复可信字节后重新核验（来源：决定 36 补充；hub-read-absence 第 2 条）"
+      ],
+      "changes110": [
+        "加 resolution_kind（解析种类）轴：resolve_reference 的 expect 写明 text 是命令、引文还是引用，只收这三个值；要检查的原话写在 text 里（来源：2026-12-25 对通用客户端的审查，决定由集成者编号；起因是 2026-12-02 一次编译的 18 次调用里，有 13 次把要检查的原话写在 expect 里，Hub 把不认识的词当作没有给，每次都答已解析）"
       ]
     },
     {
@@ -3497,7 +3500,8 @@
         "分区清单里每项带主张的字段：生产者、性质与依据等级、限定、有效条件；枚举值用英文代码，界面显示中文标签",
         "错误原因、完成状态和片段绑定只读权威结构字段：错误码/severity、进程退出或资源观测、作业回执、显式 item/requirement/piece 引用；不以 stderr、日志、statement、reason、instructions 或终端画面的关键词/前缀推原因、对象或完成。结构证据不足只用已有 check_error/missing_input、unknown 与补证出口，不把 UI busy 消失当完成。",
         "错误与修正也是主张（B01）。错误写明它根据的引用、作出它的规则@版本（任务包的拒绝缺省写包@版本和函数）和限定：声明、观察还是投影，采集时刻，查过的范围与覆盖；候选清单写明共几个、列出几个、其余在哪里，截断不当全量（A05 R[1]）。修正是计划类主张：写明由谁、用哪项现有能力去做；没有谁能做的步骤不写，改写缺的事实（A06 F[0]）。原因没定时，错误列出已知的各个假设及与它们有关的观察，固定留“其他”，开放的假设不替读者区分（V08 R[2]）；只有版本化规则给出的预测被观察反驳，假设才记已排除（V08 R[0]）。选哪个原因、下一项观察做什么由读者判断，Hub 只核验。修正的执行者不是读者时（维护者、管理员、包作者），不写成读者要做或要选的事：写明交给了谁、读者在等哪个请求",
-        "调用错误只用 call_error_category 的五个类别，按 protocolCodes 每码显式 callErrorCategory 登记，不从消息文字推断。未知、核对结论码及未定码保留 null，不强加调用错误前缀；包码只在调用方明确标明 packageCode=true 且整次调用被拒时归参数无效。事实与下一步由调用者按真实结构及角色提供，统一由生成的 formatCallError 成句。缺少前提或预订过期归不存在，真有其他持有者才按结构事实归已被占用；多义 LEASE_UNAVAILABLE 不定类，调用方明确事实后选类。IDEMPOTENCY_MISMATCH 表示同键内容不同，归参数无效，不能借它推同字节已发或占用。（来源：Boss 2026-11-14 本机13:48、主会话13:53明确接口，覆盖 Cursor13:05表）"
+        "调用错误只用 call_error_category 的五个类别，按 protocolCodes 每码显式 callErrorCategory 登记，不从消息文字推断。未知、核对结论码及未定码保留 null，不强加调用错误前缀；包码只在调用方明确标明 packageCode=true 且整次调用被拒时归参数无效。事实与下一步由调用者按真实结构及角色提供，中文统一由生成的 formatCallError 成句，英文由 formatCallErrorEnglish 成句。缺少前提或预订过期归不存在，真有其他持有者才按结构事实归已被占用；多义 LEASE_UNAVAILABLE 不定类，调用方明确事实后选类。IDEMPOTENCY_MISMATCH 表示同键内容不同，归参数无效，不能借它推同字节已发或占用。（来源：Boss 2026-11-14 本机13:48、主会话13:53明确接口，覆盖 Cursor13:05表）",
+        "语言按读者分：工具给模型的 content、structuredContent、错误与修正和 instructions 是英文；记录、抛出的错误、控制台、命令行、日志和报告是中文。同一句话有两种读者时，中文照旧存下和抛出，英文写在旁边（对象的 english，每个字段一句；陈述的 data.english），回答发出前由一处把英文放到中文的位置。没有英文的错误先说登记码的英文含义，再用引号照录原话；作者写的标题、名称、来源原文和以前的记录不翻译，放进引号。以最小返回（Prefer: return=minimal）调用的程序同时得到两种文字：中文给人看，英文交给模型。只有工具自己说的话只写英文（来源：所有者 2026-12-25）"
       ],
       "tracedTo": [
         "E3-69",
@@ -3581,6 +3585,9 @@
       ],
       "changes105": [
         "改 R[5]：整份没有受理的结果只由算出它的那个 Hub 发布当现成答复，换了发布之后同一份提交再交要重新核验（来源：决定 256；起因是 2026-12-16 一批 24 份计划按 0.5.30 的规则整份被拒，0.5.31 改了这条规则，成员的客户端把同一份提交原样再交，三秒钟得到的仍是 0.5.30 存下的拒绝，新规则没有机会核对；这些工具不带会话编号，成员一侧也没有办法让它重新核验；同类的事见决定 200：管理员改正之后，等着的运行要用得上）"
+      ],
+      "changes110": [
+        "加 R[10]：语言按读者分，工具给模型的回答只用英文，只给人看的用中文；R[9] 的英文句子由 formatCallErrorEnglish 成句；协议码和核心违规码各多一组英文（来源：所有者 2026-12-25）"
       ]
     },
     {
@@ -4277,7 +4284,7 @@
       ]
     },
     {
-      "rule": "交付之后的最后一跳：服务器 instructions 要求模型原样转述 content，模型自己另写的话标“模型转述，未经校验”；控制台的任务页是完整记录，以它为准。写到外部系统的每条主张，由包内渲染器带上性质、规则@版本或判断者、采集时刻和 Hub 记录引用回指链接，判断与事实分开呈现，在效果前边界检查。",
+      "rule": "交付之后的最后一跳：工具的回答是英文，服务器 instructions 要求模型用中文说出回答的内容，不增不减，数值、编号和引文照抄，模型自己另写的话标“模型转述，未经校验”；控制台的任务页是完整记录，以它为准。写到外部系统的每条主张，由包内渲染器带上性质、规则@版本或判断者、采集时刻和 Hub 记录引用回指链接，判断与事实分开呈现，在效果前边界检查。",
       "tracedTo": [
         "E1-20",
         "E1-21",
@@ -4295,7 +4302,7 @@
       ]
     },
     {
-      "rule": "控制台用界面用语：词表的取值或轴带界面用语（ui）时，控制台只显示界面用语，其余显示模型标签；返回给模型的文字仍用模型标签。任务的执行进度（run_phase：awaiting/held/completed/abandoned）、交付处置（delivery_disposition：accepted/rejected/quarantined/pending）与校验结果（TTCN-3 verdict + 非遮蔽 VerdictSummary：pass/fail/inconc/error/none 与 confirmed）分栏派生：有条目 quarantined 时交付处置为派发结果未确认，否则有 pending 时为未完成，否则有 rejected 时为已拒收，全入 accepted 时按 VerdictSummary 与确认状态显示“通过 / 未通过 / 没有得出结论 / 未执行”及“已确认 / 未确认 / 未知”，未知与未确认判断绝不显示为已确认通过。",
+      "rule": "控制台用界面用语：词表的取值或轴带界面用语（ui）时，控制台只显示界面用语，其余显示模型标签；返回给模型的文字是英文，用词表的英文代码。任务的执行进度（run_phase：awaiting/held/completed/abandoned）、交付处置（delivery_disposition：accepted/rejected/quarantined/pending）与校验结果（TTCN-3 verdict + 非遮蔽 VerdictSummary：pass/fail/inconc/error/none 与 confirmed）分栏派生：有条目 quarantined 时交付处置为派发结果未确认，否则有 pending 时为未完成，否则有 rejected 时为已拒收，全入 accepted 时按 VerdictSummary 与确认状态显示“通过 / 未通过 / 没有得出结论 / 未执行”及“已确认 / 未确认 / 未知”，未知与未确认判断绝不显示为已确认通过。",
       "tracedTo": [
         "决定（所有者，10-31，简化提案决策第 3 项）",
         "T21"
@@ -4314,7 +4321,7 @@
       ]
     },
     {
-      "rule": "控制台和返回给模型的文字里，缺失的值写明原因，不写破折号：没有记下的写“未记录”，这一项对这个对象不成立的写“不适用”，还没有数据可算的写“暂无数据”；知道更具体的事实时写那个事实（未报告、未声明、尚未产出、无）；分不清是哪一种时写“未知”，不猜。时间、大小、耗时这类值算不出来时同样写“未知”。命令行按列输出的表格和已经写进记录的说明不在此列。（来源：issue #241，审查汇总 #199 第 C22 项；所有者 2026-11-09 批准的待办计划）",
+      "rule": "控制台的文字里，缺失的值写明原因，不写破折号（返回给模型的英文同样写明是没有记下、不成立还是不知道，不猜）：没有记下的写“未记录”，这一项对这个对象不成立的写“不适用”，还没有数据可算的写“暂无数据”；知道更具体的事实时写那个事实（未报告、未声明、尚未产出、无）；分不清是哪一种时写“未知”，不猜。时间、大小、耗时这类值算不出来时同样写“未知”。命令行按列输出的表格和已经写进记录的说明不在此列。（来源：issue #241，审查汇总 #199 第 C22 项；所有者 2026-11-09 批准的待办计划）",
       "tracedTo": [
         "V03"
       ]
@@ -4906,42 +4913,70 @@
         "code": "SUBMISSION_SCHEMA_VIOLATION",
         "when": "提交结构或条目投影违规（T03 整份不受理之一）",
         "fix": "按槽位模式改正后重交",
+        "english": {
+          "when": "The call or the hand-in does not have the required form",
+          "fix": "Correct it by its schema and send it again"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "REFERENCE_UNRESOLVED",
         "when": "精确值解析不出（T03 整份不受理之一）",
         "fix": "改用能解析的原文，或先调用 resolve_reference",
+        "english": {
+          "when": "A reference or an exact value cannot be resolved",
+          "fix": "Copy the original text, or try it with resolve_reference first"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "REFERENCE_AMBIGUOUS",
         "when": "精确值有歧义（T03 整份不受理之一）",
         "fix": "从诊断给出的可能所指里选一个",
+        "english": {
+          "when": "The exact value fits more than one place",
+          "fix": "Choose one of the places that the diagnostics list"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "QUOTE_MISMATCH",
         "when": "原文与引用对不上（T03 整份不受理之一）",
         "fix": "按原文逐字引用，或先调用 resolve_reference",
+        "english": {
+          "when": "The quotation is not the text of its reference",
+          "fix": "Copy the original word for word, or check it with resolve_reference first"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "SOURCE_UNPARSEABLE",
         "when": "所有候选解析器拒收来源，保留最后确定的解析原因",
         "fix": "按解析器在抛出处给出的修正说明修改后重传",
+        "english": {
+          "when": "No parser could read the file",
+          "fix": "Correct the file as the parser says and upload it again"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "SOURCE_UNAVAILABLE",
         "when": "别人个人空间里的内容（不区分有没有），个人凭据来源、应答回显 Hub 发出的凭据、被扣的应答说明不了对象存在、读取者不是有效账号（调用者面前同形“对你不可用”），或已授权的共享业务系统发生登录／凭据失效（点名该业务系统，不含地址与密钥原文）（D05 R[3]）",
         "fix": "个人内容或中性拒绝请核对引用、请主人分享或请管理员按管理员记录处理；共享业务系统登录或凭据失效请 Hub 管理员更新或重置该系统凭据后重试",
+        "english": {
+          "when": "This is not available to you. The Hub does not say whether it exists",
+          "fix": "Check the reference. Ask its owner to share it. Only an administrator can read the reason, in the call log"
+        },
         "callErrorCategory": null
       },
       {
         "code": "SOURCE_NOT_PERMITTED",
         "when": "团队、产品或业务系统的对象或资源存在，读者在 Hub 未获授权或外部共享业务系统对 Hub 所用账号拒绝访问（D05 R[3]）",
         "fix": "Hub 内对象请主人或管理员分享、工作流／通用技能／业务系统资源请管理员分配；外部业务系统拒绝时请该外部系统维护者开通权限，也可以换一个你能读的引用",
+        "english": {
+          "when": "It exists, and you have no right to read it",
+          "fix": "Ask its owner to share it or an administrator to assign it, or use another one that you can read. Where an outside system refuses, ask who maintains that system"
+        },
         "source": "所有者 2026-11-01，决定 112；所有者 2026-11-02，决定 136 ③；agy-1127-goal.md 第八步",
         "callErrorCategory": "permission_denied"
       },
@@ -4949,24 +4984,40 @@
         "code": "IDEMPOTENCY_MISMATCH",
         "when": "同一步骤键或意图键内容不同（D05、B06）",
         "fix": "改了内容就不要带原键",
+        "english": {
+          "when": "The same key was used before with other content",
+          "fix": "Use a new key where the content has changed"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "IDENTITY_UNMAPPED",
         "when": "外部回答映射不到 Hub 用户（B07）",
         "fix": "由管理员补身份映射",
+        "english": {
+          "when": "The outside account belongs to no user of the Hub",
+          "fix": "An administrator maps the account to a user"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "RUN_SUPERSEDED",
         "when": "运行已被新修订取代（W06）",
         "fix": "要修改已交的内容，请开始新的运行再提交；不修改时，在后续的运行里继续",
+        "english": {
+          "when": "A later run has taken the place of this run",
+          "fix": "To change what was handed in, start a new run and submit to it. Otherwise go on in the later run"
+        },
         "callErrorCategory": "not_found"
       },
       {
         "code": "RUN_ABANDONED",
         "when": "运行已由具名操作者管理放弃，新提交仍原样保存但不受理（W06、B07）",
         "fix": "用 start_run 以本运行为 predecessor 开新修订；不改写已放弃运行和旧结果",
+        "english": {
+          "when": "This run was given up. A hand-in to it is stored and not accepted",
+          "fix": "Start a new run with start_run and name this run as predecessor"
+        },
         "source": "集成者（模型负责人）2026-10-24，hub-unknown-exits 授权",
         "callErrorCategory": null
       },
@@ -4974,66 +5025,110 @@
         "code": "CREDENTIAL_IN_UPLOAD",
         "when": "上传里扫出明文凭据（B02）",
         "fix": "去掉凭据后重传",
+        "english": {
+          "when": "The upload holds a credential in plain text",
+          "fix": "Take the credential out and upload again"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "LEASE_UNAVAILABLE",
         "when": "请求的租约键已占用或不可取得（D04 R[0]、R[10]）；有期限占用可给确定到期或空闲时刻，无期限预订只说明持有到释放",
         "fix": "有确定空闲时刻的可等候后重试；无期限预订可改用别的键，或请主人、管理员按既有带理由释放规则处理，不补造到期时刻",
+        "english": {
+          "when": "The keys that were asked for are held, or cannot be booked",
+          "fix": "Wait until they are free, or book other ones. Their owner or an administrator can release a booking and give a reason"
+        },
         "callErrorCategory": null
       },
       {
         "code": "LEASE_EXPIRED",
         "when": "持有的租约已过到期时刻，同一租约的约束失效（D04 R[0]）",
         "fix": "重新取得租约并重新证明基线",
+        "english": {
+          "when": "The booking has ended",
+          "fix": "Book again and check the baseline again"
+        },
         "callErrorCategory": "not_found"
       },
       {
         "code": "FENCING_STALE",
         "when": "效果写入携带的围栏令牌落后于目标当前持有的租约令牌（D04 R[0]、R[3]）",
         "fix": "用当前租约的围栏令牌重试该效果",
+        "english": {
+          "when": "The call has an older booking token than the one that holds the target now",
+          "fix": "Repeat the call with the token of the present booking"
+        },
         "callErrorCategory": "not_found"
       },
       {
         "code": "SOURCE_RETRYABLE",
         "when": "有界重试仍未读到来源，附缺失事实与下次重读时刻",
         "fix": "按给出的下次时刻重读同一来源；仍失败时由资源管理员恢复读取",
+        "english": {
+          "when": "The source could not be read after several tries",
+          "fix": "Read the same source again at the time that is given. If it fails again, an administrator has to restore the read"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "SOURCE_INTEGRITY_UNPROVEN",
         "when": "已获读权但原件丢失或字节与存储摘要不符",
         "fix": "请管理员从备份恢复原件并重验摘要，恢复后按原引用重读",
+        "english": {
+          "when": "The stored original is lost, or its bytes do not match its digest",
+          "fix": "An administrator restores it from a backup. Then read the same reference again"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "SOURCE_READ_FAILED",
         "when": "已通过读取身份核验的调用者面前，确定的非重试读取故障：应答状态／格式、规划、投影、存储或锁定修订不符；不用于无权或凭据保留",
         "fix": "按所报确定故障，由资源管理员修复应答／修订、系统包负责人修复规划／投影或 Hub 管理员恢复存储后重读",
+        "english": {
+          "when": "The source could not be read, and reading it again as it is will not help",
+          "fix": "An administrator repairs the cause that is named. Then read again"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "SOURCE_READ_LIMIT",
         "when": "有权读者的确定读取拒绝：超过声明的路由页数、请求数或读取字节预算；内部码仍为 READ_LIMIT",
         "fix": "由资源管理员调整声明或缩小读取范围后重新完整读取",
+        "english": {
+          "when": "The read is larger than its declared limit of pages, requests or bytes",
+          "fix": "Read a smaller part, or an administrator raises the limit"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "SOURCE_REDIRECT_REFUSED",
         "when": "来源明确要求重定向，但同源声明、路由或跳转上限不允许继续；附状态和安全的 Location",
         "fix": "由资源管理员核对来源给出的 Location 与路由声明，修复配置后按原对象重读",
+        "english": {
+          "when": "The source redirects to a place that the Hub may not follow",
+          "fix": "An administrator compares the Location that is given with the declared routes and corrects them"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "SOURCE_ABSENT",
         "when": "Hub 里或外部系统里确定没有这个对象（D05 R[3]）；外部系统的附系统、对象和读取时刻",
         "fix": "核对编号或名称；外部系统的回答按这条确定观察处理",
+        "english": {
+          "when": "There is no such object",
+          "fix": "Check the number or the name"
+        },
         "callErrorCategory": "not_found"
       },
       {
         "code": "SOURCE_PENDING_REVIEW",
         "when": "此前存下的观察：业务系统里有这个对象，它的应答当时按凭据扫描扣留（D05 R[3]）；新的读取不再产生（决定 161）。附系统、对象和读取时刻，不给内容，也不说命中的是什么",
         "fix": "按原对象重新读取，得到可读的新记录；或到来源系统看原文",
+        "english": {
+          "when": "An earlier read of this object was withheld by the credential scan",
+          "fix": "Read the object again, or look at it in its own system"
+        },
         "source": "所有者 2026-11-05，决定 152",
         "callErrorCategory": "temporarily_unavailable"
       },
@@ -5041,24 +5136,40 @@
         "code": "EFFECT_NOT_ALLOWED",
         "when": "P11 R[3] 第 1 款：动作不在冻结的允许效果表",
         "fix": "使用已声明的动作，或发布包后以新修订重跑",
+        "english": {
+          "when": "The action is not among the effects that the workflow declares",
+          "fix": "Use a declared action, or start a new run after the pack was published with it"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "EFFECT_PARAMETER_OUT_OF_RANGE",
         "when": "P11 R[3] 第 2 款：参数超出该行范围",
         "fix": "按声明范围改参数并重新核验产物",
+        "english": {
+          "when": "A parameter is outside the range that the workflow declares",
+          "fix": "Bring it into the range and verify the artifact again"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "EFFECT_RELEASE_UNMET",
         "when": "P11 R[3] 第 3 款：放行条件未满足",
         "fix": "先完成声明的核验要求项，再派发其已核验产物",
+        "english": {
+          "when": "A condition for the run on the devices is not met",
+          "fix": "Satisfy the declared requirements first, then send the verified artifact"
+        },
         "callErrorCategory": "not_found"
       },
       {
         "code": "EFFECT_UNKNOWN_DISPOSED",
         "when": "效果原结局仍未证明，运行者已具名选择标记失败处置（V05 R[2]）",
         "fix": "按处置记录归入已拒收；原效果结局与冻结/解除许可仍按原记录，不把处置当作已证明未执行",
+        "english": {
+          "when": "It is not known whether the effect took place. Somebody closed it by name as failed",
+          "fix": "Count it as rejected. It is no proof that nothing ran"
+        },
         "source": "集成者（模型负责人）2026-10-24，hub-unknown-exits 授权",
         "callErrorCategory": null
       },
@@ -5066,366 +5177,610 @@
         "code": "EFFECT_BUDGET_EXHAUSTED",
         "when": "P11 R[3] 第 4 款：效果次数或时长预算用完",
         "fix": "指出该行预算，以新修订调整声明或缩小工作范围",
+        "english": {
+          "when": "The number or the time that this effect is allowed is used up",
+          "fix": "Start a new run with a changed declaration, or do less in one run"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "BOUNDARY_POLICY_DENIED",
         "when": "P11 R[3] 第 6 款：全局边界政策表拒绝",
         "fix": "按当前政策调整动作或环境，重新核验后开新修订",
+        "english": {
+          "when": "The policy of the Hub refuses the action",
+          "fix": "Change the action or the environment, verify again and start a new run"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "PACK_POLICY_DENIED",
         "when": "P11 R[3] 第 7 款：工作流政策表重跑未通过",
         "fix": "按政策表结论修正输入，重跑核验",
+        "english": {
+          "when": "The policy of the workflow refuses the action",
+          "fix": "Correct the input as the policy says and verify again"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "EFFECT_CONTENT_UNVERIFIED",
         "when": "P11 R[3] 第 8 款：外发字节不是核验后的产物或未过凭据核对",
         "fix": "重新核验要外发的确切字节，按凭据规则受理后再派发",
+        "english": {
+          "when": "The bytes to be sent are not the verified artifact, or were not scanned for credentials",
+          "fix": "Verify exactly these bytes, then send them"
+        },
         "callErrorCategory": "not_found"
       },
       {
         "code": "AUDIENCE_VISIBILITY_EXCEEDED",
         "when": "P11 R[3] 第 9 款：内容可见范围不覆盖受众或身份未映射",
         "fix": "收窄受众，或由管理员补身份映射与覆盖确切内容的分享许可",
+        "english": {
+          "when": "Somebody who would get the content may not read it, or has no mapped account",
+          "fix": "Send it to fewer people, or an administrator adds the mapping and the right to read"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "SPACE_CAPACITY_EXCEEDED",
         "when": "本次写入计入版本记录后超过空间容量上限",
         "fix": "请管理员调整容量后重试；撤回或停用内容不会释放版本记录占用",
+        "english": {
+          "when": "The write does not fit into the space that is left",
+          "fix": "An administrator raises the limit. Withdrawing or disabling content frees nothing"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "SPACE_ENTRY_INVALID",
         "when": "条目、依据或目录不符合知识空间约束",
         "fix": "核对路径、引用与逐字引文后重试",
+        "english": {
+          "when": "The entry, its grounds or its folder do not meet the rules of a knowledge space",
+          "fix": "Check the path, the references and the quotations, then try again"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "SPACE_CREDENTIALS_DETECTED",
         "when": "个人条目或授权内容命中凭据扫描",
         "fix": "移除凭据后重试；原文不向其他账户开放",
+        "english": {
+          "when": "The entry or the shared content holds a credential",
+          "fix": "Take it out and try again. No other account gets the original"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "SPACE_SEARCH_IN_RUN",
         "when": "任务读取不允许全文搜索",
         "fix": "去掉 run 后检索线索；任务中按锁定地址读取",
+        "english": {
+          "when": "A run has no full-text search",
+          "fix": "Search without run. In a run, read by the locked addresses"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "SPACE_VERSION_CONFLICT",
         "when": "知识版本已改变",
         "fix": "刷新当前知识版本后重新提交",
+        "english": {
+          "when": "The knowledge has changed since you read it",
+          "fix": "Read the present version and submit again"
+        },
         "callErrorCategory": "occupied"
       },
       {
         "code": "SPACE_RESULT_GROUNDS_PRIVATE",
         "when": "当前阶段不受理以个人空间条目或原文为依据的运行结果",
         "fix": "先使用对全部结果读者可读的团队依据；个人依据的完整读者核对在第三阶段开放",
+        "english": {
+          "when": "A result cannot rest on an entry or an original of a personal space",
+          "fix": "Use grounds that every reader of the result can read"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "SPACE_CONTENT_UNINSPECTABLE",
         "when": "来源不是可完整检查的文本，当前不能开放给其他账户",
         "fix": "改用可完整检查的文本原文；ZIP、PDF、图片等文件仍可仅保存在个人空间",
+        "english": {
+          "when": "The source is no text that can be inspected as a whole, so other accounts cannot get it",
+          "fix": "Use a text original. ZIP, PDF and picture files can stay in the personal space"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "SPACE_INDEX_LIMIT",
         "when": "知识搜索索引达到单条内容或当前版本的大小上限",
         "fix": "缩短或拆分单条内容；当前版本超限时撤回或替换条目，或联系管理员调整索引限额；历史引用仍保留",
+        "english": {
+          "when": "The search index has reached its limit for one entry or for the whole version",
+          "fix": "Shorten or split the entry, withdraw or replace entries, or ask an administrator for a higher limit. Old references stay"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "SHARE_UNVERIFIED",
         "when": "个人条目尚未核验，或已被撤回、取代",
         "fix": "核对依据与逐字引文后保存为已核验条目，再提交共享",
+        "english": {
+          "when": "The personal entry is not verified, or it was withdrawn or replaced",
+          "fix": "Check its grounds and quotations, save it as verified, then share it"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "SHARE_GROUND_UNRESOLVED",
         "when": "提交共享的依据暂不可解析",
         "fix": "修复依据引用或恢复可读原文后重试",
+        "english": {
+          "when": "The grounds of the entry cannot be resolved now",
+          "fix": "Repair the reference or restore the original, then try again"
+        },
         "callErrorCategory": "not_found"
       },
       {
         "code": "SHARE_QUOTE_MISMATCH",
         "when": "提交共享的引文与依据不一致",
         "fix": "按依据原文修正逐字引文后重新保存条目",
+        "english": {
+          "when": "A quotation of the entry is not the text of its ground",
+          "fix": "Copy the original word for word and save the entry again"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "SHARE_PERSONAL_SOURCE",
         "when": "个人凭据读取的来源不能提交共享",
         "fix": "先通过团队连接重新读取并核对引文",
+        "english": {
+          "when": "The source was read with a personal credential and cannot be shared",
+          "fix": "Read it again over a connection of the team and check the quotation"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "SHARE_UPLOAD_UNSIGNED",
         "when": "上传原文需上传人确认为团队来源",
         "fix": "请上传人在原文详情中选择“确认为团队来源…”，确认后重新预检",
+        "english": {
+          "when": "Its uploader has not confirmed the original as a source of the team",
+          "fix": "The uploader chooses “确认为团队来源…” in the details of the original. Then check again"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "SHARE_GROUND_UNREADABLE",
         "when": "依据条目尚不能被团队全部读者读取",
         "fix": "先将依据条目提交共享，或改用可共享的原文引用",
+        "english": {
+          "when": "Not every reader of the public space can read the entry that is the ground",
+          "fix": "Share that entry first, or cite an original that can be shared"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "SHARE_DUPLICATE",
         "when": "团队空间已包含相同内容",
         "fix": "使用已有团队条目，或修改陈述后重新核对依据",
+        "english": {
+          "when": "The public space has the same content already",
+          "fix": "Use the entry that is there, or change the statement and check its grounds again"
+        },
         "callErrorCategory": "occupied"
       },
       {
         "code": "SHARE_CREDENTIALS",
         "when": "提交共享的内容或依据命中凭据扫描",
         "fix": "清理凭据并重新采集、核对依据后重试",
+        "english": {
+          "when": "The content or its grounds hold a credential",
+          "fix": "Take it out, collect and check the grounds again, then try again"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "RESULT_GROUNDS_UNREADABLE",
         "when": "结果依据不能被结果的全部读者读取",
         "fix": "先将依据提交共享或补齐只读授权，再提交结果",
+        "english": {
+          "when": "Not every reader of the result can read its grounds",
+          "fix": "Share the grounds or give the right to read them, then submit the result"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "GROUNDS_WITHDRAWN",
         "when": "结果或条目的依据已撤回",
         "fix": "补充仍有效的依据后重新提交；历史记录保留原样",
+        "english": {
+          "when": "The grounds of the result or of the entry were withdrawn",
+          "fix": "Give grounds that still hold and submit again. The old record stays as it is"
+        },
         "callErrorCategory": "not_found"
       },
       {
         "code": "PACK_SPACE_DENIED",
         "when": "包空间或使用权限不可用",
         "fix": "选择本人或当前获授权的工作流或通用技能",
+        "english": {
+          "when": "The space of this pack, or the right to use it, is not available to you",
+          "fix": "Choose a workflow or a skill that is yours or that is assigned to you"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "PACK_PERSONAL_PUBLICATION_DENIED",
         "when": "个人包发布未通过校验或空间规则",
         "fix": "核对结构、引用、样例与凭据；个人空间只接受工作流和通用技能",
+        "english": {
+          "when": "The personal pack did not pass the checks for publishing or the rules of the space",
+          "fix": "Check its structure, references, samples and credentials. A personal space takes workflows and skills only"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "PACK_PERSONAL_CAPABILITY_DENIED",
         "when": "个人工作流或通用技能不能使用命名文档、业务系统、租约、设备派发或其他外部效果",
         "fix": "个人空间只使用上传、个人或团队知识及 Hub 生成的文件；需要其他能力时先发布到团队并由管理员分配",
+        "english": {
+          "when": "A personal workflow or skill cannot use named documents, business systems, bookings, devices or other outside effects",
+          "fix": "Use uploads, knowledge and files that the Hub makes. For more, publish it to the team and have an administrator assign it"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "TEAM_PARSER_REQUIRED",
         "when": "团队核验须使用团队可用的解析器",
         "fix": "先将解析器发布并安装到团队，或改用团队已支持的格式后重新核对引文",
+        "english": {
+          "when": "The team has no parser for this source",
+          "fix": "Publish and install the parser for the team, or use a format that the team supports, then check the quotation again"
+        },
         "callErrorCategory": "not_found"
       },
       {
         "code": "MEMORY_DOCUMENT_LIMIT",
         "when": "记忆正文超过单篇上限",
         "fix": "缩短正文或由管理员调整单篇限额",
+        "english": {
+          "when": "The memory text is longer than one document may be",
+          "fix": "Shorten it, or an administrator raises the limit"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "MEMORY_SPACE_LIMIT",
         "when": "记忆内容或启用篇数超过空间上限",
         "fix": "停用旧记忆、缩短标题目录正文，或请管理员调整空间字节与篇数限额",
+        "english": {
+          "when": "The memory of the space is at its limit of bytes or of enabled documents",
+          "fix": "Disable old memory, shorten titles, folders and texts, or ask an administrator for a higher limit"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "MEMORY_CREDENTIALS_DETECTED",
         "when": "记忆含有疑似凭据",
         "fix": "移除命中位置的凭据后重新提交",
+        "english": {
+          "when": "The memory may hold a credential",
+          "fix": "Take it out at the place that is named and submit again"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "MEMORY_VERSION_CONFLICT",
         "when": "记忆版本已变化",
         "fix": "读取当前版本后合并修改并重试",
+        "english": {
+          "when": "The memory has changed since you read it",
+          "fix": "Read the present version, merge your changes and try again"
+        },
         "callErrorCategory": "occupied"
       },
       {
         "code": "MEMORY_RUN_FORBIDDEN",
         "when": "记忆不能作为运行输入或依据",
         "fix": "改用可核对出处的来源或知识条目",
+        "english": {
+          "when": "Memory cannot be an input or a ground of a run",
+          "fix": "Use a source or a knowledge entry that can be checked"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "MEMORY_TEAM_DISABLED",
         "when": "团队记忆已被管理员停用，请联系管理员",
         "fix": "由管理员核对并重新启用原团队记忆后，再提交共享",
+        "english": {
+          "when": "An administrator has disabled this memory of the public space",
+          "fix": "An administrator checks it and enables it again. Then share"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "MEMORY_CURSOR_STALE",
         "when": "记忆集合或权限已变化",
         "fix": "从第一页重新读取",
+        "english": {
+          "when": "The memory or the rights have changed since the last page",
+          "fix": "Read again from the first page"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "SYNC_VERSION_CONFLICT",
         "when": "同步期间内容已变化",
         "fix": "取得最新内容并合并后重试",
+        "english": {
+          "when": "The content changed during the sync",
+          "fix": "Get the latest content, merge and try again"
+        },
         "callErrorCategory": "occupied"
       },
       {
         "code": "SYNC_OBJECT_HASH_MISMATCH",
         "when": "同步对象摘要不符",
         "fix": "按规范形式重新计算并上传",
+        "english": {
+          "when": "The digest of a sync object does not match its content",
+          "fix": "Compute it from the canonical form and upload again"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "SYNC_OBJECT_INVALID",
         "when": "同步对象不符合结构",
         "fix": "核对对象格式后重试",
+        "english": {
+          "when": "A sync object does not have the required form",
+          "fix": "Check its format and try again"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "SYNC_OBJECT_MISSING",
         "when": "同步对象尚未齐全",
         "fix": "补齐本人缺少的对象后重试",
+        "english": {
+          "when": "Some sync objects are missing",
+          "fix": "Upload the missing ones and try again"
+        },
         "callErrorCategory": "not_found"
       },
       {
         "code": "SYNC_BATCH_LIMIT",
         "when": "同步批量超过上限",
         "fix": "按服务器给出的大小分批重试",
+        "english": {
+          "when": "The sync batch is too large",
+          "fix": "Send batches of the size that the server gives"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "SYNC_SESSION_EXPIRED",
         "when": "同步会话已到期",
         "fix": "保留本机修改并重新开始同步",
+        "english": {
+          "when": "The sync session has ended",
+          "fix": "Keep the local changes and start the sync again"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "SYNC_MODE_LOCAL",
         "when": "当前仅保存在本机",
         "fix": "在客户端设置同步方式后重试",
+        "english": {
+          "when": "This is kept on the client only",
+          "fix": "Set the sync mode in the client, then try again"
+        },
         "callErrorCategory": "not_found"
       },
       {
         "code": "SYNC_EPOCH_CHANGED",
         "when": "同步方式已变化",
         "fix": "重新读取同步设置，不自动上传旧内容",
+        "english": {
+          "when": "The sync mode has changed",
+          "fix": "Read the sync settings again. Old content is not uploaded by itself"
+        },
         "callErrorCategory": "occupied"
       },
       {
         "code": "SYNC_RATE_LIMITED",
         "when": "同步请求过于频繁",
         "fix": "等待答复中的重试时间后重试",
+        "english": {
+          "when": "Too many sync requests",
+          "fix": "Wait for the time that the answer gives, then try again"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "SYNC_PURGE_CONFIRMATION_REQUIRED",
         "when": "清除 Hub 上的私人空间需要本人在控制台确认",
         "fix": "10 分钟内在 Hub 控制台的同步方式中确认这次清除，再用同一请求重试",
+        "english": {
+          "when": "The owner has to confirm in the console that the personal space on the Hub is cleared",
+          "fix": "Confirm it within 10 minutes under “同步方式” in the Hub console, then send the same request again"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "GROUNDS_PURGED",
         "when": "运行引用的私人原文已随所有者清除 Hub 上的私人空间而清除",
         "fix": "由原文所有者重新上传后重新运行；原有回执和摘要保留",
+        "english": {
+          "when": "A private original that the run cites was cleared together with the space of its owner",
+          "fix": "Its owner uploads it again, then start a new run. The old receipts and digests stay"
+        },
         "callErrorCategory": "not_found"
       },
       {
         "code": "BOT_DISABLED",
         "when": "机器人尚未配置模型，或管理员尚未为当前成员启用机器人",
         "fix": "请联系管理员在控制台「Bot 管理」页配置模型并为当前成员启用后重试",
+        "english": {
+          "when": "The bot has no model yet, or it is not enabled for this account",
+          "fix": "An administrator sets the model on the page “Bot 管理” and enables the account"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "CHANNEL_IDENTITY_UNBOUND",
         "when": "外部消息平台身份尚未绑定有效的 Hub 成员账号",
         "fix": "给机器人发一句话取得绑定码，登录 Hub 控制台在「设置 › 个人设置」里填写；配置了扫码登录应用时也可以在那里扫码；若提示未开通，请联系管理员配置",
+        "english": {
+          "when": "The account of the messaging service is bound to no account of the Hub",
+          "fix": "Send the bot a message to get a binding code and enter it in the Hub console under “设置 › 个人设置”"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "BOT_MODEL_QUOTA_EXHAUSTED",
         "when": "机器人所配置的模型服务额度已用尽或达到计费限额",
         "fix": "请联系 Hub 管理员在「Bot 管理」页检查额度、充值或更换可用模型配置；恢复后可从原会话断点继续",
+        "english": {
+          "when": "The model service of the bot has no quota left",
+          "fix": "An administrator checks the quota or changes the model on the page “Bot 管理”. The conversation then goes on from where it stopped"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "BOT_MODEL_AUTH_FAILED",
         "when": "机器人所配置的模型服务密钥或认证凭据被拒绝",
         "fix": "请联系 Hub 管理员在「Bot 管理」页更新有效的模型密钥并测试连接；恢复后可从原会话断点继续",
+        "english": {
+          "when": "The model service of the bot refuses its key",
+          "fix": "An administrator sets a valid key on the page “Bot 管理” and tests it. The conversation then goes on from where it stopped"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "BOT_UNAUTHENTICATED",
         "when": "机器人接口缺少有效的访问凭据",
         "fix": "携带有效的访问凭据重新请求",
+        "english": {
+          "when": "The call to the bot has no valid credential",
+          "fix": "Send the call with a valid credential"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "BOT_CLIENT_FORBIDDEN",
         "when": "当前凭据无权访问该机器人接口",
         "fix": "改用具备该机器人接口权限的凭据重新请求",
+        "english": {
+          "when": "This credential may not use this call of the bot",
+          "fix": "Use a credential that has the right to it"
+        },
         "callErrorCategory": "permission_denied"
       },
       {
         "code": "BOT_NOT_FOUND",
         "when": "机器人接口请求的目标对象不存在",
         "fix": "核对目标标识后重试",
+        "english": {
+          "when": "The bot has no such object",
+          "fix": "Check its id and try again"
+        },
         "callErrorCategory": "not_found"
       },
       {
         "code": "BOT_VERSION_INVALID",
         "when": "请求头 Bot-Client-Version 不是有效的 SemVer 2.0.0 版本号",
         "fix": "在请求头中提供符合 major.minor.patch 格式的客户端版本号后重试",
+        "english": {
+          "when": "The header Bot-Client-Version is no SemVer 2.0.0 version",
+          "fix": "Send a client version of the form major.minor.patch"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "BOT_VERSION_MISMATCH",
         "when": "客户端主次版本号与当前机器人协议版本不兼容",
         "fix": "将客户端更新到与当前 Hub 兼容的版本后重试",
+        "english": {
+          "when": "The version of the client does not fit the bot protocol of this Hub",
+          "fix": "Update the client to a version that fits this Hub"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "BOT_QUOTA_EXCEEDED",
         "when": "成员机器人私聊附件存储已达到配额上限",
         "fix": "等待旧附件到期清理释放配额后再上传",
+        "english": {
+          "when": "The storage for attachments of this bot is full",
+          "fix": "Wait until old attachments expire, then upload again"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "BOT_UPSTREAM_UNAVAILABLE",
         "when": "机器人后端服务当前不可用",
         "fix": "请管理员检查机器人宿主进程与模型服务配置后稍后重试",
+        "english": {
+          "when": "The bot service cannot be reached now",
+          "fix": "An administrator checks the bot host and its model service. Then try again"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "BOT_REQUEST_TIMEOUT",
         "when": "接收机器人请求体超时",
         "fix": "检查网络连接后重新发送完整请求",
+        "english": {
+          "when": "The request to the bot did not arrive in time",
+          "fix": "Check the network and send the whole request again"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "BOT_CONFLICT",
         "when": "机器人请求与现有记录状态冲突",
         "fix": "核对当前记录状态后使用一致的请求重试",
+        "english": {
+          "when": "The request does not fit what the bot has recorded",
+          "fix": "Check the present record and send a request that fits it"
+        },
         "callErrorCategory": "occupied"
       },
       {
         "code": "BOT_BUSY",
         "when": "当前机器人会话排队消息已满",
         "fix": "等待排队中的消息处理完成后再发送",
+        "english": {
+          "when": "The queue of this conversation is full",
+          "fix": "Wait until the queued messages are done"
+        },
         "callErrorCategory": "temporarily_unavailable"
       },
       {
         "code": "BOT_INVALID_REQUEST",
         "when": "机器人请求内容不符合接口格式与大小约束",
         "fix": "按接口要求修正请求参数与内容长度后重试",
+        "english": {
+          "when": "The request to the bot does not have the required form or size",
+          "fix": "Correct its parameters and its length"
+        },
         "callErrorCategory": "invalid_parameters"
       },
       {
         "code": "RECORD_VOCABULARY_UNREADABLE",
         "when": "存下的记录同时写着升级前后两套用词，或带着一个没有写明换成哪个现行用词的旧用词，读不成现行的形状",
         "fix": "请管理员核对这份记录是否被改动过并从备份恢复，或把摘要告诉维护者，请他补上换算规则；可用 circle-hub records verify --shape 列出全部这类记录",
+        "english": {
+          "when": "A stored record cannot be read in the present vocabulary: it uses the words of two versions, or an old word that names no replacement",
+          "fix": "An administrator checks whether the record was changed and restores it from a backup, or gives its digest to the maintainer. circle-hub records verify --shape lists all such records"
+        },
         "callErrorCategory": "temporarily_unavailable"
       }
     ],
@@ -12441,6 +12796,25 @@
         {
           "code": "bot",
           "label": "允许使用机器人"
+        }
+      ]
+    },
+    {
+      "axis": "resolution_kind",
+      "label": "解析种类",
+      "owner": "T04",
+      "values": [
+        {
+          "code": "command",
+          "label": "命令"
+        },
+        {
+          "code": "quotation",
+          "label": "引文"
+        },
+        {
+          "code": "reference",
+          "label": "引用"
         }
       ]
     }

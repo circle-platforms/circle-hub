@@ -2,6 +2,7 @@
 // socket directory, so the CLI's configuration comes from CIRCLE_HUB_* variables alone, which never carry secrets), a
 // runtime role, and deployments: a fresh database and data directory, its CIRCLE_HUB_* environment, a vault key in a
 // temporary file, and `run`, which calls the server CLI's main in-process with the output captured.
+import '../../testing/own-folder.ts';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

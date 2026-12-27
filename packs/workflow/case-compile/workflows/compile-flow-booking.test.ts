@@ -27,7 +27,7 @@ test('a round whose booking is over goes on under the booking of the next launch
   const stopped = await w.run(startArgs());
   // A workbook that did not reach the devices for want of the booking is not handed in again and again: that does not pass.
   assertStopped(stopped, 'booking_over'); assert.equal(w.resubmits.length, 0);
-  assert.match(String(stopped.reason), /停在测试执行，共 4 条用例：已经通过 2 条，还有 2 条没有做完。$/);
+  assert.match(String(stopped.reason), /停在测试执行，共 4 条用例：用例重组做完 4 条，自动化用例写好 4 条，已经通过 2 条，还有 2 条没有做完。$/);
   const writers = w.started.length, before = readJson('pipeline.json').cases, done = await w.run(again());
   assert.equal(done.status, 'done', String(done.reason ?? ''));
   assert.deepEqual([workbooks(w), w.started.length - writers, w.deviceRuns.n], [['01', '23', "23'"], 0, 2]);
@@ -69,7 +69,7 @@ test('a new booking of another environment, or of other devices, stops the launc
     other = { ...facts } as typeof other;
     const stopped = await w.run(again());
     assertStopped(stopped, 'booking_other', 'Synthetic: other devices.');
-    assert.equal(withoutHowFar(stopped), `编译停下了：原来的测试环境预订已经到期或者释放，${said}。请重新预订测试环境 bed-a，然后再启动一次编译，会从停下的地方继续。要换一套测试环境，请用一个新的工作目录重新编译。`);
+    assert.equal(withoutHowFar(stopped), `编译停下了：原来的测试环境预订已经到期或者释放，${said}。请重新预订测试环境 bed-a，然后再启动一次编译，会从停下的地方继续。要换一套测试环境，请说“从头编译”。`);
     assert.deepEqual(files(), before);
   }
   assert.equal((await w.run(again(THIRD))).status, 'done');
@@ -136,4 +136,12 @@ test('a launch that has no booking of its own goes on under the one that the rou
   over.add(THIRD);
   assert.equal((await w.run(none)).status, 'done');
   assert.ok(workbooks(w).slice(2).every((one) => one.endsWith("'")), workbooks(w).join());
+});
+
+test('a compile on a build that was installed for it goes on and waits for its own workbook, although nobody can read the devices while that runs', async () => {
+  // It runs for longer than the first launch waits.
+  const { w } = await world({ slices: (run) => (run === 1 ? 20 : 0), inputs: () => ({ unknown: ['devices'] }) }), args = startArgs({ install_run: 'run_01installrunofthebooking' });
+  assertStopped(await w.run(args), 'still_running');
+  const done = await w.run(args);
+  assert.equal(done.status, 'done', String(done.kind) + ' ' + String(done.detail ?? done.reason));
 });

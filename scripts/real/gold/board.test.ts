@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { boardLocate } from './board-locate.ts';
 import { spawnSync } from 'node:child_process';
@@ -7,7 +8,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { boardGold, measuredUnplaced } from './board.ts';
 import scenario from '../accept/quality-board.ts';
-import type { LoggedTurn } from '../lib/accept.ts';
+import type { Row } from '../lib/answer.ts';
+import { boardTurns, figures } from '../testing/hub-answer.ts';
 
 const map = { root: { data: { text: '合成文档标题' }, children: [{ data: { id: 'c', text: '合成用例', resource: ['Negative'] } }] } };
 const branch = (line: string, module: string, doc: string) => ({ id: line, label: `100：${line}`, children: [{ id: 'train', label: `101：${line}-R1`, children: [{ id: module, label: module, children: [{ id: doc, label: '合成标题' }] }] }] });
@@ -17,22 +19,15 @@ test('board independently groups two lines, invalid directories and absent tree 
   assert.equal(gold.documents.not_in_tree, 1);
 });
 const gold = { product: 'synthetic', build: 'Synthetic_10_7', groups: [{ label: '10.7/甲', cases: 2, missing: 1, vague: 0, negative: 0 }, { label: '10.8/乙', cases: 1, missing: 0, vague: 0, negative: 1 }] };
-const text = ['运行 run_1 完成', '- 10.7/甲 | 10.7/甲 | 用例 2 个；无期望结果 50.0%；含糊期望 0.0%；负面用例 0.0%', '- 10.8/乙 | 10.8/乙 | 用例 1 个；无期望结果 0.0%；含糊期望 0.0%；负面用例 100.0%', '合计：用例 3 个；无期望结果 1 个（33.3%）；含糊期望 0 个（0.0%）；负面用例 1 个（33.3%）。已索引的用例'].join('\n');
-const turns = (text: string): LoggedTurn[] => [{ index: 1, tools: [], toolResults: [{ id: 'r', text, isError: false }] }];
+const totals = { cases: 3, missing: 1, vague: 0, negative: 1 };
+const board = (groups: Record<string, Row>) => boardTurns({ groups, totals: { ...totals, ratios: figures(totals).ratios } });
+const groupsOf = (...changed: Array<[label: string, counts: Record<string, number>]>): Record<string, Row> => Object.fromEntries(gold.groups.map(({ label, ...counts }) => [label, figures({ ...counts, ...Object.fromEntries(changed)[label] })]));
 test('scenario detects redistributed counts despite unchanged total, missing and extra groups, and hides labels', () => {
-  const check = (s: string) => scenario(gold).check(turns(s));
-  assert.ok(check(text).every((c) => c.ok), JSON.stringify(check(text)));
-  assert.ok(check(text.replace('用例 2 个', '用例 1 个').replace('用例 1 个；无期望结果 0.0%', '用例 2 个；无期望结果 0.0%')).some((c) => !c.ok));
-  assert.ok(check(text.replace(/^- 10.8[^\n]+\n/m, '')).some((c) => !c.ok));
-  assert.ok(check(text + '\n- 10.9/额外 | 用例 1 个；无期望结果 0.0%；含糊期望 0.0%；负面用例 0.0%').some((c) => !c.ok));
-  assert.doesNotMatch(JSON.stringify(check(text)), /甲|乙|合成文档/);
-  assert.ok(check(text).filter((c) => c.name.includes('分组指标')).every((c) => /^#\d+ 分组指标一致$/.test(c.name)));
-});
-
-test('group count summaries compare counts as well as ratios', () => {
-  const counted = text.replace('无期望结果 50.0%', '无期望结果 1 个（50.0%）').replace('含糊期望 0.0%', '含糊期望 0 个（0.0%）').replace('负面用例 0.0%', '负面用例 0 个（0.0%）');
-  assert.ok(scenario(gold).check(turns(counted)).every((c) => c.ok));
-  assert.ok(scenario(gold).check(turns(counted.replace('无期望结果 1 个（50.0%）', '无期望结果 2 个（50.0%）'))).some((c) => !c.ok));
+  const check = (groups: Record<string, Row>) => scenario(gold).check(board(groups)), { '10.8/乙': _, ...one } = groupsOf();
+  assert.deepEqual(check(groupsOf()).filter((c) => !c.ok), []);
+  for (const groups of [groupsOf(['10.7/甲', { cases: 1 }], ['10.8/乙', { cases: 2 }]), groupsOf(['10.7/甲', { missing: 2 }]), one, { ...groupsOf(), '10.9/额外': figures({ cases: 1, missing: 0, vague: 0, negative: 0 }) }]) assert.ok(check(groups).some((c) => !c.ok), JSON.stringify(groups));
+  assert.doesNotMatch(JSON.stringify(check(groupsOf())), /甲|乙|合成文档/);
+  assert.ok(check(groupsOf()).filter((c) => c.name.includes('分组指标')).every((c) => /^#\d+ 分组指标一致$/.test(c.name)));
 });
 
 test('raw tags remain intact and independent type coverage drives scenario comparisons', () => {
@@ -43,12 +38,13 @@ test('raw tags remain intact and independent type coverage drives scenario compa
   const typed = boardGold({ product: 'synthetic', build: 'Synthetic_10_7', tree: [branch('10.7', '甲', 'a')], maps: [{ document: 'a', map: typedMap }], types: true });
   assert.deepEqual(typed.groups![0].coverage, { present: ['功能测试'], missing: ['配置测试', '集成测试', '兼容性测试', '反向测试', '压力测试'], untagged: 1 });
   const group = typed.groups![0];
-  const line = `运行 run_1 完成\n- ${group.label} | 用例 2 个；无期望结果 1 个（50.0%）；含糊期望 0 个（0.0%）；负面用例 0 个（0.0%）；未打标签 1 个；没有用例带这些类型的标签：配置测试、集成测试、兼容性测试、反向测试、压力测试\n合计：用例 2 个；无期望结果 1 个（50.0%）；含糊期望 0 个（0.0%）；负面用例 0 个（0.0%）。已索引的用例；1 个用例没有解析出命令`;
   const s = scenario({ ...typed, unplaced: 1 });
-  assert.ok(s.check(turns(line)).every((c) => c.ok), JSON.stringify(s.check(turns(line))));
-  assert.ok(s.check(turns(line.replace('未打标签 1', '未打标签 0'))).some((c) => !c.ok));
-  assert.ok(s.check(turns(line.replace('压力测试', '功能测试'))).some((c) => !c.ok));
-  assert.ok(s.check(turns(line.replace('1 个用例没有解析出命令', '0 个用例没有解析出命令'))).some((c) => !c.ok));
+  const { cases, missing, vague, negative } = group, own = figures({ cases, missing, vague, negative });
+  const check = (coverage: Row = {}, unplaced = 1) => s.check(boardTurns({ groups: { [group.label]: { ...own, coverage: { ...group.coverage, partial: false, ...coverage } } }, totals: { ...own.counts, ratios: own.ratios, placement: { unplaced } } })).filter((c) => !c.ok);
+  assert.deepEqual(check(), []);
+  assert.ok(check({ untagged: 0 }).length > 0);
+  assert.ok(check({ missing: ['功能测试'] }).length > 0);
+  assert.ok(check({}, 0).length > 0);
 });
 
 test('full board CLI reports deferred semantic rules without inventing quality counts', async () => {
@@ -171,9 +167,10 @@ test('an unmeasured placement binding does not invent a count or enable deferred
   const r=spawnSync(process.execPath,['scripts/real/gold/board.ts','--tree',join(dir,'tree.json'),'--cases-dir',join(dir,'cases'),'--docs',join(dir,'docs.json'),'--product','synthetic','--build','Synthetic_10_7','--placement','--out',join(dir,'out.json')],{encoding:'utf8'});
   assert.equal(r.status,1);assert.match(r.stderr,/非命令看板指标缺口/);
   const report={product:'synthetic',build:'Synthetic_10_7',placement:true};
-  assert.equal(scenario(report).check(turns('运行 run_synthetic\n1 个用例没有解析出命令')).find(c=>c.name==='Hub 写出未归位用例数')?.ok,true);
-  assert.equal(scenario(report).check(turns('运行 run_synthetic')).find(c=>c.name==='Hub 写出未归位用例数')?.ok,false);
-  assert.equal(scenario({...report,unplaced:0}).check(turns('运行 run_synthetic\n1 个用例没有解析出命令')).find(c=>c.name==='未归位用例数与独立依据一致')?.ok,false);
+  const placed=boardTurns({totals:{placement:{unplaced:1}}});
+  assert.equal(scenario(report).check(placed).find(c=>c.name==='Hub 写出未归位用例数')?.ok,true);
+  assert.equal(scenario(report).check(boardTurns()).find(c=>c.name==='Hub 写出未归位用例数')?.ok,false);
+  assert.equal(scenario({...report,unplaced:0}).check(placed).find(c=>c.name==='未归位用例数与独立依据一致')?.ok,false);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 

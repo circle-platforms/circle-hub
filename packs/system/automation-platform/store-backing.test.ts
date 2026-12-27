@@ -117,7 +117,7 @@ describe('what a backing that cannot read the holder from elsewhere keeps being 
 
 describe('the booking number and the audit', () => {
   test('the booking number is the backing\'s own where it has one; a number the backing cannot hold is refused before anything changes', async () => {
-    const { backing, calls } = fakeBacking({ newBookingId: () => 'run_0000000000000000000000000a', bookingIdProblem: () => '参数无效：预订号由组件给出。' });
+    const { backing, calls } = fakeBacking({ newBookingId: () => 'run_0000000000000000000000000a', bookingIdProblem: () => 'Invalid parameters: the booking number is given by the component.' });
     const store = new AutomationPlatformStore({ backing });
     await store.registerAsync(OWNER, { inventory: inventory('bed-a') });
     const refused = await store.acquireAsync(OWNER, { bed_id: 'bed-a', booking_id: 'run_chosen' });
@@ -146,7 +146,7 @@ describe('the booking number and the audit', () => {
     const { backing, audit } = fakeBacking({
       async onAcquire() {
         if (mode === 'throw') throw new Error('synthetic');
-        return mode === 'refuse' ? { ok: false, code: 'occupied', message: '已被占用：合成' } : { ok: true };
+        return mode === 'refuse' ? { ok: false, code: 'occupied', message: 'Occupied: synthetic.' } : { ok: true };
       },
       async onAudit(entry) { if (!writable) throw new Error('synthetic: not writable'); audit.push(entry); },
     });

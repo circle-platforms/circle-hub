@@ -1,0 +1,20 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "参数无效：subject 必须是 json@1 格式的 JSON 对象": "Invalid parameters: subject must be a JSON object in the format json@1",
+    "上传合法的 JSON 操作清单（knowledge-flow@1、rag-ingest-batch@1、manual-fallback-decision@1 或含 items 的清单）并绑定到 subject": "Upload a valid JSON manifest of the operation (knowledge-flow@1, rag-ingest-batch@1, manual-fallback-decision@1 or a manifest with items) and bind it to subject",
+    "参数无效：knowledge-flow@1 的 id 或 title 格式不合法": "Invalid parameters: the id or the title of knowledge-flow@1 does not have a valid format",
+    "确保 id 为小写字母开头的标识符，并提供非空 title 后重试": "Give an id that is an identifier beginning with a lower-case letter, and a title that is not empty. Then try again",
+    "参数无效：rag-ingest-batch@1 缺少合法的 flow_id 或 chunks": "Invalid parameters: rag-ingest-batch@1 has no valid flow_id or no valid chunks",
+    "确保提供已配置知识库的 flow_id 以及客户端预先切片并完成嵌入的 chunks 后重试": "Give the flow_id of a knowledge base that is configured, and chunks that the client has already cut and embedded. Then try again",
+    "{0} 切片 #{1}": "{0} chunk #{1}",
+    "参数无效：manual-fallback-decision@1 缺少 product、target_build 或 decision": "Invalid parameters: manual-fallback-decision@1 lacks product, target_build or decision",
+    "补充 product、target_build 和 decision 后重试": "Add product, target_build and decision, then try again",
+    "{0} {1} 补充来源决策（{2}）": "{0} {1}: decision on supplementary sources ({2})",
+    "参数无效：无法识别的 knowledge-flow 清单结构": "Invalid parameters: the structure of the knowledge-flow manifest is not recognized",
+    "请提交 knowledge-flow@1、rag-ingest-batch@1、manual-fallback-decision@1 或 items（id、title）清单": "Submit a manifest of one of these forms: knowledge-flow@1, rag-ingest-batch@1, manual-fallback-decision@1, or items (id, title)",
+    "通用工作流包：创建运行时为运行者登记自己的知识库（五类来源：MCP 平台、客户端向量 RAG、纯文本、记忆导出、外部 KB），默认只有维护人能用，设成通用由管理员决定；也登记 RAG 向量切片和无官方手册时的选择": "A generic workflow pack. When the run is created, the Hub registers a knowledge base of their own for the user who starts it. There are five kinds of sources: an MCP platform, client-side vector RAG, plain text, exported memory and an external KB. By default, only its maintainer can use the knowledge base. Whether it becomes available to everyone is the decision of an administrator. The pack also registers RAG chunks with vectors, and the user's choice when there is no official manual",
+    "一份 JSON 文档，Hub 开运行时为运行者登记它：knowledge-flow@1（建或更新自己的知识库）、rag-ingest-batch@1（客户端算好的向量切片）或 manual-fallback-decision@1（没有官方手册时选等文档发布还是强行继续）": "One JSON document that the Hub registers for the user who starts the run, when the run starts. It is knowledge-flow@1 (create or update your own knowledge base), rag-ingest-batch@1 (chunks with vectors that the client computed) or manual-fallback-decision@1 (when there is no official manual, the choice to wait for the documents or to continue anyway)",
+    "可选：定义和切片所依据的原件（src:<sha256>），绑在这里，运行里引用原话时 Hub 按原件验证": "Optional. The originals on which the definition and the chunks rest (src:<sha256>). Bind them here. When the run quotes their words, the Hub checks the quotation against the original"
+  }
+}

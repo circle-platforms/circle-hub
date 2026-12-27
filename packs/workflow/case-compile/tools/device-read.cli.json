@@ -61,6 +61,14 @@
       "type": "int"
     },
     {
+      "name": "people",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
       "name": "inventory",
       "required": true,
       "kind": "string",
@@ -106,6 +114,11 @@
         {
           "name": "wait",
           "placeholder": "<seconds>",
+          "optional": true
+        },
+        {
+          "name": "people",
+          "placeholder": "yes",
           "optional": true
         },
         {

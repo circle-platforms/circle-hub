@@ -1,6 +1,8 @@
 // Real password-console HTTP responses, synthetic accounts and temporary database/storage only.
 import assert from 'node:assert/strict';
+import {join} from 'node:path';
 import {test} from 'node:test';
+import {temporaryDirectory,withFiles,workflowPack,writePack} from '../../runs/packs/testing/builder.ts';
 import {createTestHub} from '../testing-real.ts';
 import {openConsole} from '../../../tests/acceptance/support/console.ts';
 import {deleteMember,deletionCheck} from '../member-deletion.ts';
@@ -39,20 +41,25 @@ test('deletion preview is administrator-only and read-only; tombstone pages expo
  }finally{await hub.close();}
 });
 
-test('deletion preview names earliest active admin when another admin opens preview, and supports explicit handover_to query', async () => {
- const hub = await createTestHub(options);
+test('deletion preview names earliest active admin when another admin opens preview, and supports explicit handover_to query; it lists the private workflow that moves', async () => {
+ const hub = await createTestHub(options), directory = await temporaryDirectory();
  try {
   const secondAdmin = await hub.createUser('合成第二预览管理员');
   await hub.records.principals.setRole(hub.admin.principal, secondAdmin.user.id, 'admin');
   const member = await hub.createUser('合成多管理员预览成员');
+  const flow = withFiles(workflowPack({ id: 'synthetic-handover-flow', product: { catalogs: [] } }), { 'knowledge.json': { schema: 'knowledge@1', requires: [] } });
+  const published = await hub.hub.registry.personal!.publish(member.principal, (await writePack(join(directory.path, 'flow'), flow)).dir);
+  assert.equal(published.ok, true, JSON.stringify(published));
   const consoleB = await openConsole(hub, secondAdmin.token);
   const defaultPreview = await consoleB.get('/console/team/' + member.user.id + '?deletion=preview');
   assert.equal(defaultPreview.status, 200);
   assert.match(defaultPreview.body, new RegExp('接收人：' + hub.admin.principal.name + '（最早在职管理员）'));
+  assert.match(defaultPreview.body.replace(/<[^>]+>/g, ''), /（synthetic-handover-flow@1\.0\.0）：转给执行删除的管理员/);
   const explicitPreview = await consoleB.get('/console/team/' + member.user.id + '?deletion=preview&handover_to=' + secondAdmin.user.id);
   assert.equal(explicitPreview.status, 200);
   assert.match(explicitPreview.body, new RegExp('接收人：' + secondAdmin.user.name + '（执行删除的管理员）'));
  } finally {
   await hub.close();
+  await directory.remove();
  }
 });

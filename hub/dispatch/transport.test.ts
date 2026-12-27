@@ -1,3 +1,4 @@
+import '../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { InvocationDefinitionError, RpcClient } from './transport.ts';
@@ -113,11 +114,13 @@ test('a storage refusal takes precedence over interpreting an invalid remote rep
 });
 
 test('a complete matching SSE response is accepted even when the server keeps its stream open', async t => {
-  const endpoint = await startEndpoint(definition('x').allowed_tools, (_name, _args, res, id) => {
+  const endpoint = await startEndpoint(definition('x').allowed_tools, async (_name, _args, res, id) => {
+    // A busy peer can answer later than the previous 50 ms budget.
+    await new Promise(resolve => setTimeout(resolve, 100));
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.write(`data: ${JSON.stringify({ jsonrpc: '2.0', id, result: { structuredContent: { ok: true }, content: [] } })}\n\n`);
   }); t.after(() => endpoint.close());
-  const cfg = definition(endpoint.endpoint); cfg.calls.precheck = { ...cfg.calls.precheck, timeout_ms: 50 } as any;
+  const cfg = definition(endpoint.endpoint); cfg.calls.precheck = { ...cfg.calls.precheck, timeout_ms: 2_000 } as any;
   let boundary = false;
   const client = new RpcClient(ExecutorDefinition.parse(cfg), 'synthetic-secret', 'synthetic-job', async (_bytes, _status, role, _complete, metadata) => { if (role === 'precheck') boundary = metadata?.stream_cut_at_response === true; return 'src:' + 'a'.repeat(64); });
   await client.connect(); assert.equal(((await client.call('precheck', {})).value as any).ok, true); assert.equal(boundary, true);
@@ -151,6 +154,27 @@ test('conformance payloads must be distinct nonempty bytes rather than different
   const base=definition('http://127.0.0.1:1/');
   for(const payloads of [['=','=='],['YQ==','YR=='],['YQ==','YQ==']])assert.equal(ExecutorDefinition.safeParse({...base,conformance:{expected_stage:'guard',payloads}}).success,false);
   assert.ok(ExecutorDefinition.safeParse({...base,conformance:{expected_stage:'guard',payloads:['YQ==','Yg==']}}).success);
+});
+
+test('only a submit tool accepting both clock fields receives the Hub instant frozen for this request', async t => {
+  for (const supportsClock of [true, false]) {
+    const properties = Object.fromEntries(Object.keys(definition('x').calls.submit.arguments).map(name => [name, {}]));
+    if (supportsClock) Object.assign(properties, { hub_time: { type: 'string' }, hub_timezone: { type: 'string' } });
+    const server = await startEndpoint(definition('x').allowed_tools, () => ({ ok: true }), undefined, {
+      send_blob: { type: 'object', properties, additionalProperties: false },
+    });
+    t.after(() => server.close());
+    let now = new Date('2026-12-01T04:01:02.345Z');
+    const client = new RpcClient(ExecutorDefinition.parse(definition(server.endpoint)), 'synthetic-secret', 'synthetic-job', async () => 'src:' + 'a'.repeat(64), () => now);
+    await client.connect();
+    const request = { request_id: 'id:1', not_after: '2026-12-01T04:02:00Z', payload_base64: 'YQ==', sha256: 'a'.repeat(64), items: [], lease_id: 'lease', dispatch_sequence: 1, sequence_scope: 'synthetic' };
+    const args = client.prepareSubmit(request);
+    assert.deepEqual([args.hub_time, args.hub_timezone], supportsClock ? [now.toISOString(), Intl.DateTimeFormat().resolvedOptions().timeZone] : [undefined, undefined]);
+    now = new Date(now.getTime() + 1500);
+    await client.call('submit', request);
+    assert.deepEqual(server.calls.at(-1)!.params.arguments, args);
+    if (supportsClock) assert.equal(client.prepareSubmit({ ...request, request_id: 'id:2' }).hub_time, now.toISOString());
+  }
 });
 
 test('published parameter names prevent silent legacy fallback when request bindings use undeclared fields',async t=>{

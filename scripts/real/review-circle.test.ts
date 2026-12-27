@@ -1,6 +1,7 @@
 // The endpoint source of review-circle.ts: the owner's environment file (--env-file --provider --section) or the owner's
 // Circle configuration (--endpoint-from circle --circle-dir), never both. Tests use fake files in temp dirs; the real
 // ~/.circle is never read, and no real review is started. Invented content only (example.invalid, made-up keys).
+import '../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

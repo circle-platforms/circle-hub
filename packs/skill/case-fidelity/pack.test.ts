@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -21,7 +22,7 @@ test('case-fidelity manifest, schemas, role spec, and caller-agnostic isolation 
   assert.equal(PackManifest.parse(manifest).id, 'case-fidelity');
   assert.equal(JSON.parse(readFileSync(join(DIR, 'skill.json'), 'utf8')).modules[0].id, 'fidelity-audit');
 
-  for (const name of readdirSync(join(DIR, 'tables'))) {
+  for (const name of readdirSync(join(DIR, 'tables')).filter((name) => name !== 'english.json')) {
     const schema = JSON.parse(readFileSync(join(DIR, 'tables', name), 'utf8'));
     assert.equal(schema.$schema, 'https://json-schema.org/draft/2020-12/schema', name);
   }

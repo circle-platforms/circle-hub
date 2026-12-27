@@ -40,20 +40,7 @@ export function bindArguments(method: RuntimeEntry, step: PlanStep, at: string, 
   return { values, problems };
 }
 
-/** POSIX-subset command syntax only, or product lexical rules when `lexer` is provided; the caller must establish a command role before using this lexer. */
-export function hasBalancedCommandText(text: string, lexer?: { quote_chars?: readonly ('"' | "'")[]; backslash_escape?: boolean }): boolean {
-  const quotes = lexer?.quote_chars ?? ['"', "'"];
-  const backslashEscape = lexer?.backslash_escape ?? true;
-  if (backslashEscape && text.endsWith('\\')) return false;
-  let quote: string | null = null; let escaped = false;
-  for (const char of text) {
-    if (escaped) { escaped = false; continue; }
-    if (backslashEscape && char === '\\' && quote !== "'") { escaped = true; continue; }
-    if (quote !== null) { if (char === quote) quote = null; }
-    else if (quotes.includes(char as '"' | "'")) quote = char;
-  }
-  return quote === null;
-}
+export { hasBalancedCommandText } from './generated/readonly-linux.ts';
 
 /** Shared cell-format policy; literal assertions do not use the ordinary command quote lexer. */
 export function hasSingleLineValue(value: unknown): value is string {

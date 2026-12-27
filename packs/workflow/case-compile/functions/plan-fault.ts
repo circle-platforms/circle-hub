@@ -7,7 +7,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { CaseNote } from './delivery.ts';
 import { oneLine, saysOf } from './last-round.ts';
-import { ownWordsOf } from './own-words.ts';
+import { ownWordsOf, planIdsIn } from './own-words.ts';
 import type { Run } from './plan-runs.ts';
 import { NO_PROPOSAL, parsePriorPlanSnapshot } from './rework-history.ts';
 import { namesNone } from './root-cause.ts';
@@ -21,7 +21,7 @@ export const PLAN_FAULT_DIRECTORY = 'plan-fault';
 export const PLAN_FAULT_READER: Pick<SubagentRoleSpec, 'agentName' | 'description' | 'tools' | 'maxTurns' | 'body'> = {
   agentName: 'plan-fault-reader',
   description: 'Say whether the plan of a failed test case has a fault of its own, from its task file. Dispatched per case by compile-flow (workflows/compile-flow.js).',
-  tools: ['read_file', 'grep'],
+  tools: ['read_file', 'ls', 'grep'],
   maxTurns: 40,
   body: `You are plan-fault-reader. The plan of one test case ran on real devices and some of its checks failed. You answer one question: can a device that does everything right have given this output to this plan? If it can, the plan has a fault of its own, and you name it.
 
@@ -89,7 +89,7 @@ export async function keepFault(c: Case, answer: unknown, { runs, outputs, shown
   const named = step && !lines.length ? step.own ?? step.name : undefined;
   if (given !== '' && !(step && lines.length) && !last) return { unfound: step ? `none of the lines that it quotes stands in the plan or in an output of its runs: ${clip(JSON.stringify(quoted), 1200)}` : `the plan has no step with the name ${JSON.stringify(clip(text('step'), 200))}` };
   // The user reads the sentence in the report, and a word of the compile's own workings says nothing there.
-  const sentence = text('root_cause'), readable = /\p{Script=Han}/u.test(sentence) && !ownWordsOf(sentence, author).length;
+  const sentence = text('root_cause'), readable = /\p{Script=Han}/u.test(sentence) && !ownWordsOf(sentence, author).length && !planIdsIn(sentence, sent, author).length;
   const fault: PlanFault = { work: digest(work), ...(step && lines.length ? { step: step.own ?? step.name, lines, why: text('why'), root_cause: readable ? sentence : UNSAID } : { why: text('why'), ...(named === undefined ? {} : { named }) }) };
   await mkdir(dirname(kept(c)), { recursive: true });
   await replaceFile(kept(c), JSON.stringify([...await answersOf(c), fault], null, 2) + '\n');

@@ -21,7 +21,7 @@ test('identical in-flight subject inputs share construction and return byte-iden
 
 test('input bytes, function module, export and pack identity cannot share construction', async () => {
   let calls = 0;
-  const build = createSubjectBuilder(async (_target, input) => { calls++; return input; });
+  const build = createSubjectBuilder(async (_target, input) => { calls++; return input(); });
   await build(target, { item: 'one' });
   await build({ ...target, export: 'default' }, { item: 'one' });
   assert.equal(calls, 1, 'implicit and explicit default name the same function');
@@ -55,7 +55,7 @@ test('failed construction is retried and the original failure is preserved', asy
 test('the input digest describes the snapshot actually passed to the isolated function', async () => {
   let release!: () => void;
   const wait = new Promise<void>(resolve => { release = resolve; });
-  const build = createSubjectBuilder(async (_target, input) => { await wait; return input; });
+  const build = createSubjectBuilder(async (_target, input) => { const value = input(); await wait; return value; });
   const input = { slots: { value: 'before' } };
   const first = build(target, input); input.slots.value = 'after'; release();
   assert.deepEqual(await first, { slots: { value: 'before' } });

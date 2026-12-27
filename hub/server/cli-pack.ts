@@ -74,7 +74,9 @@ async function stagePackDirectory(source: string, packRef?: string): Promise<str
       }
       const from = join(source, path);
       const info = await lstat(from).catch(() => null);
-      if (info === null || !info.isFile()) throw new CliError(`${manifestSubject} 列出的 ${path} 不是目录里的普通文件`, '补上这个文件，或重新生成 pack.json');
+      // The check of the copy names every listed file that is not there, and not the first alone.
+      if (info === null) continue;
+      if (!info.isFile()) throw new CliError(`${manifestSubject} 列出的 ${path} 不是目录里的普通文件`, '补上这个文件，或重新生成 pack.json');
       await mkdir(dirname(join(target, path)), { recursive: true });
       await copyFile(from, join(target, path));
     }

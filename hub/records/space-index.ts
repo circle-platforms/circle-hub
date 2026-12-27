@@ -23,6 +23,17 @@ export interface SpaceSearchRow {
   entry: string;
   record: string;
 }
+/** What a search reads of a version: the entries at or below these paths. */
+export interface SpaceSearchScope {
+  version: string;
+  paths: string[];
+  excludeRecords?: string[];
+}
+/** A page of the entries that hold the words, and how many hold them in each scope, in the order of the scopes; an entry of two scopes counts for the first. No counts: nothing was looked for. */
+export interface SpaceSearchPage {
+  rows: SpaceSearchRow[];
+  counts: number[];
+}
 /** The tokens of one entry record and what they count against the limits. */
 export interface SpaceSearchDocument {
   tokens: string[];
@@ -57,11 +68,8 @@ export interface SpaceSearchIndex {
     text?: string;
     document?: SpaceSearchDocument;
   }>, tx?: Transaction,quotaSpace?:string): Promise<void>;
-  search(text: string, scopes: Array<{
-    version: string;
-    paths: string[];
-    excludeRecords?:string[];
-  }>, offset: number, limit: number): Promise<SpaceSearchRow[]>;
+  /** Words without a letter or a digit have no token, and are looked for nowhere. */
+  search(text: string, scopes: readonly SpaceSearchScope[], offset: number, limit: number): Promise<SpaceSearchPage>;
 }
 /** Adjacent Unicode character pairs within each word; isolated one-character words retain their token. */
 export function knowledgeTokens(text: string,byteLimit=MAX_ENTRY_INDEX_BYTES): string[] {
@@ -178,25 +186,21 @@ export class PgSpaceSearchIndex implements SpaceSearchIndex {
       }
     },tx);
   }
-  async search(text: string, scopes: Array<{
-    version: string;
-    paths: string[];
-  }>, offset: number, limit: number): Promise<SpaceSearchRow[]> {
+  async search(text: string, scopes: readonly SpaceSearchScope[], offset: number, limit: number): Promise<SpaceSearchPage> {
     const tokens = knowledgeTokens(text);
     if (!tokens.length || !scopes.length)
-      return [];
-    const versions = [...new Set(scopes.map(scope => scope.version))];
-    const result = await this.#db.query<{
-      space: string;
-      version: string;
-      path: string;
-      entry: string;
-      record: string;
-    }>(`
-   SELECT s.space,s.version,s.path,s.entry,s.record FROM knowledge_space_search s JOIN knowledge_space_search_documents d ON d.record=s.record WHERE d.tokens @> $1::text[] AND s.version=ANY($5::text[]) AND EXISTS (
-    SELECT 1 FROM jsonb_array_elements($2::jsonb) scope, jsonb_array_elements_text(scope->'paths') prefix
-    WHERE scope->>'version'=s.version AND NOT COALESCE((scope->'excludeRecords') ? s.record,false) AND (prefix.value='/' OR s.path=prefix.value OR starts_with(s.path,prefix.value||'/'))
-   ) ORDER BY space,path,entry OFFSET $3 LIMIT $4`, [tokens, JSON.stringify(scopes), offset, limit, versions]);
-    return result.rows;
+      return { rows: [], counts: [] };
+    // The page and the counts come from one reading of the hits, which a page has to read anyway to be in order.
+    const found = await this.#db.query<{ rows: SpaceSearchRow[] | null; counts: Record<string, number> | null }>(`
+   WITH hits AS MATERIALIZED (
+    SELECT s.space,s.version,s.path,s.entry,s.record,w.n FROM knowledge_space_search s JOIN knowledge_space_search_documents d ON d.record=s.record CROSS JOIN LATERAL (
+     SELECT min(scope.n) AS n FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS scope(value,n), jsonb_array_elements_text(scope.value->'paths') prefix
+     WHERE scope.value->>'version'=s.version AND NOT COALESCE((scope.value->'excludeRecords') ? s.record,false) AND (prefix.value='/' OR s.path=prefix.value OR starts_with(s.path,prefix.value||'/'))
+    ) w WHERE d.tokens @> $1::text[] AND s.version=ANY($5::text[]) AND w.n IS NOT NULL
+   ), page AS (SELECT space,version,path,entry,record FROM hits ORDER BY space,path,entry OFFSET $3 LIMIT $4)
+   SELECT (SELECT jsonb_agg(to_jsonb(page) ORDER BY space,path,entry) FROM page) AS rows,
+    (SELECT jsonb_object_agg(n,entries) FROM (SELECT n,count(*) AS entries FROM hits GROUP BY n) g) AS counts`, [tokens, JSON.stringify(scopes), offset, limit, [...new Set(scopes.map(scope => scope.version))]]);
+    const { rows, counts } = found.rows[0];
+    return { rows: rows ?? [], counts: scopes.map((_, at) => counts?.[at + 1] ?? 0) };
   }
 }

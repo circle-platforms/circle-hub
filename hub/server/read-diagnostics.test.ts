@@ -13,7 +13,7 @@ async function call(deps:unknown,args:Record<string,unknown>){
 }
 test('an authorized run without a root gets a correction instead of a neutral denial',async()=>{
  const answer=await call({knowledge:{},runs:{getRun:async()=>({run:{target_basis:[]}})}},{run:'run_01hzzzzzzzzzzzzzzzzzzzzzza'});
- assert.equal(answer.errors[0].code,'SUBMISSION_SCHEMA_VIOLATION');assert.equal(answer.errors[0].path,'/run');assert.match(answer.errors[0].message,/没有锁定知识根/);
+ assert.equal(answer.errors[0].code,'SUBMISSION_SCHEMA_VIOLATION');assert.equal(answer.errors[0].path,'/run');assert.match(answer.errors[0].message,/locked no knowledge root/);
 });
 test('authorized knowledge diagnostics reach the caller at their argument path; without an existence probe a refused page stays neutral',async()=>{
  const answer=await call({knowledge:{getNodes:async()=>{throw new KnowledgeError('游标失效；从第一页重读',{code:'REFERENCE_UNRESOLVED',detail:{path:'/cursor'}});}}},{root,cursor:'bad'});
@@ -23,13 +23,13 @@ test('authorized knowledge diagnostics reach the caller at their argument path; 
 test('knowledge service faults are retried and then expose a timed recovery action',async()=>{
  let calls=0;
  const answer=await call({knowledge:{getNodes:async()=>{calls++;throw new Error('synthetic storage outage');}}},{root});
- assert.equal(calls,3);assert.equal(answer.errors[0].code,'SOURCE_RETRYABLE');assert.match(answer.errors[0].message,/缺少.*重读.*\d{4}-/);
+ assert.equal(calls,3);assert.equal(answer.errors[0].code,'SOURCE_RETRYABLE');assert.match(answer.errors[0].message,/can be read again from \d{4}-/);
 });
 
 test('a typed knowledge integrity fault is reported once with backup recovery',async()=>{
  let calls=0;
  const answer=await call({knowledge:{getNodes:async()=>{calls++;throw new IntegrityError('synthetic missing root bytes');}}},{root});
- assert.equal(calls,1);assert.equal(answer.errors[0].code,'SOURCE_INTEGRITY_UNPROVEN');assert.match(answer.errors[0].fix!,/备份恢复/);
+ assert.equal(calls,1);assert.equal(answer.errors[0].code,'SOURCE_INTEGRITY_UNPROVEN');assert.match(answer.errors[0].fix!,/from a backup/);
 });
 test('knowledge retries and source-reference retries share the injected Hub clock',async()=>{
  const initial=Date.parse('2035-06-07T08:09:10.000Z');

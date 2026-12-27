@@ -15,21 +15,22 @@
 // fail until it is built.
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-18-sessions.test.ts
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import {
-  conversationOn, disconnectControl, discover, enableBot, formsOf, getFile, history, issuedComputer, mcpAccepts, myClients, openBotHub, putFile, send, signedInComputer, stop,
+  conversationOn, disconnectControl, discover, enableBot, everyPlace, formsOf, getFile, history, issuedComputer, mcpAccepts, myClients, openBotHub, placesWith, putFile, send, signedInComputer, stop,
   submit, tokenIdOf, whereItAppears,
-  type BotHost, type Computer,
+  type Computer,
 } from './support/bot.ts';
 import {
   answerBot, blindTag as blindTagOf, botConversations, botState, conversationIdsOf, deleteSession, hubAnswers, idsOf, listEverySession, listSessions, listShares, makeSession, memberKey, needCapability,
   needDoor, newConversation, openSessionHub, readSession, readShare, setApprovalMode, shareIdsOf, shareSession, startHub, stopHub, syncSession, takeBackShare, unseal, workflowsOf,
-  type Handed,
+  type Handed, type SessionInput,
 } from './support/bot-sessions.ts';
 import type { TestUser } from '../../hub/server/testing-real.ts';
 import { sendWithFiles } from './support/bot-work.ts';
-import { lacks, type StoryHub } from './support/story-hub.ts';
+import { lacks, tableRows, type StoryHub } from './support/story-hub.ts';
 
 const SLOW = { timeout: 120_000 } as const;
 const A = 'synthetic-member-a';
@@ -58,8 +59,10 @@ async function twoComputers(story: StoryHub, member: TestUser): Promise<{ macboo
 // Target: they see the same session. What is said on one appears on the other at once.
 // Today (holds): both computers enter the same bot session. What is said on one appears on the other within about a second.
 
-test('S18-1 两台电脑同时开着：打开机器人看到的是同一个会话（会话编号相同），Hub 转给宿主的都是同一位成员（今天已有）', SLOW, async (t) => {
-  const { story, host } = await openBotHub(t, { postgres });
+const textsOf = (read: { body: any }): string[] => (read.body?.messages ?? []).map((message: { text: string }) => message.text);
+
+test('S18-1、S18-2 他的几台电脑看到的是同一个会话：一台上说的话，另一台马上读得到；同样的话从哪台说，Hub 转给宿主的都一样；新电脑第一次登录就看到全部记录，一条不少', SLOW, async (t) => {
+  const { story, host } = await openSessionHub(t, { postgres });
   const member = await story.member(A);
   await enableBot(story, { members: [member] });
   const { macbook, windows } = await twoComputers(story, member);
@@ -69,24 +72,39 @@ test('S18-1 两台电脑同时开着：打开机器人看到的是同一个会�
   assert.equal(second.status, 200, second.text);
   assert.equal(first.body.conversation, second.body.conversation);
   assert.deepEqual(new Set(host.calls('discover').map((frame) => frame.owner)), new Set([member.user.id]));
-});
 
-test('S18-1 一边说的话，另一边马上出现：电脑甲说一句，电脑乙按上次读到的位置接着读，立刻就有；乙说的，甲也一样（今天已有）', SLOW, async (t) => {
-  const { story } = await openBotHub(t, { postgres });
-  const member = await story.member(A);
-  await enableBot(story, { members: [member] });
-  const { macbook, windows } = await twoComputers(story, member);
-  const conversation = await conversationOn(story, macbook.token);
+  const conversation = first.body.conversation as string;
   const readOnWindows = (await history(story, windows.token, conversation, 0)).body.last as number;
   const readOnMac = (await history(story, macbook.token, conversation, 0)).body.last as number;
   assert.equal((await send(story, macbook.token, conversation, '这句话是在 MacBook 上说的')).status, 200);
   const onWindows = await history(story, windows.token, conversation, readOnWindows);
-  assert.ok(onWindows.body.messages.some((message: { text: string }) => message.text === '这句话是在 MacBook 上说的'), 'Windows 上马上读得到 MacBook 上说的话：' + onWindows.text);
+  assert.ok(textsOf(onWindows).includes('这句话是在 MacBook 上说的'), 'Windows 上马上读得到 MacBook 上说的话：' + onWindows.text);
   assert.equal((await send(story, windows.token, conversation, '这句话是在 Windows 上说的')).status, 200);
   const onMac = await history(story, macbook.token, conversation, readOnMac);
-  const texts = onMac.body.messages.map((message: { text: string }) => message.text);
-  assert.ok(texts.includes('这句话是在 Windows 上说的'), 'MacBook 上马上读得到 Windows 上说的话：' + onMac.text);
-  assert.ok(texts.includes('这句话是在 MacBook 上说的'), 'MacBook 上读到的是整个会话，不是另一个：' + onMac.text);
+  assert.ok(textsOf(onMac).includes('这句话是在 Windows 上说的'), 'MacBook 上马上读得到 Windows 上说的话：' + onMac.text);
+  assert.ok(textsOf(onMac).includes('这句话是在 MacBook 上说的'), 'MacBook 上读到的是整个会话，不是另一个：' + onMac.text);
+
+  // The same words from either computer. What differs between two calls is only what is new each time: the number of the request and the credential itself.
+  const words = '帮我用 192.0.2.40 那套环境编译这张脑图';
+  assert.equal((await send(story, macbook.token, conversation, words)).status, 200);
+  host.say(member.user.id, '进度：编到一半了', 'notice');
+  assert.equal((await send(story, windows.token, conversation, words)).status, 200);
+  const alike = (frame: Handed) => ({ ...frame, op: { ...frame.op, request: null }, mcpDelegation: { given: typeof frame.mcpDelegation?.token === 'string' } });
+  const [fromMacbook, fromWindows] = host.handed('send').slice(-2).map(alike);
+  assert.deepEqual(fromWindows, fromMacbook, 'Hub 转给宿主的活，从哪台电脑说都一样');
+  assert.equal(fromWindows?.mcpDelegation.given, true, '这个版本的 Hub 没有给宿主一个替他调用 Hub 的凭据');
+  const readBack = await history(story, windows.token, conversation, 0);
+  assert.equal(readBack.status, 200, readBack.text);
+  assert.deepEqual(readBack.body.messages, (await history(story, macbook.token, conversation, 0)).body.messages, '两台电脑读回的是同一个会话');
+
+  // A third computer signs in for the first time; nothing is carried over to it.
+  const fresh = await signedInComputer(story, member, 'synthetic-new-laptop', { scope: 'bot', consent: 'tick-if-asked' });
+  const opened = await discover(story, fresh.token);
+  assert.equal(opened.status, 200, opened.text);
+  assert.equal(opened.body.conversation, conversation, '新电脑看到的就是原来的会话');
+  const all = await history(story, fresh.token, conversation, 0);
+  assert.deepEqual(textsOf(all), host.messagesOf(member.user.id).map((message) => message.text), '新电脑读到的和会话里的一模一样，一条不少');
+  assert.equal(all.body.messages.length, 9, '四句话、各自的回答和一条进度：' + all.text);
 });
 
 // ------------------------------------------------------------------------------------------------------------------ S18-2
@@ -94,107 +112,150 @@ test('S18-1 一边说的话，另一边马上出现：电脑甲说一句，电�
 // S18-2 A new computer signs in for the first time.
 // Target: connecting to the Hub shows the bot and every earlier session, with nothing to copy across.
 // Today (partial): consenting to the bot at sign-in shows the bot and the whole record of the current session. Older sessions have no entry.
-
-test('S18-2 新电脑第一次登录：连上 Hub 就看到机器人和当前这个会话的全部记录，包括别的电脑上说过的话和机器人中途的提示，不用搬数据（今天已有）', SLOW, async (t) => {
-  const { story, host } = await openBotHub(t, { postgres });
-  const member = await story.member(A);
-  await enableBot(story, { members: [member] });
-  const old = await issuedComputer(story, member, 'synthetic-old-laptop');
-  const conversation = await conversationOn(story, old.token);
-  assert.equal((await send(story, old.token, conversation, '第一句，在旧电脑上说的')).status, 200);
-  host.say(member.user.id, '进度：编到一半了', 'notice');
-  assert.equal((await send(story, old.token, conversation, '第二句，也在旧电脑上说的')).status, 200);
-  const fresh = await signedInComputer(story, member, 'synthetic-new-laptop', { scope: 'bot', consent: 'tick-if-asked' });
-  const opened = await discover(story, fresh.token);
-  assert.equal(opened.status, 200, opened.text);
-  assert.equal(opened.body.conversation, conversation, '新电脑看到的就是原来的会话');
-  const all = await history(story, fresh.token, conversation, 0);
-  assert.deepEqual(
-    all.body.messages.map((message: { text: string }) => message.text),
-    host.messagesOf(member.user.id).map((message) => message.text),
-    '新电脑读到的和会话里的一模一样，一条不少',
-  );
-  assert.ok(all.body.messages.length >= 5, '两句话、各自的回答和一条进度：' + all.text);
-});
-
-// The other half of S18-2: older sessions. Sessions he had on another computer (in local Circle and in the bot) are synced on the Hub. After the new computer signs in, the list has them, with nothing to copy.
+// The older sessions: those he had on another computer (in local Circle and in the bot) are synced on the Hub. After the new computer signs in, the list has them, with nothing to copy.
 // Sessions on the Hub are encrypted, and only his computers have the key. The page does not say how a new computer gets the key, so that is not checked: the new computer in the test uses the same key, and the check is only that what the Hub gives it
 // is the synced original, and that every sentence is there after it is opened.
-test('S18-2 新电脑第一次登录，连上 Hub 就看到机器人和以前所有的会话，不用搬数据：以前在别的电脑上同步的会话一条不少（不只当前这一个），每个会话的记录完整', SLOW, async (t) => {
-  const { story } = await openBotHub(t, { postgres });
+//
+// S18-8 The last compile was local Circle on a MacBook, not the bot.
+// Target: it syncs to the Hub the same way. On Windows the whole session can be seen, and whether the work can continue is decided by Circle's own model on Windows.
+// Today (does not hold): a local session exists only on his own computer and does not sync.
+// What the Hub side can write: a session local Circle made on the MacBook syncs to the Hub after encryption, recorded under his name. He signs in on Windows and reads the whole session. The Hub does not decide for the model on Windows
+// (sync and reading do not go through the bot host, and the Hub does not call a model). As with a bot session, by default only he can see it, and an administrator sees only the administrator's own. What the Hub side cannot write:
+// whether Circle's own model on Windows can continue after it has read this session.
+test('S18-2、S18-8 他在别的电脑上同步过的会话（本地 Circle 的和机器人的），新电脑第一次登录就全部看得到，记录完整；没有启用机器人也能同步；同步和读取都不经过机器人宿主', SLOW, async (t) => {
+  const { story, host } = await openSessionHub(t, { postgres });
   const member = await story.member(A);
-  await enableBot(story, { members: [member] });
   const key = memberKey(member.user.id);
-  const macbook = await issuedComputer(story, member, 'synthetic-old-macbook');
+  const macbook = await signedInComputer(story, member, 'synthetic-old-macbook', { scope: 'bot', consent: 'tick-if-asked' });
   const desktop = await issuedComputer(story, member, 'synthetic-old-desktop');
   await needDoor(story, macbook.token, 'sessions');
+  const made = (from: Computer, input: Omit<SessionInput, 'device'> & { device?: string }) => ({ from, made: makeSession(key, member, { device: from.name, ...input }) });
   const earlier = [
-    { made: makeSession(key, member, { origin: 'local', device: macbook.name, mindmaps: ['登录模块'], at: '2026-11-10T08:00:00Z' }), from: macbook },
-    { made: makeSession(key, member, { origin: 'local', device: macbook.name, mindmaps: ['支付模块'], at: '2026-11-12T09:30:00Z' }), from: macbook },
-    { made: makeSession(key, member, { origin: 'local', device: desktop.name, mindmaps: ['登录模块'], at: '2026-11-15T10:00:00Z' }), from: desktop },
-    { made: makeSession(key, member, { origin: 'bot', device: 'Hub 上的机器人', mindmaps: ['支付模块'], at: '2026-11-20T11:00:00Z' }), from: desktop },
+    made(macbook, { origin: 'local', mindmaps: ['登录模块'], at: '2026-11-10T08:00:00Z' }),
+    made(macbook, { origin: 'local', mindmaps: ['支付模块'], at: '2026-11-12T09:30:00Z' }),
+    made(desktop, { origin: 'local', mindmaps: ['登录模块'], at: '2026-11-15T10:00:00Z' }),
+    made(desktop, { origin: 'bot', device: 'Hub 上的机器人', mindmaps: ['支付模块'], at: '2026-11-20T11:00:00Z' }),
+    made(macbook, { origin: 'local', mindmaps: ['支付模块'], at: '2026-11-21T09:00:00Z', extraMessages: 3 }),
+    made(macbook, { origin: 'local', mindmaps: ['登录模块', '支付模块'], at: '2026-11-22T09:00:00Z', extraMessages: 40, paddingBytes: 900_000 }),
   ];
-  for (const { made, from } of earlier) {
-    const synced = await syncSession(story, from.token, made);
+  const firstPart = made(macbook, { id: 'session-continued', origin: 'local', mindmaps: ['登录模块'], at: '2026-11-23T09:00:00Z', seq: 1 });
+  const continued = made(macbook, { id: 'session-continued', origin: 'local', mindmaps: ['登录模块'], at: '2026-11-23T11:00:00Z', seq: 2, extraMessages: 6 });
+
+  // Nobody has switched the bot on for him yet: his local sessions sync all the same.
+  for (const one of [...earlier, firstPart]) {
+    const synced = await syncSession(story, one.from.token, one.made);
     assert.equal(synced.status, 200, '旧电脑把会话同步到 Hub：' + synced.text);
   }
+  const listedBefore = await listSessions(story, desktop.token);
+  assert.equal(listedBefore.status, 200, listedBefore.text);
+  assert.equal(idsOf(listedBefore).length, earlier.length + 1, '没有启用机器人，他的会话也列得出来');
+
   // The new computer only signs in: nothing is carried over from the old ones, and he agrees to nothing more than the sign-in.
+  await enableBot(story, { members: [member] });
   const fresh = await signedInComputer(story, member, 'synthetic-new-laptop', { scope: 'bot', consent: 'never' });
   const opened = await discover(story, fresh.token);
   assert.equal(opened.status, 200, '新电脑连上 Hub 就看到机器人：' + opened.text);
+  const framesBefore = host.calls().length;
+  const again = await syncSession(story, continued.from.token, continued.made);
+  assert.equal(again.status, 200, '接着做了以后又同步：' + again.text);
+  const all = [...earlier, continued].map((one) => one.made);
   const listed = await listSessions(story, fresh.token);
   assert.equal(listed.status, 200, listed.text);
-  assert.deepEqual([...idsOf(listed)].sort(), earlier.map(({ made }) => made.entry.sessionId).sort(), '新电脑列出他以前所有的会话：别的电脑上做的，一条不少');
-  for (const { made } of earlier) {
-    const read = await readSession(story, fresh.token, made.entry.sessionId);
+  assert.deepEqual([...idsOf(listed)].sort(), all.map((one) => one.entry.sessionId).sort(), '新电脑列出他以前所有的会话：别的电脑上做的，一条不少；接着做的那个只有一份，不是两份');
+  for (const one of all) {
+    const read = await readSession(story, fresh.token, one.entry.sessionId);
     assert.equal(read.status, 200, read.text);
-    assert.deepEqual(read.body.session, made.entry, '新电脑读到的，和同步上来的一模一样');
-    assert.deepEqual(unseal(key, read.body.session.ciphertextEnvelope), made.plain, '解密以后，这个会话的每一句话都在');
+    assert.deepEqual(read.body.session, one.entry, '新电脑读到的，和同步上来的最新一份一模一样：' + one.entry.sessionId);
+    assert.deepEqual(unseal(key, read.body.session.ciphertextEnvelope), one.plain, '解密以后，这个会话的每一句话都在：' + one.entry.sessionId);
   }
+  assert.equal(host.calls().length, framesBefore, '同步和读取，都没有转给机器人宿主（宿主是调用大模型的地方）');
 });
 
-// The other half of S18-2, more sessions than one answer can hold: the list returns at most 200 at a time, newest first, and can be narrowed by time. He synced 230 sessions from the old computer. On the new computer's first sign-in,
+// The other half of S18-2, more sessions than one answer can hold: the list returns at most 200 at a time, newest first, and can be narrowed by time. On the new computer's first sign-in,
 // every session the list can reach must be reachable: none missing, and each session's record complete. How the new computer reaches the rest (here, when one answer is full, it asks again from the earliest time it already has)
 // is the client's. The page only says he sees every earlier session.
-test('S18-2 新电脑第一次登录，连上 Hub 就看到机器人和以前所有的会话：以前的会话比一次回答装得下的还多（列表一次最多 200 个），新电脑仍然够得到每一个，一个不少，每个会话的记录完整', SLOW, async (t) => {
+//
+// S18-5 There are many sessions.
+// Target: they can be found by time and by mind map.
+// Today (does not hold): there is no session list and no search. The window shows only the current session.
+// Sessions on the Hub are encrypted. The Hub cannot see the words inside, or the mind map's name. When a computer syncs a session it writes the time beside it, and a mark for the mind map (a string computed from the mind map's name with his key;
+// the same mind map is always the same string). To find one, the computer computes the mark the same way and asks the Hub. In the test below there are more than a hundred sessions, one a day, and several used the same mind map.
+
+/** One session a day from 2026-01-01 at noon (UTC), a few more than one answer of the list holds. */
+const MANY = 205;
+const dayOf = (index: number): Date => new Date(Date.UTC(2026, 0, 1 + index, 12));
+/** The days whose session was made on one mind map, and on another. */
+const ON = { login: [3, 57, 101], pay: [8, 57] };
+/** The first moment of a day, and the last moment of a day, as the time filters of the list take them. */
+const startOf = (date: Date): string => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())).toISOString();
+const endOf = (date: Date): string => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 23, 59, 59, 999)).toISOString();
+
+test('S18-2、S18-5 会话比列表一次回答的（最多 200 个）还多：新电脑仍然够得到每一个，记录完整；按时间、按脑图都只找得到要的那几个，别人同一时间、同一张脑图的会话不在其中', SLOW, async (t) => {
   const { story } = await openBotHub(t, { postgres });
   const member = await story.member(A);
-  await enableBot(story, { members: [member] });
+  const other = await story.member(B);
+  await enableBot(story, { members: [member, other] });
   const key = memberKey(member.user.id);
+  const tag = (name: string): string => blindTagOf(key, name);
   const macbook = await issuedComputer(story, member, 'synthetic-old-macbook');
   const desktop = await issuedComputer(story, member, 'synthetic-old-desktop');
   await needDoor(story, macbook.token, 'sessions');
-  const MANY = 230;
-  const earlier: Array<ReturnType<typeof makeSession>> = [];
+
+  // The other member and the administrator each have a session of the very same time and with the very same tag as one of his; the Hub must not mix them up.
+  const others = [
+    { who: '乙', owner: other, token: (await signedInComputer(story, other, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' })).token },
+    { who: '管理员', owner: story.admin, token: story.admin.token },
+  ].map((person) => ({
+    ...person,
+    made: makeSession(memberKey(person.owner.user.id), person.owner, { origin: 'local', device: 'synthetic-macbook', tags: [tag('登录模块')], at: dayOf(57).toISOString() }),
+  }));
+  for (const person of others) assert.equal((await syncSession(story, person.token, person.made)).status, 200);
+  const his: Array<ReturnType<typeof makeSession>> = [];
   for (let index = 0; index < MANY; index++) {
-    // One a minute from 2026-03-01 08:00 (UTC): no two of them share a time.
-    const at = new Date(Date.UTC(2026, 2, 1, 8, index)).toISOString();
     const from = index % 2 === 0 ? macbook : desktop;
-    const made = makeSession(key, member, { origin: index % 5 === 0 ? 'bot' : 'local', device: from.name, mindmaps: [index % 2 === 0 ? '登录模块' : '支付模块'], at });
+    const mindmaps = [...(ON.login.includes(index) ? ['登录模块'] : []), ...(ON.pay.includes(index) ? ['支付模块'] : [])];
+    const made = makeSession(key, member, { origin: index % 4 === 0 ? 'bot' : 'local', device: from.name, mindmaps, at: dayOf(index).toISOString() });
     const synced = await syncSession(story, from.token, made);
     assert.equal(synced.status, 200, '旧电脑把第 ' + (index + 1) + ' 个会话同步到 Hub：' + synced.text);
-    earlier.push(made);
+    his.push(made);
   }
+
   // The new computer only signs in: nothing is carried over from the old ones.
   const fresh = await signedInComputer(story, member, 'synthetic-new-laptop', { scope: 'bot', consent: 'never' });
   assert.equal((await discover(story, fresh.token)).status, 200, '新电脑连上 Hub 就看到机器人');
   const reached = await listEverySession(story, fresh.token);
   const ids = reached.entries.map((entry) => entry.sessionId).sort();
-  t.diagnostic('同步了 ' + MANY + ' 个会话；列表第一次回答 ' + idsOf(reached.first).length + ' 个，一共问了 ' + reached.answers + ' 次，拿到 ' + ids.length + ' 个');
-  assert.deepEqual(
-    ids.filter((id) => !earlier.some((made) => made.entry.sessionId === id)),
-    [],
-    '列出了不是他的会话',
-  );
-  assert.deepEqual(
-    earlier.map((made) => made.entry.sessionId).filter((id) => !ids.includes(id)).sort(),
-    [],
-    '他同步了 ' + MANY + ' 个会话，新电脑一次回答拿到 ' + idsOf(reached.first).length + ' 个，再要了 ' + (reached.answers - 1) + ' 次，共拿到 ' + ids.length + ' 个：这些会话新电脑够不到',
-  );
-  for (const made of earlier) {
-    const got = reached.entries.find((entry) => entry.sessionId === made.entry.sessionId);
-    assert.deepEqual(got, made.entry, '新电脑拿到的，和同步上来的一模一样：' + made.entry.sessionId);
-    assert.deepEqual(unseal(key, got!.ciphertextEnvelope), made.plain, '解密以后，这个会话的每一句话都在：' + made.entry.sessionId);
+  const got = '列表第一次回答 ' + idsOf(reached.first).length + ' 个，一共问了 ' + reached.answers + ' 次，拿到 ' + ids.length + ' 个';
+  t.diagnostic('同步了 ' + MANY + ' 个会话；' + got);
+  assert.equal(idsOf(reached.first).length, 200, '起点：一次回答装不下他的会话：' + got);
+  assert.deepEqual(ids.filter((id) => !his.some((made) => made.entry.sessionId === id)), [], '列出了不是他的会话');
+  assert.deepEqual(his.map((made) => made.entry.sessionId).filter((id) => !ids.includes(id)).sort(), [], '他同步了 ' + MANY + ' 个会话，' + got + '：这些会话新电脑够不到');
+  for (const made of his) {
+    const entry = reached.entries.find((candidate) => candidate.sessionId === made.entry.sessionId);
+    assert.deepEqual(entry, made.entry, '新电脑拿到的，和同步上来的一模一样：' + made.entry.sessionId);
+    assert.deepEqual(unseal(key, entry!.ciphertextEnvelope), made.plain, '解密以后，这个会话的每一句话都在：' + made.entry.sessionId);
+  }
+
+  // By time and by mind map: exactly the sessions asked for, whoever else has one there.
+  const idsAt = (...indexes: number[]): string[] => indexes.map((index) => his[index]!.entry.sessionId).sort();
+  for (const [what, filters, expected] of [
+    ['按时间找：这五天里的五个会话在，这五天之外的都不在', { from: startOf(dayOf(10)), to: endOf(dayOf(14)) }, idsAt(10, 11, 12, 13, 14)],
+    ['只写从哪天起：这一天以后的十个会话，更早的都不在', { from: startOf(dayOf(MANY - 10)) }, idsAt(...Array.from({ length: 10 }, (_, index) => MANY - 10 + index))],
+    ['只写到哪天止：这一天以前的三个会话，更晚的都不在', { to: endOf(dayOf(2)) }, idsAt(0, 1, 2)],
+    ['这段时间里没有会话，就什么也不列', { from: '2025-01-01T00:00:00.000Z', to: '2025-01-31T23:59:59.999Z' }, []],
+    ['做过“登录模块”的三个会话在，别的都不在', { mindmap_tag: tag('登录模块') }, idsAt(...ON.login)],
+    ['做过“支付模块”的两个会话在，别的都不在', { mindmap_tag: tag('支付模块') }, idsAt(...ON.pay)],
+    ['这张脑图，又在这段时间里：只剩一个', { mindmap_tag: tag('登录模块'), from: startOf(dayOf(50)), to: endOf(dayOf(60)) }, idsAt(57)],
+    ['没做过的脑图，就什么也不列', { mindmap_tag: tag('从没做过的脑图') }, []],
+  ] as Array<[string, Record<string, string>, string[]]>) {
+    const found = await listSessions(story, fresh.token, filters);
+    assert.equal(found.status, 200, what + '：' + found.text);
+    assert.deepEqual([...idsOf(found)].sort(), expected, what);
+  }
+  for (const person of others) {
+    const found = await listSessions(story, person.token, { mindmap_tag: tag('登录模块'), from: startOf(dayOf(57)), to: endOf(dayOf(57)) });
+    assert.equal(found.status, 200, found.text);
+    assert.deepEqual(idsOf(found), [person.made.entry.sessionId], person.who + ' 找到的只有他自己的那一个');
   }
 });
 
@@ -240,10 +301,13 @@ test('S18-2 新电脑第一次登录，连上 Hub 就看到机器人以前所有
 // workspace and a credential for calling the Hub as him (the compile workflow is on the Hub, not on his computer). Progress, the result and delivered files can be read and downloaded from this computer. The same words
 // said from a MacBook and from this computer become the same work for the host. What the Hub side cannot write: a real Windows 10 computer (there is no operating-system difference here; both computers are only a token),
 // and the host actually compiling once (the host is a Circle process; the host here is a stand-in and does not call a model).
-test('S18-3 Windows 10 上通过机器人编译，不需要他电脑上有编译包：这台电脑只有登录得到的令牌，Hub 把活转给 Hub 这台机器上的宿主，宿主拿到他本人的身份、他自己的工作区，和一个替他调用 Hub 的凭据', SLOW, async (t) => {
+// A file he sent the bot with a request on the MacBook (a mind map, for example) can also be read from Windows: it is in his own space on the Hub, not on one computer, and nobody else can download it.
+test('S18-3 Windows 10 上通过机器人编译，不需要他电脑上有编译包：活转给 Hub 这台机器上的宿主，带着他的身份、工作区和凭据；进度、结果和文件这台电脑都读得到，别的用户和管理员下载不到', SLOW, async (t) => {
   const { story, host } = await openSessionHub(t, { postgres, packs: ['source-read'] });
   const member = await story.member(A, ['source-read']);
-  await enableBot(story, { members: [member] });
+  const other = await story.member(B);
+  await enableBot(story, { members: [member, other] });
+  const macbook = await signedInComputer(story, member, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' });
   const windows = await signedInComputer(story, member, 'synthetic-windows-10', { scope: 'bot', consent: 'tick-if-asked' });
   const conversation = await conversationOn(story, windows.token);
   const asked = await send(story, windows.token, conversation, '帮我用 192.0.2.40 那套环境编译这张脑图');
@@ -257,65 +321,25 @@ test('S18-3 Windows 10 上通过机器人编译，不需要他电脑上有编译
   const hisOwn = await workflowsOf(story, member.token);
   assert.ok(hisOwn.includes('source-read'), '分配给他的工作流，他自己看得到');
   assert.deepEqual(await workflowsOf(story, credential), hisOwn, '宿主用这个凭据看到的工作流，和他本人看到的一样：编译用的包在 Hub 上，不用在他的电脑上');
-});
 
-test('S18-3 Windows 10 上通过机器人编译，不需要他电脑上有编译包：机器人的进度、结果和交付的文件，这台电脑读得到、下载得到', SLOW, async (t) => {
-  const { story, host } = await openSessionHub(t, { postgres });
-  const member = await story.member(A);
-  await enableBot(story, { members: [member] });
-  const windows = await signedInComputer(story, member, 'synthetic-windows-10', { scope: 'bot', consent: 'tick-if-asked' });
-  const conversation = await conversationOn(story, windows.token);
-  assert.equal((await send(story, windows.token, conversation, '帮我编译这张脑图')).status, 200);
   host.say(member.user.id, '进度：脑图读完了，开始编译', 'notice');
   host.say(member.user.id, '结果：12 条用例已编译', 'assistant');
   const cases = Buffer.from('synthetic compiled cases, twelve of them');
   const delivered = await host.deliverFile(member.user.id, cases, 'cases.xlsx');
   const read = await history(story, windows.token, conversation, 0);
   assert.equal(read.status, 200, read.text);
-  const lines = read.body.messages.map((message: { role: string; text: string }) => message.role + '：' + message.text);
-  assert.ok(lines.includes('notice：进度：脑图读完了，开始编译'), '读得到进度：' + lines.join(' | '));
-  assert.ok(lines.includes('assistant：结果：12 条用例已编译'), '读得到结果：' + lines.join(' | '));
-  const got = await getFile(story, windows.token, delivered.sha256);
-  assert.equal(got.status, 200, '下载得到机器人交付的文件：' + got.said);
-  assert.deepEqual(got.bytes, cases, '文件内容一字不差');
-});
+  const said = read.body.messages.map((message: { role: string; text: string }) => message.role + '：' + message.text);
+  assert.ok(said.includes('notice：进度：脑图读完了，开始编译'), '读得到进度：' + said.join(' | '));
+  assert.ok(said.includes('assistant：结果：12 条用例已编译'), '读得到结果：' + said.join(' | '));
+  const result = await getFile(story, windows.token, delivered.sha256);
+  assert.equal(result.status, 200, '下载得到机器人交付的文件：' + result.said);
+  assert.deepEqual(result.bytes, cases, '文件内容一字不差');
 
-test('S18-3 Windows 10 上通过机器人编译，和 MacBook 上一样，不需要他电脑上有编译包：同样的话从两台电脑说，Hub 转给宿主的活一样，两台电脑读回的会话一样', SLOW, async (t) => {
-  const { story, host } = await openSessionHub(t, { postgres, packs: ['source-read'] });
-  const member = await story.member(A, ['source-read']);
-  await enableBot(story, { members: [member] });
-  const macbook = await signedInComputer(story, member, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' });
-  const windows = await signedInComputer(story, member, 'synthetic-windows-10', { scope: 'bot', consent: 'tick-if-asked' });
-  const conversation = await conversationOn(story, macbook.token);
-  const words = '帮我用 192.0.2.40 那套环境编译这张脑图';
-  assert.equal((await send(story, macbook.token, conversation, words)).status, 200);
-  assert.equal((await send(story, windows.token, conversation, words)).status, 200);
-  // What differs between two calls is only what is new each time: the number of the request and the credential itself.
-  const alike = (frame: Handed) => ({ ...frame, op: { ...frame.op, request: null }, mcpDelegation: { given: typeof frame.mcpDelegation?.token === 'string' } });
-  const [fromMacbook, fromWindows] = host.handed('send').slice(-2).map(alike);
-  assert.deepEqual(fromWindows, fromMacbook, 'Hub 转给宿主的活，从哪台电脑说都一样');
-  assert.equal(fromWindows?.mcpDelegation.given, true, '这个版本的 Hub 没有给宿主一个替他调用 Hub 的凭据');
-  const readOnMacbook = await history(story, macbook.token, conversation, 0);
-  const readOnWindows = await history(story, windows.token, conversation, 0);
-  assert.equal(readOnWindows.status, 200, readOnWindows.text);
-  assert.deepEqual(readOnWindows.body.messages, readOnMacbook.body.messages, '两台电脑读回的是同一个会话');
-});
-
-// The other half of S18-3: a file he sent the bot with a request on the MacBook (a mind map, for example) can also be read from Windows. The file is in his own space on the Hub, not on one computer: it can be downloaded from any computer, byte for byte,
-// and nobody else can download it. Files the bot delivers are already asserted (S17-7 and the case above).
-test('S18-3 在 MacBook 上随请求发给机器人的文件，换到 Windows 上也下载得到，内容一字不差；别的成员和管理员下载不到', SLOW, async (t) => {
-  const { story } = await openSessionHub(t, { postgres });
-  const member = await story.member(A);
-  const other = await story.member(B);
-  await enableBot(story, { members: [member, other] });
-  const macbook = await signedInComputer(story, member, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' });
-  const windows = await signedInComputer(story, member, 'synthetic-windows-10', { scope: 'bot', consent: 'tick-if-asked' });
-  const conversation = await conversationOn(story, macbook.token);
   const bytes = Buffer.from('synthetic mind map the member handed to the bot on the MacBook');
   const put = await putFile(story, macbook.token, bytes);
   assert.equal(put.status, 200, put.answer.text);
-  const asked = await sendWithFiles(story, macbook.token, conversation, '帮我编译这张脑图', [{ sha256: put.sha256, size: bytes.length, name: 'login.xmind' }]);
-  assert.equal(asked.status, 200, asked.text);
+  const withFile = await sendWithFiles(story, macbook.token, conversation, '帮我编译这张脑图', [{ sha256: put.sha256, size: bytes.length, name: 'login.xmind' }]);
+  assert.equal(withFile.status, 200, withFile.text);
   const got = await getFile(story, windows.token, put.sha256);
   assert.equal(got.status, 200, 'Windows 上下载 MacBook 上随请求发给机器人的文件：' + got.said);
   assert.deepEqual(got.bytes, bytes, '内容一字不差');
@@ -330,158 +354,73 @@ test('S18-3 在 MacBook 上随请求发给机器人的文件，换到 Windows �
 // Target: he disconnects that computer on the Hub's web page. Sessions are unaffected and stay on the Hub.
 // Today (partial): a member cannot disconnect it himself. The page says an administrator disconnects it. Sessions live on the Hub and are unaffected.
 
-/** One member with two computers, a conversation with words in it and a file in his space; every later step starts from this. */
-async function twoComputersWithWork(story: StoryHub, host: BotHost) {
+test('S18-4 他的一台电脑不用了或丢了，管理员或他自己断开它：那台立刻用不了，别的电脑、机器人手里的凭据、会话、文件和上传过的东西都不受影响；别的用户断开不了他的电脑', SLOW, async (t) => {
+  const { story, host } = await openSessionHub(t, { postgres });
   const member = await story.member(A);
-  await enableBot(story, { members: [member] });
-  const { macbook, windows: lost } = await twoComputers(story, member);
+  const other = await story.member(B);
+  await enableBot(story, { members: [member, other] });
+  const { macbook, windows } = await twoComputers(story, member);
+  const old = await signedInComputer(story, member, 'synthetic-old-laptop', { scope: 'bot', consent: 'tick-if-asked' });
   const conversation = await conversationOn(story, macbook.token);
   assert.equal((await send(story, macbook.token, conversation, '断开之前说的话')).status, 200);
   const file = await putFile(story, macbook.token, Buffer.from('synthetic file kept in his space'));
   assert.equal(file.status, 200, file.answer.text);
   assert.ok(host.messagesOf(member.user.id).length >= 2);
-  return { member, macbook, lost, conversation, sha256: file.sha256 };
-}
+  const web = await story.console(member);
+  const rowsOf = (html: string, computer: Computer): number => tableRows(html).filter((row) => row.includes(computer.name)).length;
+  const listed = (await myClients(web)).html;
+  for (const computer of [macbook, windows, old]) assert.equal(rowsOf(listed, computer), 1, '“我的客户端”里每台电脑一行，写着它登录时报的名字：' + computer.name);
 
-/** What must hold after one of his computers is disconnected: it is out, the other is not, and the conversation and the file are still there. */
-async function expectDisconnected(story: StoryHub, host: BotHost, work: Awaited<ReturnType<typeof twoComputersWithWork>>): Promise<void> {
-  const { macbook, lost, conversation, sha256 } = work;
-  assert.equal((await discover(story, lost.token)).status, 401, '断开的那台电脑用机器人，得到 401');
-  assert.equal(await mcpAccepts(story, lost.token), false, '断开的那台电脑调用 Hub 的工具，也不再被接受');
-  assert.equal((await discover(story, macbook.token)).status, 200, '别的电脑不受影响');
-  assert.equal(await mcpAccepts(story, macbook.token), true);
-  const kept = await history(story, macbook.token, conversation, 0);
-  assert.equal(kept.status, 200, kept.text);
-  assert.ok(kept.body.messages.some((message: { text: string }) => message.text === '断开之前说的话'), '会话还在 Hub 上：' + kept.text);
-  assert.equal(host.messagesOf(work.member.user.id).length, kept.body.messages.length);
-  const file = await getFile(story, macbook.token, sha256);
-  assert.equal(file.status, 200, '他空间里的文件还在');
-}
+  /** What a computer leaves behind before it goes: something it uploaded, and the credential the bot was given with a call of its own. */
+  const leaves = async (computer: Computer) => {
+    const reference = await (await story.mcp({ token: computer.token })).upload(new TextEncoder().encode('{"synthetic":"uploaded from ' + computer.name + '"}'), 'before.json');
+    assert.equal((await discover(story, computer.token)).status, 200, computer.name + ' 断开之前用得了机器人');
+    assert.equal(await mcpAccepts(story, computer.token), true, computer.name + ' 断开之前用得了工具');
+    const credential = host.handed('discover').at(-1)?.mcpDelegation?.token;
+    assert.ok(credential, '起点：这台电脑的调用给了宿主一个替他调用 Hub 的凭据');
+    return { reference, credential };
+  };
+  /** What must hold after it is disconnected: it is out, the rest of what is his is not. */
+  const expectDisconnected = async (gone: Computer, left: Awaited<ReturnType<typeof leaves>>) => {
+    assert.equal((await discover(story, gone.token)).status, 401, '断开的那台电脑用机器人，得到 401');
+    assert.equal(await mcpAccepts(story, gone.token), false, '断开的那台电脑调用 Hub 的工具，也不再被接受');
+    assert.equal(await mcpAccepts(story, left.credential), true, '机器人用的凭据照常能用，不依赖他那台电脑的登录');
+    assert.equal((await discover(story, macbook.token)).status, 200, '别的电脑不受影响');
+    assert.equal(await mcpAccepts(story, macbook.token), true);
+    const kept = await history(story, macbook.token, conversation, 0);
+    assert.equal(kept.status, 200, kept.text);
+    assert.ok(textsOf(kept).includes('断开之前说的话'), '会话还在 Hub 上：' + kept.text);
+    assert.equal(host.messagesOf(member.user.id).length, kept.body.messages.length);
+    assert.equal((await getFile(story, macbook.token, file.sha256)).status, 200, '他空间里的文件还在');
+    const uploaded = await (await story.mcp({ token: macbook.token })).call('get_nodes', { reference: left.reference });
+    assert.equal(uploaded.isError, false, JSON.stringify(uploaded.out.errors));
+    assert.equal(uploaded.out.content?.readable, true, '那台电脑上传过的东西，他在别的电脑上还读得到');
+    const page = (await myClients(web)).html;
+    assert.equal(rowsOf(page, gone), 0, '断开的那台不再列在“我的客户端”里');
+    assert.equal(rowsOf(page, macbook), 1, '别的电脑还在“我的客户端”里');
+  };
 
-test('S18-4 一台电脑不用了：它的登录被断开（管理员用 circle-hub token revoke）以后，那台电脑的令牌立刻失效，别的电脑不受影响，会话和文件都还在（今天已有）', SLOW, async (t) => {
-  const { story, host } = await openBotHub(t, { postgres });
-  const work = await twoComputersWithWork(story, host);
-  const revoked = await story.circleHub(['token', 'revoke', await tokenIdOf(story, work.member, work.lost)]);
-  assert.equal(revoked.code, 0, revoked.text);
-  await expectDisconnected(story, host, work);
-});
-
-test('S18-4 一台电脑丢了：他自己在 Hub 网页的设置页「我的客户端」上断开它，那台电脑立刻用不了，别的电脑不受影响，会话和文件都还在', SLOW, async (t) => {
-  const { story, host } = await openBotHub(t, { postgres });
-  const work = await twoComputersWithWork(story, host);
-  const web = await story.console(work.member);
+  // Another member sends what the button on his page sends.
   const mine = await myClients(web);
-  const control = disconnectControl(mine.html, work.lost.name, await tokenIdOf(story, work.member, work.lost));
-  assert.ok(control, '成员自己的「我的客户端」里，每台电脑要有「断开」按钮：今天每一行写的是「由管理员断开」。页面上写的是：' + mine.text.slice(mine.text.indexOf('我的客户端'), mine.text.indexOf('我的客户端') + 400));
-  const done = await submit(web, control, {});
-  assert.ok([200, 303].includes(done.status), '断开的请求要成功，实际 ' + done.status);
-  await expectDisconnected(story, host, work);
-});
-
-test('S18-4 他只能断开自己的电脑：别的成员拿甲页面上的断开按钮的内容提交，被拒绝，甲的电脑不受影响', SLOW, async (t) => {
-  const { story, host } = await openBotHub(t, { postgres });
-  const work = await twoComputersWithWork(story, host);
-  const other = await story.member(B);
-  const control = disconnectControl((await myClients(await story.console(work.member))).html, work.lost.name, await tokenIdOf(story, work.member, work.lost));
-  assert.ok(control, '先要有这个按钮：成员自己的「我的客户端」里，每台电脑要有「断开」按钮');
+  const control = disconnectControl(mine.html, windows.name, await tokenIdOf(story, member, windows));
+  assert.ok(control, '成员自己的“我的客户端”里，每台电脑要有“断开”按钮。页面上写的是：' + mine.text.slice(mine.text.indexOf('我的客户端'), mine.text.indexOf('我的客户端') + 400));
   const otherWeb = await story.console(other);
   const csrf = formsOf((await myClients(otherWeb)).html).find((form) => form.action === '/console/logout')?.fields.csrf ?? '';
   await submit(otherWeb, control, { csrf });
-  assert.equal((await discover(story, work.lost.token)).status, 200, '乙提交了甲的断开按钮以后，甲的电脑没有被断开');
-  assert.equal(await mcpAccepts(story, work.lost.token), true);
-});
+  assert.equal((await discover(story, windows.token)).status, 200, '乙提交了甲的断开按钮以后，甲的电脑没有被断开');
+  assert.equal(await mcpAccepts(story, windows.token), true);
 
-// ------------------------------------------------------------------------------------------------------------------ S18-5
+  const leftByOld = await leaves(old);
+  const revoked = await story.circleHub(['token', 'revoke', await tokenIdOf(story, member, old)]);
+  assert.equal(revoked.code, 0, revoked.text);
+  await expectDisconnected(old, leftByOld);
+  assert.equal((await discover(story, windows.token)).status, 200, '管理员断开的只是那一台');
 
-// S18-5 There are many sessions.
-// Target: they can be found by time and by mind map.
-// Today (does not hold): there is no session list and no search. The window shows only the current session.
-// Sessions on the Hub are encrypted. The Hub cannot see the words inside, or the mind map's name. When a computer syncs a session it writes the time beside it, and a mark for the mind map (a string computed from the mind map's name with his key;
-// the same mind map is always the same string). To find one, the computer computes the mark the same way and asks the Hub. In the test below there are more than a hundred sessions, one a day, and several used the same mind map.
-
-/** A member with a computer and 120 sessions, one a day from 2026-06-01 at noon (UTC); the 4th, 58th and 102nd were made on one mind map, the 9th and 58th on another. */
-async function manySessions(story: StoryHub, member: TestUser) {
-  const key = memberKey(member.user.id);
-  const computer = await signedInComputer(story, member, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' });
-  await needDoor(story, computer.token, 'sessions');
-  const login = [3, 57, 101];
-  const pay = [8, 57];
-  const day = (index: number): Date => new Date(Date.UTC(2026, 5, 1 + index, 12));
-  const made: Array<ReturnType<typeof makeSession>> = [];
-  for (let index = 0; index < 120; index++) {
-    const mindmaps = [...(login.includes(index) ? ['登录模块'] : []), ...(pay.includes(index) ? ['支付模块'] : [])];
-    made.push(makeSession(key, member, { origin: index % 4 === 0 ? 'bot' : 'local', device: computer.name, mindmaps, at: day(index).toISOString() }));
-  }
-  for (const one of made) {
-    const synced = await syncSession(story, computer.token, one);
-    assert.equal(synced.status, 200, synced.text);
-  }
-  const idsAt = (...indexes: number[]): string[] => indexes.map((index) => made[index]!.entry.sessionId).sort();
-  return { key, computer, made, day, idsAt };
-}
-
-/** The first moment of a day, and the last moment of a day, as the time filters of the list take them. */
-const startOf = (date: Date): string => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())).toISOString();
-const endOf = (date: Date): string => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 23, 59, 59, 999)).toISOString();
-
-test('S18-5 会话很多时，他能按时间找到要的那一个：只列出这段时间里的会话，这段时间之外的不在其中', SLOW, async (t) => {
-  const { story } = await openBotHub(t, { postgres });
-  const member = await story.member(A);
-  const many = await manySessions(story, member);
-  const window = await listSessions(story, many.computer.token, { from: startOf(many.day(10)), to: endOf(many.day(14)) });
-  assert.equal(window.status, 200, window.text);
-  assert.deepEqual([...idsOf(window)].sort(), many.idsAt(10, 11, 12, 13, 14), '这五天里的五个会话在，这五天之外的一百一十五个都不在');
-  const from = await listSessions(story, many.computer.token, { from: startOf(many.day(110)) });
-  assert.deepEqual([...idsOf(from)].sort(), many.idsAt(...Array.from({ length: 10 }, (_, index) => 110 + index)), '只写从哪天起：这一天以后的十个会话，更早的都不在');
-  const until = await listSessions(story, many.computer.token, { to: endOf(many.day(2)) });
-  assert.deepEqual([...idsOf(until)].sort(), many.idsAt(0, 1, 2), '只写到哪天止：这一天以前的三个会话，更晚的都不在');
-  const nothing = await listSessions(story, many.computer.token, { from: '2026-01-01T00:00:00.000Z', to: '2026-01-31T23:59:59.999Z' });
-  assert.equal(nothing.status, 200, nothing.text);
-  assert.deepEqual(idsOf(nothing), [], '这段时间里没有会话，就什么也不列');
-});
-
-test('S18-5 会话很多时，他能按时间和脑图找到要的那一个：按脑图找，只列出做过这张脑图的会话；时间和脑图一起用，只剩两个条件都满足的', SLOW, async (t) => {
-  const { story } = await openBotHub(t, { postgres });
-  const member = await story.member(A);
-  const many = await manySessions(story, member);
-  const tag = (name: string): string => blindTagOf(many.key, name);
-  const login = await listSessions(story, many.computer.token, { mindmap_tag: tag('登录模块') });
-  assert.equal(login.status, 200, login.text);
-  assert.deepEqual([...idsOf(login)].sort(), many.idsAt(3, 57, 101), '做过「登录模块」的三个会话在，别的都不在');
-  const pay = await listSessions(story, many.computer.token, { mindmap_tag: tag('支付模块') });
-  assert.deepEqual([...idsOf(pay)].sort(), many.idsAt(8, 57), '做过「支付模块」的两个会话在，别的都不在');
-  const both = await listSessions(story, many.computer.token, { mindmap_tag: tag('登录模块'), from: startOf(many.day(50)), to: endOf(many.day(60)) });
-  assert.deepEqual(idsOf(both), many.idsAt(57), '这张脑图，又在这段时间里：只剩一个');
-  const never = await listSessions(story, many.computer.token, { mindmap_tag: tag('从没做过的脑图') });
-  assert.equal(never.status, 200, never.text);
-  assert.deepEqual(idsOf(never), [], '没做过的脑图，就什么也不列');
-});
-
-test('S18-5 他找到的只会是他自己的会话：别的成员和管理员有同一时间、同一张脑图的会话，也不会出现在他的结果里', SLOW, async (t) => {
-  const { story } = await openBotHub(t, { postgres });
-  const a = await story.member(A);
-  const b = await story.member(B);
-  const keyOf = (user: TestUser) => memberKey(user.user.id);
-  const sameTag = blindTagOf(keyOf(a), '登录模块');
-  const onTheSameDay = '2026-10-15T09:00:00Z';
-  const people = [
-    { who: '甲', token: (await signedInComputer(story, a, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' })).token, owner: a },
-    { who: '乙', token: (await signedInComputer(story, b, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' })).token, owner: b },
-    { who: '管理员', token: story.admin.token, owner: story.admin },
-  ];
-  await needDoor(story, people[0]!.token, 'sessions');
-  const mine = new Map<string, string>();
-  for (const person of people) {
-    // Every one of them has a session of the very same time and with the very same tag; the Hub must not mix them up.
-    const made = makeSession(keyOf(person.owner), person.owner, { origin: 'local', device: 'synthetic-macbook', tags: [sameTag], at: onTheSameDay });
-    assert.equal((await syncSession(story, person.token, made)).status, 200);
-    mine.set(person.who, made.entry.sessionId);
-  }
-  for (const person of people) {
-    const found = await listSessions(story, person.token, { mindmap_tag: sameTag, from: '2026-10-15T00:00:00.000Z', to: '2026-10-15T23:59:59.999Z' });
-    assert.equal(found.status, 200, found.text);
-    assert.deepEqual(idsOf(found), [mine.get(person.who)], person.who + ' 找到的只有他自己的那一个');
-  }
+  const leftByWindows = await leaves(windows);
+  const done = await submit(web, control, {});
+  assert.ok([200, 303].includes(done.status), '断开的请求要成功，实际 ' + done.status);
+  await expectDisconnected(windows, leftByWindows);
+  assert.equal((await send(story, macbook.token, conversation, '我回来了')).status, 200, '他在另一台电脑上照常和机器人说话');
 });
 
 // ------------------------------------------------------------------------------------------------------------------ S18-6
@@ -490,45 +429,60 @@ test('S18-5 他找到的只会是他自己的会话：别的成员和管理员�
 // Target: by default only he can see it, and an administrator cannot either. He can share it with a colleague.
 // Today (does not hold): today only the person himself can see a bot session. An administrator has no way to open it, and it cannot be shared.
 
-test('S18-6 成员的机器人会话，管理员读不到：管理员用自己的令牌按成员的会话编号读、发、停，都得到不存在；会话和文件都没有被动过（今天已有）', SLOW, async (t) => {
+test('S18-6 用户的机器人会话，别的用户和管理员都进不去：用各自的令牌按他的会话编号读、发、停，都得到不存在；会话和文件都没有被动过（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
   const member = await story.member(A);
-  await enableBot(story, { members: [member] });
+  const other = await story.member(B);
+  await enableBot(story, { members: [member, other] });
   const conversation = await conversationOn(story, member.token);
   assert.equal((await send(story, member.token, conversation, '只有他自己知道的话')).status, 200);
   const file = await putFile(story, member.token, Buffer.from('synthetic file only he may read'));
   const before = JSON.stringify(host.messagesOf(member.user.id));
-  for (const attempt of [
-    await history(story, story.admin.token, conversation, 0),
-    await send(story, story.admin.token, conversation, '管理员想说的话'),
-    await stop(story, story.admin.token, conversation),
-  ]) {
-    assert.equal(attempt.status, 404, attempt.text);
-    assert.equal(attempt.body?.code, 'BOT_NOT_FOUND');
+  for (const [who, person] of [['管理员', story.admin], ['别的成员', other]] as const) {
+    for (const attempt of [
+      await history(story, person.token, conversation, 0),
+      await send(story, person.token, conversation, who + '想说的话'),
+      await stop(story, person.token, conversation),
+    ]) {
+      assert.equal(attempt.status, 404, who + '：' + attempt.text);
+      assert.equal(attempt.body?.code, 'BOT_NOT_FOUND', who);
+    }
+    assert.equal((await getFile(story, person.token, file.sha256)).status, 404, who + '也下载不到他的文件');
+    assert.ok(!JSON.stringify(host.messagesOf(person.user.id)).includes('只有他自己知道的话'), '他的话没有进' + who + '的会话');
+    const aimed = host.calls().filter((frame) => frame.op.conversation === conversation && frame.owner === person.user.id);
+    assert.equal(aimed.length, 3, who + '冲着成员的会话编号来了三次（读、发、停），Hub 转给宿主的是' + who + '自己的身份');
   }
-  assert.equal((await getFile(story, story.admin.token, file.sha256)).status, 404, '管理员也下载不到他的文件');
   assert.equal(JSON.stringify(host.messagesOf(member.user.id)), before, '会话没有被动过');
-  const aimed = host.calls().filter((frame) => frame.op.conversation === conversation && frame.owner !== member.user.id);
-  assert.equal(aimed.length, 3, '管理员冲着成员的会话编号来了三次（读、发、停）');
-  assert.ok(aimed.every((frame) => frame.owner === story.admin.user.id), 'Hub 转给宿主的是管理员自己的身份，不是成员的：管理员借不到成员的会话');
+  const borrowed = host.calls().filter((frame) => frame.op.conversation === conversation && ![member, other, story.admin].some((person) => person.user.id === frame.owner));
+  assert.deepEqual(borrowed, [], '没有别的身份冲着他的会话来过');
+  assert.equal(host.calls().filter((frame) => frame.op.conversation === conversation && frame.owner === member.user.id).length, 1, '用成员的身份冲着这个会话来的，只有他自己说的那一句：谁也借不到他的会话');
 });
 
-test('S18-6 管理员的各个页面、各条命令的输出、Hub 的日志和记录里，都没有成员对机器人说过的话和机器人给他的回答（今天已有）', SLOW, async (t) => {
-  const { story } = await openBotHub(t, { postgres });
+test('S18-6 用户对机器人说过的话、机器人的回答和他发的文件的名字，别人看不到：管理员的页面、命令输出、Hub 的日志和记录、别的用户的页面里都没有', SLOW, async (t) => {
+  const { story, host } = await openBotHub(t, { postgres });
   const member = await story.member(A);
-  await enableBot(story, { members: [member] });
+  const other = await story.member(B);
+  await enableBot(story, { members: [member, other] });
   const conversation = await conversationOn(story, member.token);
   const phrase = 'synthetic-private-words-' + member.user.id.slice(-8);
-  assert.equal((await send(story, member.token, conversation, phrase)).status, 200);
+  const fileName = 'synthetic-private-' + randomUUID().slice(0, 8) + '.xlsx';
+  const bytes = Buffer.from('synthetic file of the member: ' + phrase);
+  const saved = await putFile(story, member.token, bytes);
+  assert.equal(saved.status, 200, saved.answer.text);
+  assert.equal((await sendWithFiles(story, member.token, conversation, phrase, [{ sha256: saved.sha256, size: bytes.length, name: fileName }])).status, 200);
   const admin = await story.console();
-  // The control: what the member reads of his own conversation has the words, and the scan must find them there.
-  const control = '【对照】成员自己读到的会话';
+  // The controls: what the member reads of his own conversation has the words, the host heard the words and the file name, and the scan must find them there.
+  const own = '【对照】成员自己读到的会话';
+  const heard = '【对照】Hub 转给机器人宿主的调用';
   const named = {
     '管理员看成员的页面': (await admin.get('/console/team/' + member.user.id)).body,
     '管理员看任务列表': (await admin.get('/console/runs')).body,
-    [control]: (await history(story, member.token, conversation, 0)).text,
+    [own]: (await history(story, member.token, conversation, 0)).text,
+    [heard]: JSON.stringify(host.frames),
   };
-  assert.deepEqual(await whereItAppears(story, phrase, { named }), [control], '成员说的话（和机器人回答里的同一句）只在他自己读到的会话里，不能出现在管理员能看到的任何地方');
+  const places = await everyPlace(story, { members: [other], named });
+  assert.deepEqual(placesWith(places, phrase), [own, heard], '成员说的话（和机器人回答里的同一句）只在他自己读到的会话和转给宿主的调用里，不能出现在别人能看到的任何地方');
+  assert.deepEqual(placesWith(places, fileName), [heard], '他发的文件的名字只在转给宿主的调用里');
 });
 
 // Sharing in S18-6: he can share the session of one compile with a colleague. What is shared is a record he chose (his computer arranges the words the colleague should see, hands them to the Hub, and names the colleague).
@@ -551,108 +505,15 @@ const WHAT_HE_SHARES = [
   { role: 'assistant', text: '编译完成：12 条用例，其中 2 条要人工看' },
 ] as const;
 
-test('S18-6 他把某一次编译的会话分享给同事，同事看得到：同事读得到分享给他的这一个会话，他的别的会话同事读不到', SLOW, async (t) => {
-  const { story } = await openBotHub(t, { postgres });
-  const member = await story.member(A);
-  const colleague = await story.member(B);
-  const mine = await compileSessions(story, member);
-  await needDoor(story, mine.macbook.token, 'shares');
-  const shared = await shareSession(story, mine.macbook.token, {
-    shareId: 'share-compile-login', sourceSessionId: mine.compile.entry.sessionId, audience: 'user', recipient: colleague.user.id,
-    title: '登录模块的编译会话', mindmapId: '登录模块', messages: [...WHAT_HE_SHARES],
-  });
-  assert.equal(shared.status, 200, shared.text);
-  assert.deepEqual(shareIdsOf(await listShares(story, colleague.token)), ['share-compile-login'], '同事的分享列表里有这一个');
-  const read = await readShare(story, colleague.token, 'share-compile-login');
-  assert.equal(read.status, 200, read.text);
-  assert.deepEqual(read.body.share.messages, WHAT_HE_SHARES, '同事读到的，就是他分享的这些话');
-  assert.equal(read.body.share.title, '登录模块的编译会话');
-  assert.deepEqual(idsOf(await listSessions(story, colleague.token)), [], '分享只给了这一个会话：同事自己的会话列表里没有他的会话');
-  for (const made of [mine.compile, mine.other]) {
-    assert.equal((await readSession(story, colleague.token, made.entry.sessionId)).status, 404, '同事读不到他的会话原件：' + made.entry.sessionId);
-  }
-});
-
-test('S18-6 没分享的同事和管理员仍然看不到分享的会话：从分享列表、按编号读、会话原件，哪个入口都没有', SLOW, async (t) => {
+test('S18-6 他把某一次编译的会话分享给同事：同事只读得到分享的这些话，改不了也收不回；没分享的同事和管理员哪个入口都看不到；不能冒名分享，也不能分享给不存在的人；他收回以后同事也看不到', SLOW, async (t) => {
   const { story } = await openBotHub(t, { postgres });
   const member = await story.member(A);
   const colleague = await story.member(B);
   const stranger = await story.member(C);
   const mine = await compileSessions(story, member);
   await needDoor(story, mine.macbook.token, 'shares');
-  const shared = await shareSession(story, mine.macbook.token, {
-    shareId: 'share-compile-login', sourceSessionId: mine.compile.entry.sessionId, audience: 'user', recipient: colleague.user.id,
-    title: '登录模块的编译会话', messages: [...WHAT_HE_SHARES],
-  });
-  assert.equal(shared.status, 200, shared.text);
-  assert.equal((await readShare(story, colleague.token, 'share-compile-login')).status, 200, '起点：点名的同事读得到');
-  for (const [who, token] of [['没分享的同事', stranger.token], ['管理员', story.admin.token]] as const) {
-    assert.deepEqual(shareIdsOf(await listShares(story, token)), [], who + '的分享列表里没有这一个');
-    const read = await readShare(story, token, 'share-compile-login');
-    assert.equal(read.status, 404, who + '按编号读分享：' + read.text);
-    assert.deepEqual(idsOf(await listSessions(story, token)), [], who + '的会话列表里没有他的会话');
-    for (const made of [mine.compile, mine.other]) {
-      assert.equal((await readSession(story, token, made.entry.sessionId)).status, 404, who + '读不到会话原件 ' + made.entry.sessionId);
-    }
-  }
-  // The pages, the output of the commands, the log and the records the administrator reads (and the third member's pages) do not hold what he shared either.
-  const control = '【对照】同事读到的分享';
-  const named = { [control]: (await readShare(story, colleague.token, 'share-compile-login')).text };
-  assert.deepEqual(await whereItAppears(story, WHAT_HE_SHARES[1].text, { members: [stranger], named }), [control], '分享的话，只在点名的同事读到的分享里');
-});
 
-test('S18-6 他收回分享以后，同事也看不到：分享的会话读不到了，他自己的会话还在', SLOW, async (t) => {
-  const { story } = await openBotHub(t, { postgres });
-  const member = await story.member(A);
-  const colleague = await story.member(B);
-  const mine = await compileSessions(story, member);
-  await needDoor(story, mine.macbook.token, 'shares');
-  const shared = await shareSession(story, mine.macbook.token, {
-    shareId: 'share-compile-login', sourceSessionId: mine.compile.entry.sessionId, audience: 'user', recipient: colleague.user.id,
-    title: '登录模块的编译会话', messages: [...WHAT_HE_SHARES],
-  });
-  assert.equal(shared.status, 200, shared.text);
-  assert.equal((await readShare(story, colleague.token, 'share-compile-login')).status, 200, '起点：分享着的时候同事读得到');
-  const taken = await takeBackShare(story, mine.macbook.token, 'share-compile-login');
-  assert.equal(taken.status, 200, '他收回分享：' + taken.text);
-  assert.equal((await readShare(story, colleague.token, 'share-compile-login')).status, 404, '收回以后，同事按编号读不到了');
-  assert.deepEqual(shareIdsOf(await listShares(story, colleague.token)), [], '收回以后，同事的分享列表里没有了');
-  const own = await readSession(story, mine.macbook.token, mine.compile.entry.sessionId);
-  assert.equal(own.status, 200, '他自己的会话还在：' + own.text);
-  assert.deepEqual(own.body.session, mine.compile.entry);
-});
-
-test('S18-6 分享给同事看，同事改不了：同事想收回这个分享，或者用同一个编号覆盖它，都被拒绝，分享没有变', SLOW, async (t) => {
-  const { story } = await openBotHub(t, { postgres });
-  const member = await story.member(A);
-  const colleague = await story.member(B);
-  const mine = await compileSessions(story, member);
-  await needDoor(story, mine.macbook.token, 'shares');
-  const shared = await shareSession(story, mine.macbook.token, {
-    shareId: 'share-compile-login', sourceSessionId: mine.compile.entry.sessionId, audience: 'user', recipient: colleague.user.id,
-    title: '登录模块的编译会话', messages: [...WHAT_HE_SHARES],
-  });
-  assert.equal(shared.status, 200, shared.text);
-  const taken = await takeBackShare(story, colleague.token, 'share-compile-login');
-  assert.ok(taken.status >= 400 && taken.status < 500, '同事收回别人的分享，被拒绝：' + taken.status + ' ' + taken.text);
-  const replaced = await shareSession(story, colleague.token, {
-    shareId: 'share-compile-login', sourceSessionId: 'session-forged', audience: 'user', recipient: member.user.id,
-    title: '同事想改成的样子', messages: [{ role: 'assistant', text: '同事改过的话' }],
-  });
-  assert.ok(replaced.status >= 400 && replaced.status < 500, '同事用同一个编号覆盖，被拒绝：' + replaced.status + ' ' + replaced.text);
-  for (const [who, token] of [['他自己', mine.macbook.token], ['同事', colleague.token]] as const) {
-    const read = await readShare(story, token, 'share-compile-login');
-    assert.equal(read.status, 200, who + '还读得到：' + read.text);
-    assert.deepEqual(read.body.share.messages, WHAT_HE_SHARES, who + '读到的还是他分享的那些话');
-  }
-});
-
-test('S18-6 他不能冒别人的名义分享，也不能分享给不存在的人：被拒绝，别人名下没有多出分享', SLOW, async (t) => {
-  const { story } = await openBotHub(t, { postgres });
-  const member = await story.member(A);
-  const colleague = await story.member(B);
-  const mine = await compileSessions(story, member);
-  await needDoor(story, mine.macbook.token, 'shares');
+  // Two shares that must not come to be.
   const asSomeoneElse = await shareSession(story, mine.macbook.token, {
     shareId: 'share-in-his-name', owner: colleague.user.id, sourceSessionId: mine.compile.entry.sessionId, audience: 'user', recipient: member.user.id,
     title: '写上别人的名字', messages: [...WHAT_HE_SHARES],
@@ -666,9 +527,59 @@ test('S18-6 他不能冒别人的名义分享，也不能分享给不存在的�
   for (const [who, token] of [['同事', colleague.token], ['他自己', mine.macbook.token]] as const) {
     assert.deepEqual(shareIdsOf(await listShares(story, token)), [], who + '名下和手里都没有多出分享');
   }
+
+  // The colleague he names reads what he picked, and nothing else of his.
+  const shared = await shareSession(story, mine.macbook.token, {
+    shareId: 'share-compile-login', sourceSessionId: mine.compile.entry.sessionId, audience: 'user', recipient: colleague.user.id,
+    title: '登录模块的编译会话', mindmapId: '登录模块', messages: [...WHAT_HE_SHARES],
+  });
+  assert.equal(shared.status, 200, shared.text);
+  assert.deepEqual(shareIdsOf(await listShares(story, colleague.token)), ['share-compile-login'], '同事的分享列表里有这一个');
+  const read = await readShare(story, colleague.token, 'share-compile-login');
+  assert.equal(read.status, 200, read.text);
+  assert.deepEqual(read.body.share.messages, WHAT_HE_SHARES, '同事读到的，就是他分享的这些话');
+  assert.equal(read.body.share.title, '登录模块的编译会话');
+
+  // The colleague he did not name, and the administrator, have it at no door; the originals are open to none of the three.
+  for (const [who, token] of [['没分享的同事', stranger.token], ['管理员', story.admin.token]] as const) {
+    assert.deepEqual(shareIdsOf(await listShares(story, token)), [], who + '的分享列表里没有这一个');
+    const refused = await readShare(story, token, 'share-compile-login');
+    assert.equal(refused.status, 404, who + '按编号读分享：' + refused.text);
+  }
+  for (const [who, token] of [['同事', colleague.token], ['没分享的同事', stranger.token], ['管理员', story.admin.token]] as const) {
+    assert.deepEqual(idsOf(await listSessions(story, token)), [], who + '的会话列表里没有他的会话');
+    for (const made of [mine.compile, mine.other]) {
+      assert.equal((await readSession(story, token, made.entry.sessionId)).status, 404, who + '读不到他的会话原件：' + made.entry.sessionId);
+    }
+  }
+  // The pages, the output of the commands, the log and the records the administrator reads (and the third member's pages) do not hold what he shared either.
+  const control = '【对照】同事读到的分享';
+  assert.deepEqual(await whereItAppears(story, WHAT_HE_SHARES[1].text, { members: [stranger], named: { [control]: read.text } }), [control], '分享的话，只在点名的同事读到的分享里');
+
+  // The colleague can neither take it back nor write over it.
+  const takenByColleague = await takeBackShare(story, colleague.token, 'share-compile-login');
+  assert.ok(takenByColleague.status >= 400 && takenByColleague.status < 500, '同事收回别人的分享，被拒绝：' + takenByColleague.status + ' ' + takenByColleague.text);
+  const replaced = await shareSession(story, colleague.token, {
+    shareId: 'share-compile-login', sourceSessionId: 'session-forged', audience: 'user', recipient: member.user.id,
+    title: '同事想改成的样子', messages: [{ role: 'assistant', text: '同事改过的话' }],
+  });
+  assert.ok(replaced.status >= 400 && replaced.status < 500, '同事用同一个编号覆盖，被拒绝：' + replaced.status + ' ' + replaced.text);
+  for (const [who, token] of [['他自己', mine.macbook.token], ['同事', colleague.token]] as const) {
+    const still = await readShare(story, token, 'share-compile-login');
+    assert.equal(still.status, 200, who + '还读得到：' + still.text);
+    assert.deepEqual(still.body.share.messages, WHAT_HE_SHARES, who + '读到的还是他分享的那些话');
+  }
+
+  const taken = await takeBackShare(story, mine.macbook.token, 'share-compile-login');
+  assert.equal(taken.status, 200, '他收回分享：' + taken.text);
+  assert.equal((await readShare(story, colleague.token, 'share-compile-login')).status, 404, '收回以后，同事按编号读不到了');
+  assert.deepEqual(shareIdsOf(await listShares(story, colleague.token)), [], '收回以后，同事的分享列表里没有了');
+  const kept = await readSession(story, mine.macbook.token, mine.compile.entry.sessionId);
+  assert.equal(kept.status, 200, '他自己的会话还在：' + kept.text);
+  assert.deepEqual(kept.body.session, mine.compile.entry);
 });
 
-test('S18-6 默认只有他自己能看，管理员也看不到：别的成员和管理员用各自的令牌，从每个入口都读不到他还没分享的会话，写、删同一个编号也动不了它', SLOW, async (t) => {
+test('S18-6、S18-8 会话默认只有本人能看，本地 Circle 的也一样：别的用户和管理员从每个入口都读不到他还没分享的会话，写、删同一个编号也动不了它', SLOW, async (t) => {
   const { story, host } = await openSessionHub(t, { postgres });
   const member = await story.member(A);
   const other = await story.member(B);
@@ -680,12 +591,25 @@ test('S18-6 默认只有他自己能看，管理员也看不到：别的成员�
   const tag = mine.compile.entry.blindMindmapTags[0]!;
   const original = await readSession(story, mine.macbook.token, mine.compile.entry.sessionId);
   assert.equal(original.status, 200, original.text);
-  for (const [who, token, owner] of [['别的成员', other.token, other], ['管理员', story.admin.token, story.admin]] as const) {
-    assert.deepEqual(idsOf(await listSessions(story, token)), [], who + '的会话列表里没有他的会话');
+  // The other member and the administrator have a local session of their own.
+  const others = [
+    { who: '别的成员', owner: other, token: (await signedInComputer(story, other, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' })).token },
+    { who: '管理员', owner: story.admin, token: story.admin.token },
+  ].map((person) => ({
+    ...person,
+    own: makeSession(memberKey(person.owner.user.id), person.owner, { origin: 'local', device: 'synthetic-macbook', mindmaps: ['登录模块'], at: '2026-11-20T09:00:00Z', words: 'private-words-of-' + person.owner.user.id }),
+  }));
+  for (const person of others) assert.equal((await syncSession(story, person.token, person.own)).status, 200, person.who + '同步本地会话');
+
+  for (const { who, token, owner, own } of others) {
+    assert.deepEqual(idsOf(await listSessions(story, token)), [own.entry.sessionId], who + '的会话列表里只有自己的会话');
     assert.deepEqual(idsOf(await listSessions(story, token, { mindmap_tag: tag })), [], who + '按他的脑图标记找，也找不到');
     for (const made of [mine.compile, mine.other]) {
       assert.equal((await readSession(story, token, made.entry.sessionId)).status, 404, who + '按编号读他的会话 ' + made.entry.sessionId);
       assert.equal((await deleteSession(story, token, made.entry.sessionId)).status, 404, who + '想删他的会话 ' + made.entry.sessionId);
+    }
+    for (const someone of others) {
+      if (someone.who !== who) assert.equal((await readSession(story, token, someone.own.entry.sessionId)).status, 404, who + '读不到' + someone.who + '的会话');
     }
     // The same number written by someone else is a session of that someone: it lands on his own list and never on his.
     const written = makeSession(memberKey(owner.user.id), owner, { id: mine.compile.entry.sessionId, origin: 'local', device: 'synthetic-other-laptop', at: '2026-11-25T09:00:00Z', words: 'someone-elses-words' });
@@ -701,13 +625,16 @@ test('S18-6 默认只有他自己能看，管理员也看不到：别的成员�
   assert.ok(aimed.every((frame) => frame.owner !== member.user.id), 'Hub 转给宿主的是列会话、问状态的人自己的身份，不是他的');
   const still = await readSession(story, mine.macbook.token, mine.compile.entry.sessionId);
   assert.deepEqual(still.body, original.body, '他的会话一点没变：内容、时间、脑图标记都和同步上来的一样');
-  assert.deepEqual(idsOf(await listSessions(story, mine.macbook.token)).sort(), [mine.compile.entry.sessionId, mine.other.entry.sessionId].sort(), '他的会话一个也没少');
+  assert.deepEqual(idsOf(await listSessions(story, mine.macbook.token)).sort(), [mine.compile.entry.sessionId, mine.other.entry.sessionId].sort(), '他的会话一个也没少，也没有多出别人的');
+  for (const person of others) assert.equal((await readSession(story, mine.macbook.token, person.own.entry.sessionId)).status, 404, '他也读不到' + person.who + '的会话');
+
   // Every place the administrator can read: his pages, the output of his commands, the Hub's log and records. What is there to find is the number
   // of the session and the tag of the mind map; the control is what he himself reads.
   const control = '【对照】成员自己读到的会话列表';
   const named = { [control]: JSON.stringify((await listSessions(story, mine.macbook.token)).body) };
-  assert.deepEqual(await whereItAppears(story, mine.compile.entry.sessionId, { named }), [control], '会话的编号只在他自己读到的列表里');
-  assert.deepEqual(await whereItAppears(story, tag, { named }), [control], '脑图的标记只在他自己读到的列表里');
+  const places = await everyPlace(story, { named });
+  assert.deepEqual(placesWith(places, mine.compile.entry.sessionId), [control], '会话的编号只在他自己读到的列表里');
+  assert.deepEqual(placesWith(places, tag), [control], '脑图的标记只在他自己读到的列表里');
 });
 
 // ------------------------------------------------------------------------------------------------------------------ S18-7
@@ -716,23 +643,7 @@ test('S18-6 默认只有他自己能看，管理员也看不到：别的成员�
 // Target: the bot cannot be used during that time. After it returns, the sessions are all there, and a compile that had not finished continues. (the physical environment)
 // Today (partial): on a restart, a queued message is not carried out, and one notice is left.
 // The bot host is a Circle process. What the Hub side can write is what the member gets while the host is away, and what is still there when the host comes back. The physical environment of the machine (a stop, an upgrade) cannot be written here.
-
-test('S18-7 宿主停了（192.0.2.90 停机或升级）：成员用机器人得到「暂时不可用」，说明要管理员检查；Hub 本身照常，工具调用和网页不受影响（今天已有）', SLOW, async (t) => {
-  const { story, host } = await openBotHub(t, { postgres });
-  const member = await story.member(A);
-  await enableBot(story, { members: [member] });
-  const conversation = await conversationOn(story, member.token);
-  await host.stop();
-  for (const [what, answer] of [['发话', await send(story, member.token, conversation, '宿主停着的时候说的话')], ['打开', await discover(story, member.token)]] as const) {
-    assert.equal(answer.status, 503, what + '：' + answer.text);
-    assert.deepEqual(lacks(answer.said, { '说明现在用不了': /暂时不可用|不可用/, '要管理员检查': /管理员/ }), [], what + '：回答没有说明这些事实。成员看到的回答：\n' + answer.said);
-  }
-  const circle = await story.mcp(member);
-  assert.equal((await circle.call('list_task_packs', {})).isError, false, '宿主停着的时候，Hub 的工具照常');
-  assert.equal((await (await story.console(member)).get('/console/settings')).status, 200, '网页照常');
-});
-
-test('S18-7 宿主恢复以后：会话都在，成员用原来的登录接着用，不用重新登录，停机期间没发出去的话没有悄悄补发（今天已有）', SLOW, async (t) => {
+test('S18-7 宿主停了（192.0.2.90 停机或升级）：机器人暂时不可用，写明要管理员检查，Hub 的工具和网页照常；宿主恢复以后会话都在，用原来的登录接着用，停机期间的话没有悄悄补发（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
   const member = await story.member(A);
   await enableBot(story, { members: [member] });
@@ -740,13 +651,19 @@ test('S18-7 宿主恢复以后：会话都在，成员用原来的登录接着�
   const conversation = await conversationOn(story, computer.token);
   assert.equal((await send(story, computer.token, conversation, '停机之前说的话')).status, 200);
   await host.stop();
-  assert.equal((await send(story, computer.token, conversation, '停机期间说的话')).status, 503);
+  for (const [what, answer] of [['发话', await send(story, computer.token, conversation, '停机期间说的话')], ['打开', await discover(story, computer.token)]] as const) {
+    assert.equal(answer.status, 503, what + '：' + answer.text);
+    assert.deepEqual(lacks(answer.said, { '说明现在用不了': /暂时不可用|不可用/, '要管理员检查': /管理员/ }), [], what + '：回答没有说明这些事实。成员看到的回答：\n' + answer.said);
+  }
+  const circle = await story.mcp(computer);
+  assert.equal((await circle.call('list_task_packs', {})).isError, false, '宿主停着的时候，Hub 的工具照常');
+  assert.equal((await (await story.console(member)).get('/console/settings')).status, 200, '网页照常');
+
   await host.start();
   const back = await history(story, computer.token, conversation, 0);
   assert.equal(back.status, 200, back.text);
-  const texts = back.body.messages.map((message: { text: string }) => message.text);
-  assert.ok(texts.includes('停机之前说的话'), '会话都在：' + back.text);
-  assert.ok(!texts.includes('停机期间说的话'), '停机期间那句没有送到，也不会被悄悄补上，要他自己重发');
+  assert.ok(textsOf(back).includes('停机之前说的话'), '会话都在：' + back.text);
+  assert.ok(!textsOf(back).includes('停机期间说的话'), '停机期间那句没有送到，也不会被悄悄补上，要他自己重发');
   assert.equal((await send(story, computer.token, conversation, '恢复以后说的话')).status, 200, '用原来的登录接着用');
 });
 
@@ -801,49 +718,8 @@ test('S18-7 192.0.2.90 停机或升级以后，会话都在：停机期间机器
 const COMMAND = 'compile.sh --env 192.0.2.40';
 const QUESTION = 'approve-compile-1';
 
-/** The bot, on manual, stopped to ask whether it may run a command, and the machine (the Hub and the bot host) went down while it waited. */
-async function downWhileTheBotAsks(t: Parameters<typeof openSessionHub>[0]) {
-  const { story, host } = await openSessionHub(t, { postgres });
-  const member = await story.member(A);
-  await enableBot(story, { members: [member] });
-  const macbook = await signedInComputer(story, member, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' });
-  const windows = await signedInComputer(story, member, 'synthetic-windows', { scope: 'bot', consent: 'tick-if-asked' });
-  for (const capability of ['mode_switch', 'queue_status', 'decide'] as const) await needCapability(story, macbook.token, capability);
-  const conversation = await conversationOn(story, macbook.token);
-  const manual = await setApprovalMode(story, macbook.token, conversation, 'manual');
-  assert.equal(manual.status, 200, manual.text);
-  host.mustAsk(member.user.id, { interactionId: QUESTION, command: COMMAND });
-  const started = await send(story, macbook.token, conversation, '帮我编译这张脑图');
-  assert.equal(started.status, 200, started.text);
-  assert.equal(host.pending(member.user.id)?.interactionId, QUESTION, '起点：机器人停下来问他，在等他回答');
-  await host.stop();
-  await stopHub(story);
-  return { story, host, member, macbook, windows, conversation, comeBack: () => startHub(t, story) };
-}
-
-test('S18-7 192.0.2.90 停机或升级以后，没编完的编译还在：停机前机器人在等他回答，Hub 重新启动以后，宿主还没回来，Hub 仍然记着这件事，没有悄悄丢掉', SLOW, async (t) => {
-  const down = await downWhileTheBotAsks(t);
-  const back = await down.comeBack();
-  const asked = await botState(back, down.windows.token, down.conversation);
-  assert.equal(asked.status, 200, '宿主还没回来，他在另一台电脑上问这个会话的状态：' + asked.text);
-  assert.ok(asked.text.includes(QUESTION), 'Hub 仍然记着机器人在等他回答哪一件事：' + asked.text);
-});
-
-test('S18-7 192.0.2.90 停机或升级以后，没编完的编译接着编：宿主回来以后，他在另一台电脑上回答，机器人收到他的回答，接着做停机时等着的那件事', SLOW, async (t) => {
-  const down = await downWhileTheBotAsks(t);
-  const back = await down.comeBack();
-  await down.host.start();
-  assert.deepEqual(down.host.ran(down.member.user.id), [], '起点：回答之前，机器人没有做');
-  const decided = await answerBot(back, down.windows.token, down.conversation, QUESTION, 'allow_once');
-  assert.equal(decided.status, 200, '他在另一台电脑上回答：' + decided.text);
-  const handed = down.host.handed('decide').at(-1);
-  assert.equal(handed?.owner, down.member.user.id, '转给宿主的回答是他本人的');
-  assert.equal(handed?.op.interactionId, QUESTION, '回答的是停机时等着的那件事');
-  assert.deepEqual(down.host.ran(down.member.user.id), [COMMAND], '机器人收到他的回答，接着做了');
-});
-
 // The other half of S18-7: what the bot was waiting for him to answer at the stop is not necessarily his current session. He may have opened a new session since. After recovery, "a compile that had not finished continues" means the matter in the session that was waiting for his answer.
-test('S18-7 停机时在等他回答的是以前的一个会话，不是当前这个：Hub 重新启动、宿主回来以后，他在另一台电脑上回答那个会话里的事，机器人接着做那一件，当前这个会话不受影响', SLOW, async (t) => {
+test('S18-7 192.0.2.90 停机或升级以后，没编完的编译接着编：停机时机器人在以前的一个会话里等他回答，Hub 重新启动以后仍然记着；宿主回来以后他在另一台电脑上回答，机器人接着做，当前的会话不受影响', SLOW, async (t) => {
   const { story, host } = await openSessionHub(t, { postgres });
   const member = await story.member(A);
   await enableBot(story, { members: [member] });
@@ -868,6 +744,9 @@ test('S18-7 停机时在等他回答的是以前的一个会话，不是当前�
   assert.deepEqual(host.ran(member.user.id), [], '起点：回答之前，机器人没有做');
   const decided = await answerBot(back, windows.token, earlier, QUESTION, 'allow_once');
   assert.equal(decided.status, 200, '他在另一台电脑上回答：' + decided.text);
+  const handed = host.handed('decide').at(-1);
+  assert.equal(handed?.owner, member.user.id, '转给宿主的回答是他本人的');
+  assert.equal(handed?.op.interactionId, QUESTION, '回答的是停机时等着的那件事');
   assert.deepEqual(host.ran(member.user.id), [COMMAND], '机器人收到他的回答，接着做了停机时等着的那一件');
   const kept = await history(back, windows.token, current, 0);
   assert.ok(!kept.body.messages.some((message: { text: string }) => message.text.includes(COMMAND)), '当前这个会话里没有这件事');
@@ -877,87 +756,4 @@ test('S18-7 停机时在等他回答的是以前的一个会话，不是当前�
   const said = async (conversation: string): Promise<string[]> => ((await history(back, windows.token, conversation, 0)).body?.messages ?? []).map((message: { text: string }) => message.text);
   assert.ok((await said(earlier)).includes('接着编下一条'), '话进了以前那个会话');
   assert.ok(!(await said(current)).includes('接着编下一条'), '当前这个会话里没有这句话');
-});
-
-// ------------------------------------------------------------------------------------------------------------------ S18-8
-
-// S18-8 The last compile was local Circle on a MacBook, not the bot.
-// Target: it syncs to the Hub the same way. On Windows the whole session can be seen, and whether the work can continue is decided by Circle's own model on Windows.
-// Today (does not hold): a local session exists only on his own computer and does not sync.
-// What the Hub side can write: a session local Circle made on the MacBook syncs to the Hub after encryption, recorded under his name. He signs in on Windows and reads the whole session. The Hub does not decide for the model on Windows
-// (sync and reading do not go through the bot host, and the Hub does not call a model). As with a bot session, by default only he can see it, and an administrator sees only the administrator's own. What the Hub side cannot write:
-// whether Circle's own model on Windows can continue after it has read this session.
-
-test('S18-8 在 MacBook 上用本地 Circle 编的会话也同步到 Hub，在 Windows 上看得到完整的会话：全部本地会话都在，包括接着做了以后又同步的和很长的那一个，每个会话的记录完整', SLOW, async (t) => {
-  const { story } = await openSessionHub(t, { postgres });
-  const member = await story.member(A);
-  const key = memberKey(member.user.id);
-  const macbook = await signedInComputer(story, member, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' });
-  const windows = await signedInComputer(story, member, 'synthetic-windows-10', { scope: 'bot', consent: 'tick-if-asked' });
-  await needDoor(story, macbook.token, 'sessions');
-  const finished = makeSession(key, member, { origin: 'local', device: macbook.name, mindmaps: ['登录模块'], at: '2026-11-20T09:00:00Z' });
-  const interrupted = makeSession(key, member, { origin: 'local', device: macbook.name, mindmaps: ['支付模块'], at: '2026-11-21T09:00:00Z', extraMessages: 3 });
-  const long = makeSession(key, member, { origin: 'local', device: macbook.name, mindmaps: ['登录模块', '支付模块'], at: '2026-11-22T09:00:00Z', extraMessages: 40, paddingBytes: 900_000 });
-  const first = makeSession(key, member, { id: 'session-continued', origin: 'local', device: macbook.name, mindmaps: ['登录模块'], at: '2026-11-23T09:00:00Z', seq: 1 });
-  const continued = makeSession(key, member, { id: 'session-continued', origin: 'local', device: macbook.name, mindmaps: ['登录模块'], at: '2026-11-23T11:00:00Z', seq: 2, extraMessages: 6 });
-  for (const made of [finished, interrupted, long, first, continued]) {
-    const synced = await syncSession(story, macbook.token, made);
-    assert.equal(synced.status, 200, 'MacBook 把本地会话同步到 Hub：' + synced.text);
-  }
-  const listed = await listSessions(story, windows.token);
-  assert.equal(listed.status, 200, listed.text);
-  assert.deepEqual([...idsOf(listed)].sort(), [finished, interrupted, long, continued].map((made) => made.entry.sessionId).sort(), 'Windows 上看到他全部的本地会话；接着做的那个只有一份，不是两份');
-  for (const made of [finished, interrupted, long, continued]) {
-    const read = await readSession(story, windows.token, made.entry.sessionId);
-    assert.equal(read.status, 200, read.text);
-    assert.deepEqual(read.body.session, made.entry, 'Windows 上读到的，和 MacBook 同步上来的最新一份一模一样：' + made.entry.sessionId);
-    assert.deepEqual(unseal(key, read.body.session.ciphertextEnvelope), made.plain, '解密以后，完整的会话都在：' + made.entry.sessionId);
-  }
-  assert.equal(unseal(key, (await readSession(story, windows.token, 'session-continued')).body.session.ciphertextEnvelope).messages.length, continued.plain.messages.length, '接着做了以后，Windows 上读到的是接着做完的整个会话');
-});
-
-test('S18-8 本地会话同步和读取的时候，Hub 不替 Windows 上的大模型做决定：没有经过机器人宿主，Hub 也没有调用模型', SLOW, async (t) => {
-  const { story, host } = await openSessionHub(t, { postgres });
-  const member = await story.member(A);
-  await enableBot(story, { members: [member] });
-  const key = memberKey(member.user.id);
-  const macbook = await signedInComputer(story, member, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' });
-  const windows = await signedInComputer(story, member, 'synthetic-windows-10', { scope: 'bot', consent: 'tick-if-asked' });
-  await needDoor(story, macbook.token, 'sessions');
-  const made = makeSession(key, member, { origin: 'local', device: macbook.name, mindmaps: ['登录模块'], at: '2026-11-20T09:00:00Z' });
-  const framesBefore = host.calls().length;
-  assert.equal((await syncSession(story, macbook.token, made)).status, 200);
-  assert.equal((await listSessions(story, windows.token)).status, 200);
-  assert.equal((await readSession(story, windows.token, made.entry.sessionId)).status, 200);
-  assert.equal(host.calls().length, framesBefore, '同步和读取，都没有转给机器人宿主（宿主是调用大模型的地方）');
-});
-
-test('S18-8 同步上来的本地会话记在他自己名下，和机器人的会话一样默认只有他本人能看，管理员也看不到：管理员只看得到管理员自己的会话', SLOW, async (t) => {
-  const { story } = await openSessionHub(t, { postgres });
-  const member = await story.member(A);
-  const other = await story.member(B);
-  const people = [
-    { who: '甲', owner: member, token: (await signedInComputer(story, member, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' })).token },
-    { who: '乙', owner: other, token: (await signedInComputer(story, other, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' })).token },
-    { who: '管理员', owner: story.admin, token: story.admin.token },
-  ];
-  await needDoor(story, people[0]!.token, 'sessions');
-  const own = new Map<string, ReturnType<typeof makeSession>>();
-  for (const person of people) {
-    const made = makeSession(memberKey(person.owner.user.id), person.owner, { origin: 'local', device: 'synthetic-macbook', mindmaps: ['登录模块'], at: '2026-11-20T09:00:00Z', words: 'private-words-of-' + person.who });
-    assert.equal((await syncSession(story, person.token, made)).status, 200, person.who + ' 同步本地会话');
-    own.set(person.who, made);
-  }
-  for (const person of people) {
-    const listed = await listSessions(story, person.token);
-    assert.deepEqual(idsOf(listed), [own.get(person.who)!.entry.sessionId], person.who + ' 的列表里只有他自己的会话');
-    for (const [who, made] of own) {
-      if (who === person.who) continue;
-      assert.equal((await readSession(story, person.token, made.entry.sessionId)).status, 404, person.who + ' 读不到 ' + who + ' 的会话');
-    }
-  }
-  const control = '【对照】甲自己读到的会话列表';
-  const named = { [control]: JSON.stringify((await listSessions(story, people[0]!.token)).body) };
-  const id = own.get('甲')!.entry.sessionId;
-  assert.deepEqual(await whereItAppears(story, id, { named }), [control], '甲的会话编号，管理员能看到的任何地方都没有');
 });

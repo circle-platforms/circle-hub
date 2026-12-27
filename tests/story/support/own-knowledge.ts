@@ -80,12 +80,12 @@ export async function openOwnKnowledge(on: Pick<Cleanup, 'after'>, postgres: Tem
   const drafted = await owner.circle.call('upload_file', { personal_entry: { kind: 'observation', statement: OWN.draft + '：草稿', path: '/私人' } });
   if (imported.isError || written.isError || drafted.isError) throw new Error('his own knowledge was not saved: ' + [imported.text, written.text, drafted.text].join('\n'));
   const original = { reference: imported.out.reference!, sha256: imported.out.sha256!, artifact: imported.out.artifact! };
-  const built = await buildFlow(owner, flowDefinition('plain_text', { id: 'kb-own', maintainer: owner.user.user.id, references: [original.reference] }), [original.reference]);
+  const built = await buildFlow(owner, flowDefinition({ id: 'kb-own', maintainer: owner.user.user.id, references: [original.reference] }), [original.reference]);
   if (built.isError || built.out.run === undefined) throw new Error('the base was not built: ' + built.text);
   const uploaded = await owner.circle.call('upload_file', { file_path: base64('# 知识库文档\n\n' + OWN.document + '。\n'), name: 'base.md', media_type: 'text/markdown' });
   if (uploaded.isError) throw new Error('the document was not uploaded: ' + uploaded.text);
   const named = { reference: uploaded.out.reference!, sha256: uploaded.out.sha256!, artifact: uploaded.out.artifact! };
-  const second = await buildFlow(owner, flowDefinition('plain_text', { id: 'kb-named', maintainer: owner.user.user.id, references: [named.reference] }), []);
+  const second = await buildFlow(owner, flowDefinition({ id: 'kb-named', maintainer: owner.user.user.id, references: [named.reference] }), []);
   if (second.isError) throw new Error('the second base was not built: ' + second.text);
   const looseUpload = await owner.circle.call('upload_file', { file_path: base64('# 未绑定的上传\n\n' + OWN.loose + '。\n'), name: 'loose.md', media_type: 'text/markdown' });
   if (looseUpload.isError) throw new Error('the loose upload was not made: ' + looseUpload.text);
@@ -146,6 +146,7 @@ export async function consoleDoors(by: Person, scene: OwnKnowledge): Promise<Doo
     ['他知识库登记的上传文档的原文页', '/console/knowledge/source?sha256=' + named.sha256 + '&artifact=' + named.artifact],
     ['他知识库登记的上传文档的下载', '/console/knowledge/download?sha256=' + named.sha256 + '&artifact=' + named.artifact],
     ['他上传了没放进知识库的文件的原文页', '/console/knowledge/source?sha256=' + loose.sha256 + '&artifact=' + loose.artifact],
+    ['他上传了没放进知识库的文件的原文页（只给摘要）', '/console/knowledge/source?sha256=' + loose.sha256],
     ['他上传了没放进知识库的文件的下载', '/console/knowledge/download?sha256=' + loose.sha256 + '&artifact=' + loose.artifact],
     ['原文列表', '/console/knowledge/sources?scope=all'],
     ['知识树页', '/console/knowledge/tree?root=' + entry.root],

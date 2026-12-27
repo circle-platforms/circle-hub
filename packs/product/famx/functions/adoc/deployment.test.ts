@@ -6,6 +6,7 @@ import {jsonParser,textParser,markdownParser} from '../../../../../hub/refs/api.
 import {xmlParser} from '../../../../../hub/testing/parsers.ts';
 import {sha256} from './input.ts';
 import {addAdocSources,adocRole,familyManual,ManualSourceError,directoryOf} from './deployment.ts';
+import {passagesOf} from './passages.ts';
 const root='synthetic/10.8.1';const revision='17';
 const rootId='svn:directory:'+encodeURIComponent(root);
 const childId='svn:directory-at:17/'+encodeURIComponent(root+'/chapters');
@@ -170,6 +171,31 @@ test('CLI and APP use the same single family flag, webfonts policy and optional 
  const definition=first.entries.find(entry=>entry.kind==='definition')!;assert.ok(definition);assert.equal(definition.path,'/commands/demo/pool/add');assert.equal(definition.data.parameters_verified,true);assert.ok(JSON.stringify(definition.data.parameter_authorities).includes('src:'+sha256(xml)+'/xml@1/'));
  const extraBrand=structuredClone(value);extraBrand.params.attributes={FAMX:{famA:true},FAMY:{famB:true}};await assert.rejects(familyManual(extraBrand),error=>error instanceof ManualSourceError&&error.code==='famx.adoc.family_not_a_name');
  const incomplete=structuredClone(value);incomplete.params.app_main='missing.adoc';await assert.rejects(familyManual(incomplete),error=>error instanceof ManualSourceError&&error.code==='famx.adoc.missing_main');
+});
+
+test('a passage that the product declares for commands beside its own heading is marked with them and stays where it is, and what the manual or the tree does not have is told',async()=>{
+ const xml='<commands><scope type="global"><menu name="demo"><item name="add"><arguments/></item><item name="start"><arguments/></item></menu></scope></commands>',body='== Hosts\n\n*demo start*\n\nIt starts a host. A host is off by default.\n\n----\nA host is off by default.\n----\n';
+ const of=(also_describes:unknown,tree=true)=>{const value=input();value.params.also_describes=also_describes;
+  if(tree)value.slots.tree={external:'site:tree:synthetic',sha256:sha256(xml),media_type:'application/xml',parser:'xml@1',model:xmlParser.parse(Buffer.from(xml)).model};
+  value.lists!.files=value.lists!.files!.map(part=>part.external===fileId('chapters/body.adoc')?slot(part.external,body,'text/plain'):part.external===childId?slot(childId,{...child,members:[{...child.members[0],size:Buffer.byteLength(body)}]}):part);return familyManual(value);};
+ const plain=await of(undefined),marked=await of([{text:'A host is off by default.',commands:['demo add']}]);
+ const having=marked.entries.filter(entry=>entry.data.also_describes!==undefined);
+ assert.ok(having.length>=1&&having.every(entry=>entry.kind!=='definition'&&entry.statement.includes('A host is off by default.')));
+ assert.deepEqual(having[0].data.also_describes,[{text:'A host is off by default.',commands:['demo add']}]);
+ // Nothing but the mark is new, and without a declaration the output is the one of before.
+ assert.deepEqual(marked.entries.map(({data:{also_describes:_,...data},...entry})=>({...entry,data})),plain.entries);assert.deepEqual(marked.warnings,plain.warnings);
+ assert.equal(JSON.stringify(await of([])),JSON.stringify(plain));
+ const wrong=await of([{text:'Not in this manual.',commands:['demo add']},{text:'A host is off by default.',commands:['demo add','demo gone']}]);
+ assert.deepEqual(wrong.warnings.slice(0,wrong.warnings.length-plain.warnings.length).map(line=>[line.includes('Not in this manual.'),line.includes('demo gone')]),[[true,false],[false,true]]);
+ assert.deepEqual(wrong.entries.find(entry=>entry.data.also_describes)?.data.also_describes,[{text:'A host is off by default.',commands:['demo add']}]);
+ const elsewhere=await of([{text:'demo start',commands:['demo add']}]);assert.ok(elsewhere.warnings[0].includes('只有定义或示例带着')||elsewhere.entries.some(entry=>entry.data.also_describes),elsewhere.warnings[0]);
+ const only=async(manual:string)=>(await of([{text:'A host is off by default.',commands:['demo add'],manual}])).entries.filter(entry=>entry.data.also_describes).map(entry=>entry.data.manual_name);
+ assert.ok((await only('cli-famx')).length>=1&&(await only('cli-famx')).every(name=>name==='cli-famx'));assert.deepEqual(await only('app-famx'),[]);
+ for(const bad of [{},[{text:'',commands:['demo add']}],[{text:'x',commands:[]}],[{text:'x',commands:['demo add'],note:'y'}]])await assert.rejects(of(bad),error=>error instanceof ManualSourceError&&error.code==='famx.adoc.also_describes');
+ const declaration=JSON.parse(await readFile(new URL('../../product.json',import.meta.url),'utf8'));
+ // Whatever a pack declares can be read, and a family whose manual is not there says nothing of it.
+ const nothing=input();nothing.params.root=null;nothing.params.also_describes=[{text:'A host is off by default.',commands:['demo add']}];assert.deepEqual((await familyManual(nothing)).warnings.filter(line=>line.includes('also_describes')),[]);
+ for(const family of ['famx','famy'])assert.equal(void passagesOf(declaration.producers.find((p:{id:string})=>p.id==='manual-'+family).params.also_describes),undefined);
 });
 
 test('each book is its main-file directory, and sibling directories are unread even when one would exceed the file limit',async()=>{

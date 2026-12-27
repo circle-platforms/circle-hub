@@ -1,3 +1,4 @@
+import '../../../../hub/testing/own-folder.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { spawn } from 'node:child_process';
@@ -65,8 +66,8 @@ export function skill(scratch: Scratch, args: string[]): Promise<Result> {
   return execute(process.execPath, [scratch.entry, ...args], scratch.env, undefined, scratch.home);
 }
 
-export async function enable(scratch: Scratch, url: string): Promise<Result> {
-  return skill(scratch, ['enable', '--session', SESSION, '--hub', url, '--token-file', scratch.tokenFile]);
+export async function enable(scratch: Scratch, url: string, session = SESSION): Promise<Result> {
+  return skill(scratch, ['enable', '--session', session, '--hub', url, '--token-file', scratch.tokenFile]);
 }
 
 interface StoredUpload { bytes: Buffer; provenance: string; artifact: string; captured_at: string; received_at: string }

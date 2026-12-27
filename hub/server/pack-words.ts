@@ -1,11 +1,12 @@
 import { PACK_KIND_UI, type PackKind } from '../../contracts/generated/vocabulary.ts';
+import type { WorkflowAbsence } from '../ports.ts';
 
-// The sentence every refusal about a pack the caller cannot use ends with. `start_run` (hub/runs/engine/start.ts, which cannot import this
-// package) says the same facts in the same words with the same next steps; hub/server/assemble/testing-real.test.ts runs the engine,
-// list_task_packs and the local-tools download side by side and pins that they agree.
+// Why an account cannot use a pack: in Chinese for the person at the command line and for the download of local tools, in English for a
+// model that called a tool. `start_run` (hub/runs/engine/start.ts, which cannot import this package) says the same facts with the same
+// next steps.
 const LIST_PACKS = '当前账户可用的工作流和 skill 用 list_task_packs 查看';
 
-export function packObjectWord(kind: PackKind | null | undefined): string {
+function packObjectWord(kind: PackKind | null | undefined): string {
   if (kind === 'workflow') return '工作流';
   if (kind === 'skill') return 'skill';
   if (kind === 'product') return PACK_KIND_UI.product;
@@ -13,12 +14,12 @@ export function packObjectWord(kind: PackKind | null | undefined): string {
   return '工作流或 skill';
 }
 
-export function unassignedPackFact(name: string, kind?: PackKind | null): string {
+function unassignedPackFact(name: string, kind?: PackKind | null): string {
   const word = packObjectWord(kind);
   return `当前账户未获授权使用${word === 'skill' ? ' skill' : word}“${name}”`;
 }
 
-export function unassignedPackNext(kind?: PackKind | null): string {
+function unassignedPackNext(kind?: PackKind | null): string {
   const word = packObjectWord(kind);
   const assign =
     word === '工作流或 skill'
@@ -31,60 +32,15 @@ export function unassignedPackRefusal(name: string, kind?: PackKind | null): str
   return `无权限：${unassignedPackFact(name, kind)}。${unassignedPackNext(kind)}。`;
 }
 
-export function absentPackFact(name: string): string {
-  return `Hub 里没有名为“${name}”的工作流或 skill`;
-}
+const LIST_PACKS_ENGLISH = 'list_task_packs shows the workflows and skills that the account can use';
 
-export function absentPackNext(): string {
-  return `请检查名称；${LIST_PACKS}`;
-}
-
-export function absentPackRefusal(name: string): string {
-  return `不存在：${absentPackFact(name)}。${absentPackNext()}。`;
-}
-
-// A retired version and a skill that is not installed: a client reads one sentence wherever it meets the fact. A retired version needs no
-// name to check, so its next step is only where the usable ones are listed.
-export function withdrawnPackFact(name: string): string {
-  return `Hub 里没有名为“${name}”的工作流或 skill 的可用版本（已退役）`;
-}
-
-export function withdrawnPackNext(): string {
-  return LIST_PACKS;
-}
-
-export function withdrawnPackRefusal(name: string): string {
-  return `不存在：${withdrawnPackFact(name)}。${withdrawnPackNext()}。`;
-}
-
-export function uninstalledPackFact(name: string): string {
-  return `Hub 里没有安装 skill“${name}”`;
-}
-
-export function uninstalledPackNext(): string {
-  return `请联系管理员安装此 skill；${LIST_PACKS}`;
-}
-
-export function uninstalledPackRefusal(name: string): string {
-  return `不存在：${uninstalledPackFact(name)}。${uninstalledPackNext()}。`;
-}
-
-const ZERO_USABLE_NEXT = '请联系管理员把该账户加入团队或分配工作流。';
-
-export function packListHead(usable: number, unassigned?: number, assigned: number = usable): string {
-  let head = `当前账户可用的工作流和 skill 共 ${usable} 个。`;
-  if (typeof unassigned === 'number' && unassigned > 0) {
-    head = `${head}另有 ${unassigned} 个未分配给当前账户，名称不列出。`;
+/** The same facts for a model: what is wrong with the pack that was named, and the next step. */
+export function packRefusal(absence: Exclude<WorkflowAbsence, 'disabled'>, name: string, kind?: PackKind | null): { message: string; fix: string } {
+  const word = kind === 'workflow' || kind === 'skill' ? kind : kind === 'product' || kind === 'system' ? `${kind} pack` : 'workflow or skill';
+  switch (absence) {
+    case 'unassigned': return { message: `The ${word} “${name}” is not assigned to this account`, fix: `Ask an administrator to assign it to the account or to its team. ${LIST_PACKS_ENGLISH}` };
+    case 'withdrawn': return { message: `The Hub has no version of “${name}” that can be used: it was retired`, fix: LIST_PACKS_ENGLISH };
+    case 'uninstalled': return { message: `The skill “${name}” is not installed on the Hub`, fix: `Ask an administrator to install it. ${LIST_PACKS_ENGLISH}` };
+    case 'unknown': return { message: `The Hub has no workflow or skill named “${name}”`, fix: `Check the name. ${LIST_PACKS_ENGLISH}` };
   }
-  if (assigned === 0) head = `${head}${ZERO_USABLE_NEXT}`;
-  return head;
-}
-
-export function packListHeadForMember(usable: number, unassigned: number, assigned: number = usable): string {
-  let head = `该用户可用的工作流和 skill 共 ${usable} 个。`;
-  if (unassigned > 0) {
-    head = `${head}另有 ${unassigned} 个未分配给该用户，名称不列出。`;
-  }
-  if (assigned === 0) head = `${head}请联系管理员把该账户加入团队或分配工作流。`;
-  return head;
 }

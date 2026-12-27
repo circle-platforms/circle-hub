@@ -9,16 +9,16 @@ import type { GenerationInput } from './generate.ts';
 
 /** A workbook that passed as a whole: its test execution, the bytes that ran, and the recipes they are made of. */
 export interface PassedWorkbook { dispatch: Dispatch; bytes: Uint8Array; recipes: readonly GenerationInput[] }
-/** A batch, or a part of one, by its number, with how many cases it has and how many rows and bytes they take. */
-export interface BatchSize { batch: number; cases: number; rows: number; bytes: number }
-/** What a workbook of the environment has room for beside its template (roomForCases and bytesForCases of generate.ts). */
-export type Room = Pick<BatchSize, 'rows' | 'bytes'>;
+/** A batch, or a part of one, by its number, with how many cases it has, how many rows and bytes they take, and how many seconds they had the devices when they ran last (secondsByCase of whole-run.ts). */
+export interface BatchSize { batch: number; cases: number; rows: number; bytes: number; seconds?: number }
+/** What a workbook of the environment has room for beside its template (roomForCases and bytesForCases of generate.ts), and for how many seconds of its cases one job has time. */
+export type Room = Omit<BatchSize, 'batch' | 'cases'>;
 /** The batches by the workbook they go into, each in the first that has room for it. A batch is not cut: where its cases run without the others, they run in a workbook of their own. */
 export function inFewest(batches: readonly BatchSize[], room: Room): number[][] {
-  const books: Array<{ batches: number[] } & Omit<BatchSize, 'batch'>> = [];
-  for (const { batch, cases, rows, bytes } of batches) {
-    const book = books.find((one) => one.rows + rows <= room.rows && one.bytes + bytes <= room.bytes && one.cases + cases <= DISPATCH.max_items);
-    if (book) { book.batches.push(batch); book.cases += cases; book.rows += rows; book.bytes += bytes; } else books.push({ batches: [batch], cases, rows, bytes });
+  const books: Array<{ batches: number[] } & Required<Omit<BatchSize, 'batch'>>> = [];
+  for (const { batch, cases, rows, bytes, seconds = 0 } of batches) {
+    const book = books.find((one) => one.rows + rows <= room.rows && one.bytes + bytes <= room.bytes && one.seconds + seconds <= (room.seconds ?? Infinity) && one.cases + cases <= DISPATCH.max_items);
+    if (book) { book.batches.push(batch); book.cases += cases; book.rows += rows; book.bytes += bytes; book.seconds += seconds; } else books.push({ batches: [batch], cases, rows, bytes, seconds });
   }
   return books.map((one) => one.batches);
 }

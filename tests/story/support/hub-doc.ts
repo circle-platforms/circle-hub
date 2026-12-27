@@ -12,6 +12,7 @@
 // The platform's module is loaded when a test needs it, not when this file loads: a commit that does not have it (main) still loads
 // and type-checks every test file, and only the tests that need the platform fail, each by itself, saying the component is missing.
 // Every name, address and text is invented; nothing outside the machine is reached.
+import '../../../hub/testing/own-folder.ts';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
@@ -196,13 +197,6 @@ export function requiredWords(words: readonly string[]): string[] {
   return optional < 0 ? [...words] : words.slice(0, optional);
 }
 
-/** The words with a flag's value replaced (the flag is kept where the document has it). */
-export function withOption(words: readonly string[], flag: string, value: string): string[] {
-  const at = words.indexOf(flag);
-  if (at < 0 || at + 1 >= words.length) return [...words];
-  return [...words.slice(0, at + 1), value, ...words.slice(at + 2)];
-}
-
 /** The words with the address of every --origin <role>=<address> replaced by the address the reader's own system has. */
 export function withAddress(words: readonly string[], addresses: string | Record<string, string>): string[] {
   const out = [...words];
@@ -214,7 +208,7 @@ export function withAddress(words: readonly string[], addresses: string | Record
 }
 
 /** The words with every relative pack path (packs/...) made absolute below the folder the developer works in. */
-export function below(root: string, words: readonly string[]): string[] {
+function below(root: string, words: readonly string[]): string[] {
   return words.map((word) => (word.startsWith('packs/') ? join(root, word) : word));
 }
 
@@ -300,10 +294,10 @@ export async function writeDevelopment(example: AdapterExample): Promise<Develop
 
 /**
  * What the reference says the signing step writes into pack.json: the path, SHA-256 and size of every pack file. The step itself
- * is a command of the reference and has its own test; the tests that go on after it use this, so that one missing tool does not hide
- * what comes next.
+ * is a command of the reference and has its own test; this stands in for it when it does not run, so that one missing tool does not
+ * hide what comes next.
  */
-export async function signFiles(dir: string): Promise<void> {
+async function signFiles(dir: string): Promise<void> {
   const manifest = JSON.parse(await readFile(join(dir, 'pack.json'), 'utf8')) as Record<string, unknown>;
   const names = (await readdir(dir)).filter((name) => name !== 'pack.json' && name !== 'README.md' && name !== 'api.ts' && !name.endsWith('.test.ts')).sort();
   const files = await Promise.all(
@@ -326,7 +320,7 @@ export async function startCompanySystem(example: AdapterExample, key: string, c
 }
 
 /** The paths pack.json lists. */
-export async function manifestPaths(dir: string): Promise<string[]> {
+async function manifestPaths(dir: string): Promise<string[]> {
   const manifest = JSON.parse(await readFile(join(dir, 'pack.json'), 'utf8')) as { files?: Array<{ path: string }> };
   return (manifest.files ?? []).map((file) => file.path);
 }
@@ -374,22 +368,36 @@ export function documented(adapter: Pick<Adapter, 'commands'>, pattern: RegExp):
   return found;
 }
 
-/** Signs the example (what the reference says its tool writes) and publishes it with the reference's own pack publish command. */
-export async function installAdapter(adapter: Adapter): Promise<void> {
-  await signFiles(adapter.dev.dir);
-  const publish = documented(adapter, /^circle-hub pack publish\b(?!.*--dry-run)/);
-  const done = await runDocumented(adapter.story, publish, { words: below(adapter.dev.root, publish.words) });
-  if (done.code !== 0) throw new Error('装不上例子：' + done.text);
+/** What the reference's own steps to sign and to publish the example answered, each run as it is printed. */
+export interface Installed {
+  sign: Documented;
+  signed: CommandRun;
+  /** The paths pack.json lists after the signing step. */
+  listed: string[];
+  /** Every pack publish command of the reference (the dry run, then the publishing), in the order printed. */
+  published: Array<{ command: Documented; run: CommandRun }>;
 }
 
 /**
- * The reference's resource add command with the address of the company's own system put in (or another address), and, when asked,
- * another environment. Without options it is the command exactly as the reference prints it, but for the address.
+ * Signs and publishes the example with the reference's own commands. When the signing step does not run, what it would have written is
+ * written for it, so that the tests of what comes next still say something.
  */
-export async function connectAdapter(adapter: Adapter, options: { origin?: string; environment?: string } = {}): Promise<{ add: Documented; words: string[]; run: CommandRun; name: string }> {
+export async function installAdapter(adapter: Adapter): Promise<Installed> {
+  const sign = documented(adapter, /\bsign\b/);
+  const signed = await runDocumented(adapter.story, sign, { cwd: adapter.dev.root });
+  const listed = await manifestPaths(adapter.dev.dir);
+  if (signed.code !== 0) await signFiles(adapter.dev.dir);
+  const published: Installed['published'] = [];
+  for (const command of adapter.commands.filter((one) => /^circle-hub pack publish\b/.test(one.text))) {
+    published.push({ command, run: await runDocumented(adapter.story, command, { words: below(adapter.dev.root, command.words) }) });
+  }
+  return { sign, signed, listed, published };
+}
+
+/** The reference's resource add command exactly as it prints it, but for the address, which is the one of the company's own system. */
+export async function connectAdapter(adapter: Adapter): Promise<{ add: Documented; words: string[]; run: CommandRun; name: string }> {
   const add = documented(adapter, /^circle-hub resource add\b/);
-  let words = withAddress(add.words, options.origin ?? adapter.company.origin);
-  if (options.environment !== undefined) words = withOption(words, '--environment', options.environment);
+  const words = withAddress(add.words, adapter.company.origin);
   const run = await runDocumented(adapter.story, add, { words });
   return { add, words, run, name: words[words.indexOf('--name') + 1] ?? '' };
 }
@@ -432,40 +440,6 @@ export async function readThroughCircle(story: StoryHub, user: Pick<TestUser, 't
 
 // ---------------------------------------------------------------- the automation platform
 
-/** Who a call of a member's Circle says it is from: the platform's tools take this as an argument (caller). */
-export interface PlatformIdentity {
-  user_id: string;
-  display_name: string;
-  teams: string[];
-  is_admin: boolean;
-}
-
-export const memberIdentity = (name: string): PlatformIdentity => ({ user_id: 'usr_story_' + name, display_name: name, teams: [], is_admin: false });
-
-export interface PlatformAnswer {
-  isError: boolean;
-  /** The text and every string of the structured answer: what a model reads. */
-  said: string;
-  data: Record<string, unknown>;
-}
-
-export interface Platform {
-  /**
-   * One call of a member's Circle to the platform, which it knows as an ordinary MCP server entry. `via` is whose Circle sends the call
-   * (as itself by default): the call goes out with the credential of `via`, and that credential is what tells the platform who calls.
-   * When `as` is somebody else, his identity is also written into the tool's caller argument: a member naming another one.
-   */
-  call(as: PlatformIdentity, tool: string, args?: Record<string, unknown>, via?: PlatformIdentity): Promise<PlatformAnswer>;
-  close(): Promise<void>;
-}
-
-function stringsIn(value: unknown, into: string[] = []): string[] {
-  if (typeof value === 'string') into.push(value);
-  else if (Array.isArray(value)) for (const item of value) stringsIn(item, into);
-  else if (value !== null && typeof value === 'object') for (const item of Object.values(value)) stringsIn(item, into);
-  return into;
-}
-
 /**
  * What the tests use of the platform's module (packs/system/automation-platform/api.ts), written out here as plain types. The module is
  * loaded when a test needs it and not before: the commit these tests are written on (main) does not have it, and the other tests of a file
@@ -473,10 +447,9 @@ function stringsIn(value: unknown, into: string[] = []): string[] {
  */
 interface PlatformModule {
   AutomationPlatformStore: new () => unknown;
-  startAutomationPlatformHttp(options: { store: unknown; resolveCaller?: (token: string) => PlatformIdentity | null }): Promise<{ mcpUrl: string; close(): Promise<void> }>;
+  startAutomationPlatformHttp(options: { store: unknown; resolveCaller?: (token: string) => { user_id: string; display_name: string; teams: string[]; is_admin: boolean } | null }): Promise<{ mcpUrl: string; close(): Promise<void> }>;
   connectAutomationPlatformMcpClient(options: { mcpUrl: string; token?: string }): Promise<{
     listTools(): Promise<{ tools: Array<{ name: string }> }>;
-    call(name: string, args?: Record<string, unknown>): Promise<unknown>;
     close(): Promise<void>;
   }>;
 }
@@ -490,133 +463,20 @@ async function platformModule(): Promise<PlatformModule> {
   return (await import(url.href)) as PlatformModule;
 }
 
-/** The raw result of one tool call of the platform, as the MCP client gives it. */
-interface RawResult {
-  isError?: boolean;
-  content?: Array<{ type: string; text?: string }>;
-  structuredContent?: Record<string, unknown>;
-}
-
-/** The member whose Circle only looks at what the platform lists. */
-const LOOKING: PlatformIdentity = { user_id: 'usr_story_looking', display_name: 'looking', teams: [], is_admin: false };
-
-async function openPlatform(): Promise<{
-  call(via: PlatformIdentity, tool: string, args: Record<string, unknown>): Promise<RawResult>;
-  tools(): Promise<string[]>;
-  close(): Promise<void>;
-}> {
-  const platform = await platformModule();
-  // The scene's directory of members: the credential of each and who it stands for. The platform asks it on every request.
-  const directory = new Map<string, PlatformIdentity>();
-  const credentialOf = (who: PlatformIdentity): string => 'synthetic-member-token-' + who.user_id;
-  const server = await platform.startAutomationPlatformHttp({ store: new platform.AutomationPlatformStore(), resolveCaller: (token) => directory.get(token) ?? null });
-  type Connected = Awaited<ReturnType<PlatformModule['connectAutomationPlatformMcpClient']>>;
-  const clients = new Map<string, Promise<Connected>>();
-  const clientOf = (who: PlatformIdentity): Promise<Connected> => {
-    const token = credentialOf(who);
-    directory.set(token, who);
-    let found = clients.get(token);
-    if (found === undefined) clients.set(token, (found = platform.connectAutomationPlatformMcpClient({ mcpUrl: server.mcpUrl, token })));
-    return found;
-  };
-  return {
-    call: async (via, tool, args) => (await (await clientOf(via)).call(tool, args)) as RawResult,
-    tools: async () => (await (await clientOf(LOOKING)).listTools()).tools.map((tool) => tool.name),
-    close: async () => {
-      for (const client of clients.values()) await client.then((open) => open.close()).catch(() => undefined);
-      await server.close();
-    },
-  };
-}
-
-/** The generic automation platform on a loopback port, with an empty store: its own exported start function. */
-export async function startPlatform(): Promise<Platform> {
-  const open = await openPlatform();
-  return {
-    async call(as, tool, args = {}, via = as) {
-      const result = await open.call(via, tool, { ...(as === via ? {} : { caller: as }), ...args });
-      const data = result.structuredContent ?? {};
-      const text = (result.content ?? []).map((block) => block.text ?? '').join('\n');
-      return { isError: result.isError === true, said: [text, ...stringsIn(data)].join('\n'), data };
-    },
-    close: open.close,
-  };
-}
-
-/** The tools the platform lists, as an MCP client sees them. */
+/** The tools the platform lists, as an MCP client sees them: its own exported start function on a loopback port, with an empty store. */
 export async function platformTools(): Promise<string[]> {
-  const open = await openPlatform();
+  const platform = await platformModule();
+  const looking = { user_id: 'usr_story_looking', display_name: 'looking', teams: [], is_admin: false };
+  const token = 'synthetic-member-token-looking';
+  const server = await platform.startAutomationPlatformHttp({ store: new platform.AutomationPlatformStore(), resolveCaller: (given) => (given === token ? looking : null) });
   try {
-    return await open.tools();
+    const client = await platform.connectAutomationPlatformMcpClient({ mcpUrl: server.mcpUrl, token });
+    try {
+      return (await client.listTools()).tools.map((tool) => tool.name);
+    } finally {
+      await client.close();
+    }
   } finally {
-    await open.close();
+    await server.close();
   }
-}
-
-/** An environment the way the platform takes it: one device for every unit asked for, with invented addresses of the documentation range. */
-export function environmentOf(bedId: string, devices: ReadonlyArray<{ role: string; count: number }>) {
-  let last = 20;
-  return {
-    schema: 'automation-bed-inventory@1',
-    bed_id: bedId,
-    jump_host: '192.0.2.10',
-    gateway_endpoint: 'http://192.0.2.10:8080',
-    devices: devices.flatMap(({ role, count }) =>
-      Array.from({ length: count }, (_, index) => {
-        last += 1;
-        return { name: role + '-' + (index + 1), role, model: 'synthetic-model', management_ip: '192.0.2.' + last, interfaces: ['192.0.2.' + last + '/26'], installed_build: 'synthetic-build-1', dispatch_target: role === 'load-balancer', health: 'healthy' };
-      }),
-    ),
-    capabilities: { labels: {}, licenses: [] },
-    reserved_ips: [],
-  };
-}
-
-/** Which of the cases an answer calls compilable and which not: the ids found under the keys that say so. */
-export function verdictOf(data: unknown, ids: readonly string[]): { can: string[]; cannot: string[] } {
-  const can = new Set<string>();
-  const cannot = new Set<string>();
-  const walk = (value: unknown, key: string): void => {
-    if (typeof value === 'string') {
-      if (!ids.includes(value)) return;
-      if (/block|cannot|unable|uncompil|无法|不能|编不了/i.test(key)) cannot.add(value);
-      else if (/compil|可编|能编/i.test(key)) can.add(value);
-    } else if (Array.isArray(value)) for (const item of value) walk(item, key);
-    else if (value !== null && typeof value === 'object') for (const [name, item] of Object.entries(value)) walk(item, name);
-  };
-  walk(data, '');
-  return { can: [...can].sort(), cannot: [...cannot].sort() };
-}
-
-// ---------------------------------------------------------------- environments and original cases that name a device model
-
-/**
- * An environment the way the platform takes it, where every kind of device has the model its devices show: one device for every unit
- * asked for, with invented addresses of the documentation range. Like environmentOf, but the model is given for each kind.
- */
-export function environmentWithModels(bedId: string, devices: ReadonlyArray<{ role: string; count: number; model: string }>) {
-  const base = environmentOf(
-    bedId,
-    devices.map(({ role, count }) => ({ role, count })),
-  );
-  const models = devices.flatMap(({ role, count, model }) => Array.from({ length: count }, () => ({ role, model })));
-  return { ...base, devices: base.devices.map((device, at) => ({ ...device, model: models[at]!.model })) };
-}
-
-/** One original case and what it needs of an environment: how many devices of each kind and, where the case names one, the model of a kind. */
-export interface ModelCase {
-  autoid: string;
-  devices?: Record<string, number>;
-  models?: Record<string, string>;
-}
-
-/**
- * The need of one original case as the platform takes it (bed/match, case_requirements). The platform reads a model written in two ways:
- * as a model for a kind of device that is also counted in devices ('per-kind'), or as a list of kind, model and count ('list').
- */
-export function caseNeeding(one: ModelCase, form: 'per-kind' | 'list' = 'per-kind'): Record<string, unknown> {
-  if (form === 'per-kind') return { autoid: one.autoid, devices: one.devices ?? {}, ...(one.models === undefined ? {} : { models: one.models }) };
-  const plain = Object.fromEntries(Object.entries(one.devices ?? {}).filter(([role]) => one.models?.[role] === undefined));
-  const named = Object.entries(one.models ?? {}).map(([role, model]) => ({ role, model, count: one.devices?.[role] ?? 1 }));
-  return { autoid: one.autoid, devices: plain, ...(named.length === 0 ? {} : { device_models: named }) };
 }

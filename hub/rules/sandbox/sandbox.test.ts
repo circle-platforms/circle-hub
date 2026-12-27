@@ -1,4 +1,5 @@
 // Adversarial tests of the pack-function sandbox. Every pack here is synthetic and written to a temporary directory.
+import '../../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';

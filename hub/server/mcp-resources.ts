@@ -5,7 +5,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { KnowledgeVersionManifest, KnowledgeVersionManifestOriginal } from '../../contracts/src/knowledge.ts';
-import { flowKindLabel } from '../knowledge/api.ts';
 import { sha256Hex, type Principal } from '../records/api.ts';
 import type { ServerDeps } from './api.ts';
 import { setCommonHeaders } from './http.ts';
@@ -19,20 +18,20 @@ export const MCP_RESOURCE_TEMPLATES = [
   {
     uriTemplate: 'circle-knowledge://{system}/{+locator}',
     name: 'knowledge-source',
-    title: '平台与知识库原件',
-    description: '按系统与定位符读取已缓存或经授权的外部知识原件',
+    title: 'Originals of business systems and knowledge',
+    description: 'Reads one original by its system and locator: a stored copy, or the source itself where the account may read it',
   },
   {
     uriTemplate: 'circle-cache://{product}/{version_key}',
     name: 'knowledge-version-manifest',
-    title: '版本知识原件清单',
-    description: '读取指定产品线与版本的 knowledge-version-manifest@1 缓存清单',
+    title: 'Originals of a product version',
+    description: 'Reads the list of the stored originals of one product line and version (knowledge-version-manifest@1)',
   },
   {
     uriTemplate: 'circle-flow://{flow_id}',
     name: 'custom-knowledge-library',
-    title: '自定义知识库',
-    description: '读取已配置且经授权的自定义知识库定义',
+    title: 'Knowledge bases of users',
+    description: 'Reads the definition of a knowledge base that the account may use',
   },
 ] as const;
 
@@ -311,7 +310,7 @@ function decodeCursor(cursor: string | undefined): number {
     const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as { offset?: unknown };
     if (typeof parsed.offset === 'number' && Number.isInteger(parsed.offset) && parsed.offset >= 0) return parsed.offset;
   } catch {}
-  throw new McpError(ErrorCode.InvalidParams, '分页游标 cursor 格式无效');
+  throw new McpError(ErrorCode.InvalidParams, 'cursor is no page position of this list. Leave it out to read from the start');
 }
 
 function isTextContent(mediaType: string, bytes: Uint8Array): string | null {
@@ -361,8 +360,8 @@ export async function listResources(
       items.push({
         uri: cUri,
         name: `${manifest.product}/${manifest.version_key}`,
-        title: `${manifest.product} 版本 ${manifest.version_key} 缓存清单`,
-        description: `包含 ${manifest.originals.filter((o) => o.system !== 'cache').length} 份知识原件的清单（knowledge-version-manifest@1）`,
+        title: `Originals of ${manifest.product} ${manifest.version_key}`,
+        description: `A list of ${manifest.originals.filter((o) => o.system !== 'cache').length} stored originals (knowledge-version-manifest@1)`,
         mimeType: 'application/json',
         annotations: { lastModified: manifest.updated_at },
       });
@@ -390,7 +389,7 @@ export async function listResources(
       uri: fUri,
       name: row.flow.id,
       title: row.flow.title,
-      description: `自建知识库（${(row.visibility ?? 'personal') === 'public' ? '通用，大家都能用' : '只有维护人能用'}，来源是${flowKindLabel(row.flow.source.kind)}）`,
+      description: `A knowledge base of a user. Its source: ${row.flow.source.kind.replaceAll('_', ' ')}. ${(row.visibility ?? 'personal') === 'public' ? 'Everybody may use it' : 'Only its maintainer may use it'}`,
       mimeType: 'application/json',
     });
   }
@@ -442,20 +441,20 @@ export async function readResource(
 }> {
   const parsed = parseResourceUri(rawUri);
   if (parsed === null) {
-    throw new McpError(ErrorCode.InvalidParams, `不支持的资源 URI 格式：${rawUri}；支持的格式为 circle-cache://{product}/{version_key}、circle-knowledge://{system}/{+locator} 或 circle-flow://{flow_id}`);
+    throw new McpError(ErrorCode.InvalidParams, `The resource URI ${rawUri} has no supported form. Supported: circle-cache://{product}/{version_key}, circle-knowledge://{system}/{+locator}, circle-flow://{flow_id}`);
   }
   const readable = await readableProductsOf(deps, principal);
 
   if (parsed.kind === 'cache') {
     if (!readable.has(parsed.product)) {
       adminNote(`resources/read refused circle-cache for unreadable product ${parsed.product} by ${principal.id}`);
-      throw new McpError(ErrorCode.InvalidParams, '无权访问或不存在该版本缓存清单（SOURCE_UNAVAILABLE）');
+      throw new McpError(ErrorCode.InvalidParams, 'The cache manifest of this version is not available to you. The Hub does not say whether it exists (SOURCE_UNAVAILABLE)');
     }
     const manifests = (await deps.knowledge.cachedManifests?.(parsed.product)) ?? [];
     const manifest = manifests.find((m) => m.product === parsed.product && m.version_key === parsed.versionKey);
     if (!manifest) {
       adminNote(`resources/read cache manifest absent for ${parsed.product}/${parsed.versionKey}`);
-      throw new McpError(ErrorCode.InvalidParams, '无权访问或不存在该版本缓存清单（SOURCE_UNAVAILABLE）');
+      throw new McpError(ErrorCode.InvalidParams, 'The cache manifest of this version is not available to you. The Hub does not say whether it exists (SOURCE_UNAVAILABLE)');
     }
     const text = JSON.stringify(manifest, null, 2);
     const digest = sha256Hex(Buffer.from(text, 'utf8'));
@@ -533,7 +532,7 @@ export async function readResource(
       }
     }
     adminNote(`resources/read refused or missing ${rawUri} for ${principal.id}`);
-    throw new McpError(ErrorCode.InvalidParams, '目标知识资源不存在或当前账户无权读取（SOURCE_UNAVAILABLE）');
+    throw new McpError(ErrorCode.InvalidParams, 'This original is not available to you. The Hub does not say whether it exists (SOURCE_UNAVAILABLE)');
   }
 
   const foundFlow = await deps.knowledge.flows?.get(principal, parsed.flowId) ?? null;
@@ -556,7 +555,7 @@ export async function readResource(
     };
   }
   adminNote(`resources/read unknown/unavailable flow ${parsed.flowId} for ${principal.id}`);
-  throw new McpError(ErrorCode.InvalidParams, '目标知识流不存在或当前账户无权读取（SOURCE_UNAVAILABLE）');
+  throw new McpError(ErrorCode.InvalidParams, 'This knowledge base is not available to you. The Hub does not say whether it exists (SOURCE_UNAVAILABLE)');
 }
 
 export async function subscribeResource(
@@ -569,12 +568,12 @@ export async function subscribeResource(
 ): Promise<Record<string, never>> {
   const parsed = parseResourceUri(rawUri);
   if (parsed === null) {
-    throw new McpError(ErrorCode.InvalidParams, `无法订阅不支持的资源 URI：${rawUri}`);
+    throw new McpError(ErrorCode.InvalidParams, `The resource URI ${rawUri} has no supported form, so it cannot be subscribed to`);
   }
   const readable = await readableProductsOf(deps, principal);
   if (parsed.kind === 'cache' && !readable.has(parsed.product)) {
     adminNote(`resources/subscribe denied for product ${parsed.product} by ${principal.id}`);
-    throw new McpError(ErrorCode.InvalidParams, '无权订阅或不存在该版本缓存清单（SOURCE_UNAVAILABLE）');
+    throw new McpError(ErrorCode.InvalidParams, 'This version is not available to you. The Hub does not say whether it exists (SOURCE_UNAVAILABLE)');
   }
   if (parsed.kind === 'knowledge') {
     const manifests = (await deps.knowledge.cachedManifests?.()) ?? [];
@@ -582,14 +581,14 @@ export async function subscribeResource(
     const accepted = hit !== null || (deps.external?.accepts ? await deps.external.accepts(parsed.externalId, { principal, purpose: 'mcp resources/subscribe' }).catch(() => false) : false);
     if (!accepted) {
       adminNote(`resources/subscribe denied or unknown source ${rawUri} by ${principal.id}`);
-      throw new McpError(ErrorCode.InvalidParams, '无权订阅或找不到指定知识资源（SOURCE_UNAVAILABLE）');
+      throw new McpError(ErrorCode.InvalidParams, 'This original is not available to you. The Hub does not say whether it exists (SOURCE_UNAVAILABLE)');
     }
   }
   if (parsed.kind === 'flow') {
     const allowed = await deps.knowledge.flows?.get(principal, parsed.flowId);
     if (allowed === null || allowed === undefined) {
       adminNote(`resources/subscribe denied or unknown flow ${parsed.flowId} by ${principal.id}`);
-      throw new McpError(ErrorCode.InvalidParams, '无权订阅或找不到指定知识流（SOURCE_UNAVAILABLE）');
+      throw new McpError(ErrorCode.InvalidParams, 'This knowledge base is not available to you. The Hub does not say whether it exists (SOURCE_UNAVAILABLE)');
     }
   }
   broker.subscribe(principal.id, sessionId, rawUri);

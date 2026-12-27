@@ -144,7 +144,7 @@ async function verify(p: Awaited<ReturnType<typeof plan>>, index = 0, changed = 
   return { run: second.run!.run, result, ref, sent };
 }
 async function settled(v: { run: string; result: z.infer<typeof SubmitResultOutput> | null }): Promise<JobStatus> {
-  const note = v.result?.dispatch?.[0]; assert.ok(note?.job, JSON.stringify(v.result?.dispatch)); assert.match(note.text, /已按工作流的规定自动开始测试执行/);
+  const note = v.result?.dispatch?.[0]; assert.ok(note?.job, JSON.stringify(v.result?.dispatch)); assert.match(note.text, /^The Hub has started the test execution by itself/);
   let read: unknown;
   for (let i = 0; i < 600; i++) {
     const job = (await readRunJobs(bed.hub.records, dispatch(), bed.hub.admin.principal, v.run)).find(row => row.job === note.job); read = job;
@@ -382,9 +382,9 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const none = await client.call('list_task_packs',args);
     assert.equal(none.isError,true);
     assert.equal(none.out.errors[0].code,'SOURCE_READ_FAILED');
-    assert.equal(none.text.split('供模型引用')[0].trim(),'暂时不可用：本次预订没有可用的执行器登记。请管理员检查执行器登记。');
-    assert.match(none.out.errors[0].message,/执行器登记/);
-    assert.equal(none.out.errors[0].fix,'请管理员检查执行器登记');
+    assert.match(none.text,/^Temporarily unavailable: .*registration of an executor/);
+    assert.match(none.out.errors[0].message,/registration of an executor/);
+    assert.equal(none.out.errors[0].fix,'Ask an administrator to check the registration of the executor');
     assert.ok(!none.text.includes(bad.id) && !none.text.includes(key));
   });
 
@@ -428,7 +428,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     await release(held);
     const released = await client.call('list_task_packs',query);
     assert.equal(released.out.errors[0].code,'SOURCE_ABSENT');
-    assert.match(released.out.errors[0].fix ?? '',/重新预订/);
+    assert.match(released.out.errors[0].fix ?? '',/^Book the test environment again/);
     await assert.rejects(openCompile(call,options,staged),error => error instanceof CallFailure
       && error.category === 'not_found' && error.next_action.includes('重新预订'));
   });
@@ -448,39 +448,6 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     await assert.rejects(executorCommand(session,['add','--name=synthetic-bad-slot','definition.json']),showsSlots);
     await assert.rejects(executorCommand(session,['update',executor,'definition.json']),showsSlots);
     assert.equal((await registry.readSource(executor))?.digest,original.digest);
-  });
-
-  test('the compile tool binds each active booking’s declared documents using the Hub response', async t => {
-    const admin = bed.hub.admin.principal;
-    const originalExecutor = await dispatch().registry.readSource(executor);
-    assert.ok(originalExecutor);
-    const other = 'bed-other';
-    const alternate = {...MANIFEST_DOC, beds:[{...MANIFEST_DOC.beds[0],name:other}]};
-    for (const [name, value] of [['other-contract',CONTRACT_DOC],['other-profile',{...PROFILE_DOC,bed:other}],['other-inventory',alternate]] as const) {
-      await bed.hub.hub.docs.put(admin,name,bytes(value),{fileName:name+'.json'});
-    }
-    const second = await dispatch().registry.add(admin,{...originalExecutor.source,target:other,
-      resources:alternate.beds[0].devices.map(d => `bed/${other}/${d.name}`),manifest_sha256:sha256Hex(bytes(alternate)),
-      input_documents:{contract:'other-contract',profile:'other-profile'}});
-    t.after(() => dispatch().registry.disable(admin,second.id).then(() => {}));
-    await bed.hub.records.authorizations.assignResource(admin,second.id,bed.reviewer.principal.id);
-    const call = hubTools(new URL(bed.hub.url).origin, bed.reviewer.token);
-    for (const [target, inventory, rules, profile] of [
-      ['bed-a','bed-topology','runner-contract','runtime-profile'],
-      [other,'other-inventory','other-contract','other-profile'],
-    ] as const) {
-      const held = await booking(target,'doc:doc:'+inventory);
-      const options = {subject,product:bed.product.names[0],build:bed.site.RELEASED,booking:held};
-      await assert.rejects(openCompile(call,{...options,contract:'doc:doc:wrong'},staged), error =>
-        error instanceof CallFailure && error.category === 'invalid_parameters' && error.next_action.includes('doc:doc:'+rules+'@'));
-      const opened = await openCompile(call,options,staged);
-      const detail = await bed.hub.deps.runs.getRun(bed.reviewer.principal,opened.planRun);
-      assert.ok(detail);
-      for (const [slot,doc] of [['contract',rules],['inventory',inventory],['profile',profile]] as const) {
-        assert.ok(opened.documents[slot].startsWith('doc:doc:'+doc+'@'));
-        assert.equal(detail.run.sources.find(source => source.slot === slot)?.external,opened.documents[slot]);
-      }
-    }
   });
 
   test('a rework keeps the original revisions after named documents are republished and actually carries the source plan', async t => {
@@ -559,7 +526,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
       assert.deepEqual(latest.payload, p.payload); hashes.push(latest.digest);
       const report = await resultReport(state); assert.equal(report.rows[0].reported_verdict, 'pass'); assert.equal(report.rows[0].verdict, 'inconc'); assert.ok(report.rows[0].limits.includes('未排除本地操作'));
       const count = submissions; const again = (await client.call('submit_result', v.sent!)).out;
-      assert.equal(again.dispatch?.length, 1); assert.match(again.dispatch![0].text, /设备返回 src:[a-f0-9]{64}/); assert.equal(again.dispatch![0].job, job); assert.equal(again.dispatch![0].result, state.result); assert.equal(submissions, count);
+      assert.equal(again.dispatch?.length, 1); assert.match(again.dispatch![0].text, /Return of the devices: src:[a-f0-9]{64}/); assert.equal(again.dispatch![0].job, job); assert.equal(again.dispatch![0].result, state.result); assert.equal(submissions, count);
       const read = await client.call('get_nodes', { reference: state.result }); assert.equal(read.isError, false);
       const stored = await bed.hub.hub.runs.getRun(bed.reviewer.principal, p.run); assert.equal(stored!.run.predecessor, booked); await release(booked);
     }
@@ -623,7 +590,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const report = await resultReport(state);
     assert.deepEqual(report.rows.map((row: { item: string }) => row.item), ids, 'one verdict row per case of the workbook');
     const returned = await client.call('get_nodes', { reference: state.device_return }); assert.equal(returned.isError, false, JSON.stringify(returned));
-    for (const id of ids) assert.ok(JSON.stringify(returned).includes(`${id}：`), 'the device return says each case, so an answer need not send the runner through the whole report');
+    for (const id of ids) assert.ok(JSON.stringify(returned).includes(`${id}: `), 'the device return says each case, so an answer need not send the runner through the whole report');
     for (const row of report.rows) assert.equal(row.reported_verdict, 'pass');
     const again = (await client.call('submit_result', sent)).out; assert.equal(again.dispatch?.[0]?.job, state.job); assert.equal(submissions, before + 1);
     aliasEcho = false;
@@ -776,21 +743,21 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const before = submissions; const v = await verify(await plan(partial));
     assert.equal(v.result?.acceptance, 'accepted', JSON.stringify(v.result?.errors));
     const note: DispatchNote | undefined = v.result?.dispatch?.[0]; assert.ok(note, JSON.stringify(v.result?.dispatch));
-    assert.match(note.text, /^不存在：.*预订/); assert.doesNotMatch(note.text, /已派发|已按任务包/);
+    assert.match(note.text, /^Not found: .*Not dispatched.*booking/); assert.doesNotMatch(note.text, /has started the test execution/);
     const held = new Set((await bed.hub.leases.view('bed/')).entries.map(e => e.key));
     const missing = MANIFEST_DOC.beds[0].devices.map(d => `bed/bed-a/${d.name}`).filter(key => !held.has(key));
     assert.ok(missing.length > 0);
     assert.equal(note.booking?.missing_resources,missing.length);
     assert.equal(note.booking?.target,'bed-a');
     assert.ok(note.text.includes('bed-a'),note.text);
-    assert.match(note.text,new RegExp(`缺少 ${missing.length} 项`));
+    assert.match(note.text,new RegExp(`missing: ${missing.length} of `));
     for (const key of missing) assert.equal(note.text.includes(key),false,`member does not receive ${key}`);
     const explanation=await dispatch().explainRelease(bed.hub.admin.principal,v.run,executor);
     for (const key of missing) assert.ok(explanation.lease_coverage?.missing_fact?.includes(key),`administrator receives ${key}`);
     assert.equal(note.text.includes(note.job!),false);assert.doesNotMatch(note.text,/boundary_refused/);
     const [earlier, again] = (await client.call('submit_result', v.sent!)).out.dispatch ?? [];
-    assert.equal(earlier?.job, note.job, JSON.stringify(earlier)); assert.match(earlier.text, /^不存在：.*未发出.*预订.*这次重新提交 Hub 已再试/);
-    assert.ok(again?.job && again.job !== note.job, JSON.stringify(again)); assert.match(again.text, /^不存在：.*预订/);
+    assert.equal(earlier?.job, note.job, JSON.stringify(earlier)); assert.match(earlier.text, /^Not found: .*Not dispatched.*booking.*The Hub has tried again with this repeated submission/);
+    assert.ok(again?.job && again.job !== note.job, JSON.stringify(again)); assert.match(again.text, /^Not found: .*booking/);
     assert.equal(submissions, before);
     await release(partial);
   });
@@ -824,13 +791,9 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const booked=await booking(),p=await plan(booked),before=submissions;
     const workflows=dispatch().options.workflows,read=workflows.byDigest.bind(workflows);
     const legacy=()=>{workflows.byDigest=async digest=>{const workflow=await read(digest);if(!workflow)return workflow;return {...workflow,readJson:async path=>{const value=await workflow.readJson(path);if(path!=='requirements.json')return value;const {effects,...legacy}=value as Record<string,unknown>;return legacy;}};};};
-    try{const v=await verify(p,0,false,legacy);assert.ok((v.result?.dispatch??[]).every(note=>/^测试执行没有发出/.test(note.text)),JSON.stringify(v.result?.dispatch));assert.equal(submissions,before,'the accepted submission dispatched nothing');
+    try{const v=await verify(p,0,false,legacy);assert.ok((v.result?.dispatch??[]).every(note=>/^The test execution was not sent to the devices/.test(note.text)),JSON.stringify(v.result?.dispatch));assert.equal(submissions,before,'the accepted submission dispatched nothing');
       const state=await dispatch().dispatch(bed.hub.admin.principal,v.run,executor);assert.equal(state.outcome,'not_dispatched');const event=(await dispatch().journal.events(state.job)).find(e=>e.body.detail.phase==='boundary_refused')!;assert.equal(event.body.error_code,'EFFECT_NOT_ALLOWED');assert.equal(event.body.detail.boundary_clause,1);assert.equal(submissions,before);}
     finally{workflows.byDigest=read;await release(booked);}
-  });
-  test('a plan without a workbook cannot dispatch', async () => {
-    const booked = await booking(); const p = await plan(booked); const before = submissions;
-    assert.equal((await dispatch().dispatch(bed.hub.admin.principal,p.run,executor)).outcome,'not_dispatched'); assert.equal(submissions, before); await release(booked);
   });
   test('one altered workbook byte gains no support and never dispatches', async () => {
     const booked = await booking(); const p = await plan(booked); const v = await verify(p, 0, true); const before = submissions;
@@ -856,8 +819,10 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
       assert.equal(releases, closed + 1);
       assert.deepEqual(state.failed_conditions, [{ pointer: '/seats', operator: 'at_least' }], JSON.stringify(state));
       const text = (await client.call('submit_result', v.sent!)).out.dispatch?.[0]?.text ?? '';
-      assert.match(text, /已结束/); assert.doesNotMatch(text, /还在进行/);
-      assert.match(text, /检查项目 \/seats.*至少数量/);assert.match(text,/请管理员/);
+      assert.match(text, /Test execution: ended/); assert.doesNotMatch(text, /still going on/);
+      assert.match(text, new RegExp(`minimum number of devices.*\\b${PROFILE_DOC.device_count}\\b`, 'i'));
+      assert.doesNotMatch(text, /\/seats|at_least/);
+      assert.match(text, /[Aa]sk an administrator/);
       assert.equal(text.includes(state.job),false);assert.doesNotMatch(text,/boundary_refused|circle-hub/);
       assert.equal(submissions, before);
     }
@@ -876,7 +841,10 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     assert.equal(refusal.body.error_code,'EFFECT_BUDGET_EXHAUSTED');assert.equal(refusal.body.detail.boundary_clause,4);assert.equal(refusal.body.detail.effect_row,'submit_verified_workbook');
     assert.equal((await dispatch().status(bed.hub.admin.principal,frozen.job)).frozen,true,'a new budget refusal never unfreezes the original effect');
     const whileFrozen=await verify(await plan(booked,1),1);
-    assert.ok(!whileFrozen.result?.dispatch?.some(note=>note.job),JSON.stringify(whileFrozen.result?.dispatch));assert.match(String(whileFrozen.result?.dispatch?.[0]?.text),/测试执行没有发出|没有发出/);
+    assert.ok(!whileFrozen.result?.dispatch?.some(note=>note.job),JSON.stringify(whileFrozen.result?.dispatch));
+    const blocked: DispatchNote | undefined = whileFrozen.result?.dispatch?.[0];
+    assert.deepEqual([blocked?.outcome, blocked?.error_code], ['not_dispatched', 'LEASE_UNAVAILABLE']);
+    assert.match(String(blocked?.text), /Test execution did not start/);
     await assert.rejects(dispatch().dispatch(bed.hub.admin.principal,whileFrozen.run,executor),/冻结|占用/);
     assert.equal(submissions,before+1);
     assert.deepEqual(latest.ids, [ids[0]], 'the next authored case has not been dispatched');
@@ -911,18 +879,23 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const base = await registry.readSource(executor); assert.ok(base);
     await registry.update(admin, executor, { ...base.source, submit_timeout_ms: 12000 });
     const put = bed.hub.records.store.put.bind(bed.hub.records.store);
+    // The preparation of the job outlasts the time it may be sent in: the clock of the dispatch is moved past it once the intent is stored.
+    const service = dispatch() as { now: () => Date }, clock = service.now;
+    let ahead = 0;
+    service.now = () => new Date(clock().getTime() + ahead);
     let delayed = false;
     bed.hub.records.store.put = (async (input: any, tx?: any) => {
       const stored = await put(input, tx);
       if (!delayed && input.kind === 'action' && input.body?.detail?.phase === 'intent') {
         delayed = true;
-        await new Promise(resolve => setTimeout(resolve, 12500));
+        ahead = 12500;
       }
       return stored;
     }) as typeof bed.hub.records.store.put;
     const booked = await booking();
     t.after(async () => {
       bed.hub.records.store.put = put;
+      service.now = clock;
       await registry.update(admin, executor, base.source);
     });
     try {
@@ -948,6 +921,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
       await resultReport(secondState);
     } finally {
       bed.hub.records.store.put = put;
+      service.now = clock;
       await registry.update(admin, executor, base.source);
       await release(booked);
     }

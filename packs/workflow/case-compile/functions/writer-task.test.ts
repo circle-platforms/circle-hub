@@ -138,6 +138,31 @@ test('the calls of a step stand by what they send; those of a partition only for
   assert.ok(partition.includes('The author works inside a partition.') && partition.includes('- a line on the command line of a device: SEAT_0: cmd_seg_config\n- a line that only reads or that runs in the global session only, outside the partition: SEAT_0: cmd_enable, cmd_config\n- a line in the shell'), partition);
   assert.ok(!text.includes('outside the partition') && !writerTask({ brief: inside, knowledge, calls: CALLS.filter((call) => !call.method.startsWith('cmd_seg_')) }).includes('outside the partition'));
   assert.match(partition, /CLI_LEVEL_ENABLE, sent with cmd_seg_config:/, 'the only method there is inside');
+  // A command that the recomposition cites and the product runs in the global session alone stands there too, with the method that the check takes for it. It was missing without a word.
+  const cites = structuredClone(inside); cites.materials.commands_and_manual.global_only_paths = ['/commands/widget/on'];
+  const isGlobal = (path: string): boolean => path === '/commands/widget/on';
+  assert.match(writerTask({ brief: cites, knowledge, globalOnly: isGlobal }), /^CLI_LEVEL_CONFIG, sent with cmd_config outside the partition, in the global session only:\n- widget on /m);
+  assert.match(writerTask({ brief: cites, knowledge, globalOnly: isGlobal, calls: CALLS.filter((call) => call.method.startsWith('cmd_seg_')) }), /^CLI_LEVEL_CONFIG, in the global session only:\n- widget on /m);
+});
+
+// The program refuses a step by the scope of the actions that it carries out. A task that lists the methods of the global session alone sends the writer into that refusal.
+test('the task of a case whose actions run in different scopes names the methods of each, with the actions that they are for', () => {
+  const brief = structuredClone(briefOf()), claim = { identity: { from_plan: true }, depth: 0, quote: '分区内' };
+  const of = (...segments: Array<null | { named: false }>): string => { brief.materials.original_case.execution = { path: [], claims: segments.map((segment, i) => ({ atom_id: `a${i + 1}`, segment, ...claim })), scope: null, calls: [] }; return writerTask({ brief, knowledge, lines: ['widget on w1'], globalOnly: (path) => path === '/commands/widget/on', atoms: segments.map((_, i) => ({ atom_id: `a${i + 1}`, kind: 'action', text: '查看部件' })) }); };
+  const text = of(null, { named: false }, { named: false });
+  assert.ok(text.includes('- The author works in the global session in a1, and inside a partition in a2 and a3. The executor makes the partition on one device, before the first line that cmd_seg_config or cmd_seg_enable sends there, and removes it at the end.\n- Where lines sent to a device name an action in author_step_refs, one of them is sent in the session of that action. For an action inside the partition a line that only reads, or that runs in the global session only, is taken as well.'), text);
+  assert.ok(!text.includes('a client alone'), 'who carries an action out is not known here');
+  assert.ok(text.includes('- a line on the command line of a device, in the global session, for a1, and for every action a line that only reads or that runs in the global session only: SEAT_0: cmd_enable, cmd_config\n- a line on the command line of a device, inside the partition, for a2 and a3: SEAT_0: cmd_seg_config\n- a line in the shell of a test host: '), text);
+  assert.match(text, /^CLI_LEVEL_ENABLE, sent with cmd_enable, and inside the partition with cmd_seg_config:$/m); 
+  // A command that the product runs in the global session alone stood under a heading that offered the method of the partition for it, which the check then refused.
+  assert.match(text, /^CLI_LEVEL_CONFIG, sent with cmd_config, in the global session only:\n- widget on /m);
+  const both = structuredClone(brief); both.materials.original_case.execution = { path: [], claims: [{ atom_id: 'a1', segment: null, ...claim }, { atom_id: 'a1', segment: { named: false }, ...claim }], scope: null, calls: [] };
+  assert.ok(writerTask({ brief: both, knowledge }).includes('- The author works in the global session in a1, and inside a partition in a1: a1 has a part in each. The executor makes'));
+  const methods = (task: string): string[] => [...task.matchAll(/"method": ?"(cmd_\w+)"/g)].map((hit) => hit[1]!);
+  assert.deepEqual([methods(text)[1], methods(of({ named: false }, null))[1]], ['cmd_config', 'cmd_seg_config'], 'the step of the first action in the example');
+  // All in one partition is the case of one scope, and without methods of a partition there is none to name.
+  assert.ok(of({ named: false }, { named: false }).includes('- The author works inside a partition. The executor makes it on one device'));
+  assert.ok(!writerTask({ brief: (of(null, { named: false }), brief), knowledge, calls: CALLS.filter((call) => !call.method.startsWith('cmd_seg_')) }).includes('partition'));
 });
 
 test('the commands that are never sent stand with the calls of a step, and none of them among the commands that a method sends', () => {
@@ -245,9 +270,19 @@ test('where the last run passed and an audit then sent its plan back, the sectio
 
 test('what a specification says of the commands the recomposition names stands in the task with its file and lines, and of other commands nothing', () => {
   const text = ['# 命令', '**show widget** *\\[widget\\_name\\]*', '', '该命令用于显示部件。', '-----', '列名称含义：', 'ST：状态。', '', '**widget on**', '', '启用。'].join('\n');
-  const task = writerTask({ brief: briefOf(), knowledge, specifications: [{ reference: `src:${hash('c')}`, document: 'spec.md', path: 'recompose-run/sources/evidence', bytes: 200, text }] });
-  assert.ok(task.includes(['## Specifications bound to this compile', `- recompose-run/sources/evidence (spec.md, 200 B), cited as src:${'c'.repeat(12)}`,
-    'On `show widget`, recompose-run/sources/evidence lines 2-7:', '  **show widget** *\\[widget\\_name\\]*', '  该命令用于显示部件。', '  列名称含义：', '  ST：状态。', '', '## The test environment'].join('\n')), task);
+  const file = { reference: `src:${hash('c')}`, document: 'spec.md', path: 'recompose-run/sources/evidence', bytes: 200, text }, task = writerTask({ brief: briefOf(), knowledge, specifications: [{ ...file, quotable: true }] });
+  // The words show the form in which a plan quotes them, by the lines that stand beside them.
+  assert.ok(task.includes(`\n- Specification: recompose-run/sources/evidence (spec.md, 200 B). A locator quotes its lines: {"reference": "src:${'c'.repeat(12)}", "line_range": [<first>, <last>]}\n`), task);
+  assert.ok(task.includes(['## What the specifications say of the commands of this case',
+    'On `show widget`, recompose-run/sources/evidence lines 2-7:', '  **show widget** *\\[widget\\_name\\]*', '  该命令用于显示部件。', '  列名称含义：', '  ST：状态。', '', '## What the recomposition of the case found'].join('\n')), task);
+  // The plans of a run that is not bound to it cannot quote it. The recomposition cites it by its reference all the same.
+  const bare = writerTask({ brief: briefOf(), knowledge, specifications: [file] });
+  assert.ok(bare.includes(`\n- Specification: recompose-run/sources/evidence (spec.md, 200 B), cited as src:${'c'.repeat(12)}. A plan of this run cannot quote it\n`), bare);
+  // Beside its manual a run without a specification says that it has none, and nothing else of the task is another.
+  const none = writerTask({ brief: briefOf(), knowledge }), told = '## The specification and the manual\n- Specification: none is bound to this compile.\n- Manual of this build: the folder run/knowledge/manual. ';
+  const withManual = writerTask({ brief: briefOf(), knowledge, manual: 'run/knowledge/manual' }), at = withManual.indexOf(told);
+  assert.ok(at > 0 && !none.includes('Specification'), withManual);
+  assert.equal(withManual.slice(0, at) + withManual.slice(withManual.indexOf('\n\n', at) + 2), none);
 });
 
 test('the texts of a real contract stand in the task: the fixture of the blocks renders without a brief too', () => {
@@ -269,4 +304,26 @@ test('a read that a writer makes with the line of its task is known as one of it
   const host = { booking: 'run_1', inventory: 'doc:doc:beds' }, file = (out: string): string => /--out '([^']+)'/.exec(writerTools({ skillDir: '/pack', run: 'run', out, host }).host!)![1]!.replace('<name>', 'ports');
   assert.deepEqual([file('cases/17/plan/017.json'), file('/w/cases/17/plan/017.json'), file('plans/01.json')], ['host-reads/17-ports.txt', 'host-reads/17-ports.txt', 'host-reads/ports.txt']);
   assert.equal(hostReadNote([{ host: 'host1', file: file('cases/17/plan/017.json') }], [], '17'), 'Reads of the test hosts are in host-reads: writers of this case read 17-ports.txt');
+});
+
+test('the task has the whole command for a read of a device beside that for a test host', () => {
+  const tools = writerTools({ skillDir: '/pack', run: 'run', out: 'cases/17/plan/017.json', host: { booking: 'run_1', inventory: 'doc:doc:beds', bed: 'bed-a' } }), told = lookUpLines({ tools, workDir: '/work' }).join('\n');
+  assert.equal(tools.device, "node '/pack/tools/device-read.ts' --hub %HUB_URL% --booking 'run_1' --inventory 'doc:doc:beds' --bed 'bed-a' --device '<device>' --line '<line>' --out 'device-reads/17-<name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF");
+  assert.ok(told.includes(tools.device!) && told.includes(tools.host!) && told.includes('While a batch of this compile is out'), told);
+});
+
+test('that the executor sends a command again is told with what a check can ask, and only where this executor does', () => {
+  const task = (methods: string[]): string => writerTask({ brief: briefOf(), knowledge, checks: { steps: ['not_found'], blocks: ['found'], relations: [], again: methods.map((method) => ({ object: 'SEAT_0', method, seconds: 60, echoes: false })) } });
+  // Of the methods that read again those are named that the list of the calls has for this case: one of a partition is not offered to a case outside.
+  const told = task(['cmd_enable', 'cmd_seg_config']);
+  assert.match(told, /\n- a device command that only reads, sent with one of these methods \(SEAT_0: cmd_enable\) and [^]*above 60 s/); assert.ok(!told.includes('cmd_seg_config'), told);
+  assert.ok(!task([]).includes('sent until one output')); assert.ok(!task(['cmd_seg_config']).includes('sent until one output'));
+});
+
+test('what the manual says of a command of the case beneath the heading of another stands with the commands, word for word and with its place', () => {
+  const also = (commands: string[]): BriefKnowledge => ({ ...knowledge, nodes: new Map([...knowledge.nodes].map(([path, one]) => [path, path === '/manual/widgets' ? { ...one, entries: one.entries.map((row) => ({ ...row, data: { also_describes: [{ text: '默认停用', commands }] } })) } : one])) });
+  const task = (commands: string[], preconditions = [pre({ source_refs: [] })]): string => { const has = also(commands); return writerTask({ brief: buildCompileBrief({ item: item(preconditions), index: '01', knowledge: has, policy: null })!, knowledge: has }); };
+  assert.ok(task(['show widget', 'widget off']).includes(`What the manual says of them beneath other headings:\n- show widget: tree:${'a'.repeat(12)}/manual/widgets@${'4'.repeat(12)}\n  部件创建后默认停用。\n`), task(['show widget']));
+  assert.ok(!task(['widget off']).includes('beneath other headings'), 'no command of this case');
+  assert.equal(task(['show widget'], [pre({})]).split('部件创建后默认停用。').length, 2, 'one that the recomposition cites is told once');
 });

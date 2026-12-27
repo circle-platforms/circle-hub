@@ -11,12 +11,12 @@ import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { ValidationResult } from '../../contracts/src/validation.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
-import { openBed, type Bed } from './support/hub.ts';
+import { openSmallBed, type SmallBed } from './support/hub.ts';
 import { type McpClient } from './support/mcp.ts';
 
 describe('scenario 27: checks read bound sources by declaration', () => {
   let postgres: TemporaryPostgres;
-  let bed: Bed;
+  let bed: SmallBed;
   let client: McpClient;
   let packRoot: string;
 
@@ -105,7 +105,6 @@ describe('scenario 27: checks read bound sources by declaration', () => {
 
   before(async () => {
     postgres = await startPostgres();
-    bed = await openBed({ postgres, plm: false });
     packRoot = await mkdtemp(join(tmpdir(), 'circle-hub-accept-check-reads-'));
     const dir = join(packRoot, 'toy-check-reads-1.0.0');
 
@@ -176,9 +175,8 @@ describe('scenario 27: checks read bound sources by declaration', () => {
     );
     await writeFile(join(dir, 'pack.json'), `${JSON.stringify({ schema: 'pack@1', id: 'toy-check-reads', version: '1.0.0', kind: 'workflow', title: '合成读来源测试包', description: '测试用', files }, null, 2)}\n`);
 
-    await bed.hub.publishPack(dir);
-    await bed.hub.assignPack(bed.reviewer.principal, 'toy-check-reads');
-    client = await bed.connect(bed.reviewer, 'sess-s27-check-reads');
+    bed = await openSmallBed({ postgres, packs: [dir] });
+    client = await bed.connect(await bed.user('合成读取者', ['toy-check-reads']), 'sess-s27-check-reads');
   });
 
   after(async () => {

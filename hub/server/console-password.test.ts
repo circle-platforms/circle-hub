@@ -104,7 +104,8 @@ test('only administrators reset a member password and the generated value is ret
 });
 test('the failure limit also applies to unknown accounts and cannot be bypassed by fetching a fresh form',async()=>{
   for(let i=0;i<5;i++) assert.equal((await login({username:'合成不存在账户',password:'synthetic-wrong-password'})).status,401);
-  assert.equal((await login({username:'合成不存在账户',password:'synthetic-wrong-password'})).status,429);
+  const limited=await login({username:'合成不存在账户',password:'synthetic-wrong-password'});
+  assert.equal(limited.status,429);assert.match(limited.body,/15 分钟/,'it says when to try again');
 });
 test('a valid administrator token and a valid member token are both refused by the console sign-in, with no session',async()=>{
   assert.doesNotMatch((await send('/console/login')).body,/name="token"/,'the sign-in has no token field');
@@ -127,7 +128,8 @@ test('only a successful bridged password reset clears the target account login l
   const other=await server.records.principals.createUser(server.admin.principal,'合成保持锁定账户','user',{password:initial,mustChange:false});
   for(const target of [user,other]){
     for(let i=0;i<5;i++)assert.equal((await login({username:target.name,password:'synthetic-wrong-password'})).status,401);
-    assert.equal((await login({username:target.name,password:initial})).status,429);
+    const locked=await login({username:target.name,password:initial});
+    assert.equal(locked.status,429,'the right password waits as well');assert.match(locked.body,/15 分钟/);
   }
   const admin=cookie(await login(testConsoleCredentials(server.admin.token)),'circle_hub_session');
   const team=await send(`/console/team/${user.id}`,'GET',undefined,admin);
@@ -207,6 +209,8 @@ test('console password change and setup display NIST rules and enforce all 4 rul
   assert.equal(page.status, 200);
   assert.match(page.body, /长度 12 至 256 个字符，不含控制字符/);
   assert.match(page.body, /不能全部为同一字符/);
+  assert.match(page.body, /不能是简单连续递增或递减序列/);
+  assert.match(page.body, /不能包含[^<]*circle-hub/);
   assert.match(page.body, /不能包含当前用户名/);
   assert.match(page.body, /不能使用常见弱密码/);
 

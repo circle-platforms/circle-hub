@@ -6,15 +6,17 @@ import { PackId, RunId } from '../../contracts/src/common.ts';
 import { RUN_HISTORY_MAX_RUNS } from '../../contracts/src/run.ts';
 import { canonicalBytes, sha256Hex, type CallLogInput, type Principal } from '../records/api.ts';
 import type { ServerDeps } from './api.ts';
-import { ACCEPT_MODEL_TOKEN, authenticateAccessOnly, CONSOLE_SESSION_REFUSED } from './access-auth.ts';
+import { ACCEPT_MODEL_TOKEN, authenticateAccessOnly, CONSOLE_TOKEN_REFUSED } from './access-auth.ts';
+import { withEnglish } from './for-model.ts';
 import { finishConditionalResponse, ifNoneMatchHit } from './http.ts';
 import { digestHeader } from './local-tools.ts';
 import { newTraceId } from './trace.ts';
 
 const PREFIX = '/run-export/';
-const ABSENT = Buffer.from('没有这个运行或原件，或它不是你的运行\n');
-const UNAUTHENTICATED = Buffer.from('需要有效的 Bearer 令牌\n');
-const CONSOLE_REFUSED = Buffer.from(CONSOLE_SESSION_REFUSED + '\n');
+const FAILED = Buffer.from('The Hub failed. The reason is in its call log.\n');
+const ABSENT = Buffer.from('Not found: there is no such run or original, or the run is not yours.\n');
+const UNAUTHENTICATED = Buffer.from('A valid Bearer token is needed.\n');
+const CONSOLE_REFUSED = Buffer.from(CONSOLE_TOKEN_REFUSED + '\n');
 
 /**
  * One byte range of the complete export (RFC 9110; a single `bytes=<first>-<last>`, the end may be left out or lie past the end of the export),
@@ -27,7 +29,7 @@ const CONSOLE_REFUSED = Buffer.from(CONSOLE_SESSION_REFUSED + '\n');
 export function exportRange(bytes: Buffer, range: string, ifMatch?: string): { status: number; bytes: Buffer; headers: Record<string, string>; note: string } {
   const digest = sha256Hex(bytes), etag = `"${digest}"`;
   if (ifMatch !== undefined && ifMatch !== '*' && !ifMatch.split(',').some((tag) => tag.trim() === etag)) {
-    return { status: 412, bytes: Buffer.from(`冲突：请求头 If-Match 是“${ifMatch}”，这份导出现在的 ETag 是 ${etag}。\n`), headers: { 'content-type': 'text/plain; charset=utf-8' }, note: '分段读取：If-Match 不是这份导出现在的 ETag' };
+    return { status: 412, bytes: Buffer.from(`The export has changed: If-Match is “${ifMatch}”, and its ETag is ${etag} now.\n`), headers: { 'content-type': 'text/plain; charset=utf-8' }, note: '分段读取：If-Match 不是这份导出现在的 ETag' };
   }
   const span = /^bytes=(\d+)-(\d*)$/.exec(range);
   const first = span === null ? NaN : Number(span[1]);
@@ -36,7 +38,7 @@ export function exportRange(bytes: Buffer, range: string, ifMatch?: string): { s
   if (!(first <= last)) {
     return {
       status: 416,
-      bytes: Buffer.from(`参数无效：请求头 Range 是“${range}”，这份导出共 ${bytes.length} 个字节。只接受一个范围 bytes=<起>-<止>，止可以省略，起要小于 ${bytes.length}，止不小于起。\n`),
+      bytes: Buffer.from(`Invalid parameters: Range is “${range}”, and the export has ${bytes.length} bytes. Allowed: one range bytes=<first>-<last>. <last> may be left out, <first> has to be below ${bytes.length}, and <last> not below <first>.\n`),
       headers: { 'content-type': 'text/plain; charset=utf-8', 'content-range': `bytes */${bytes.length}` },
       note: '分段读取：Range 不是这份导出里的一个范围',
     };
@@ -109,7 +111,7 @@ export async function handleRunExport(request: IncomingMessage, response: Server
   const historyOnly = parts.length === 2 && parts[1] === 'history';
   const inputsOnly = parts.length === 2 && parts[1] === 'inputs';
   const workflow = inputsOnly && queried ? /^workflow=([^&]+)$/.exec(queried[2])?.[1] ?? '' : undefined;
-  let principal: Principal | null = null; let status = 500; let bytes: Buffer = Buffer.from('Hub 内部错误\n'); let note = '内部错误';
+  let principal: Principal | null = null; let status = 500; let bytes: Buffer = FAILED; let note = '内部错误';
   const headers: Record<string, string> = { 'content-type': 'text/plain; charset=utf-8' };
   request.resume();
   try {
@@ -118,9 +120,9 @@ export async function handleRunExport(request: IncomingMessage, response: Server
     if (!access.ok) {
       if (access.reason === 'console_session') { status = 403; bytes = CONSOLE_REFUSED; note = '控制台会话令牌'; }
       else { status = 401; bytes = UNAUTHENTICATED; note = '令牌不可用'; headers['www-authenticate'] = 'Bearer realm="circle-hub"'; }
-    } else if ((principal = access.principal) && request.method !== 'GET' && request.method !== 'HEAD') { status = 405; bytes = Buffer.from('只接受 GET 和 HEAD\n'); note = '方法不可用'; headers.allow = 'GET, HEAD'; }
+    } else if ((principal = access.principal) && request.method !== 'GET' && request.method !== 'HEAD') { status = 405; bytes = Buffer.from('Only GET and HEAD are served.\n'); note = '方法不可用'; headers.allow = 'GET, HEAD'; }
     else if (/[?%#\\]/.test(path) || !RunId.safeParse(run).success || !(parts.length === 1 || runOnly || jobsOnly || successorsOnly || knowledgeOnly || lateOnly || historyOnly || inputsOnly || sha !== null && /^[0-9a-f]{64}$/.test(sha))) { status = 404; bytes = ABSENT; note = '路径形状不对'; }
-    else if (historyOnly && limit === null) { status = 400; bytes = Buffer.from(`这个地址只接受查询参数 limit，取 1 到 ${RUN_HISTORY_MAX_RUNS} 的整数\n`); note = '查询参数不对'; }
+    else if (historyOnly && limit === null) { status = 400; bytes = Buffer.from(`Invalid parameters: this address takes limit only, an integer from 1 to ${RUN_HISTORY_MAX_RUNS}.\n`); note = '查询参数不对'; }
     else if (historyOnly) {
       status = 404; bytes = ABSENT; note = '运行不可见';
       const answer = await deps.runs.exportHistory?.(principal, run, limit === undefined ? {} : { limit: Number(limit) }) ?? null;
@@ -137,13 +139,13 @@ export async function handleRunExport(request: IncomingMessage, response: Server
     else if (lateOnly) {
       status = 404; bytes = ABSENT; note = '运行不可见';
       const answer = await deps.runs.exportLate?.(principal, run) ?? null;
-      if (answer !== null && !answer.ok) { bytes = Buffer.from('运行没有开运行后再绑定的输入（工作流没有声明，或开运行时给的是已受理结果的 rec: 引用，已冻结）；运行和已受理结果用 /run-export/<运行> 导出\n'); note = '运行没有开运行后再绑定的输入'; }
+      if (answer !== null && !answer.ok) { bytes = Buffer.from('The run has no input that is bound after its start: its workflow declares none, or a rec: reference of an accepted result was given at the start and is frozen. /run-export/<run> gives the run and its accepted result.\n'); note = '运行没有开运行后再绑定的输入'; }
       else if (answer !== null) { status = 200; bytes = Buffer.from(canonicalBytes(answer.body)); note = '开运行后再绑定的输入'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
     }
     else if (jobsOnly && deps.runs.exportJobs) {
       status = 404; bytes = ABSENT; note = '运行不可见';
       const listed = await deps.runs.exportJobs(principal, run, timedJobs ? { version: 2 } : undefined);
-      if (listed) { status = 200; bytes = Buffer.from(canonicalBytes({ schema: timedJobs ? 'run-jobs@2' : 'run-jobs@1', run, jobs: listed.jobs })); note = '运行的作业'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
+      if (listed) { status = 200; bytes = Buffer.from(canonicalBytes({ schema: timedJobs ? 'run-jobs@2' : 'run-jobs@1', run, jobs: withEnglish(listed.jobs) })); note = '运行的作业'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
     }
     else if (successorsOnly && deps.runs.exportSuccessors) {
       status = 404; bytes = ABSENT; note = '运行不可见';
@@ -156,7 +158,7 @@ export async function handleRunExport(request: IncomingMessage, response: Server
       const exported = await deps.runs.exportRun?.(principal, run, { result: parts.length === 1 }) ?? null;
       if (exported && jobsOnly) {
         const listed = await deps.runs.exportJobs?.(principal, run) ?? null;
-        if (listed) { status = 200; bytes = Buffer.from(canonicalBytes({ schema: 'run-jobs@1', run, jobs: listed.jobs })); note = '运行的作业'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
+        if (listed) { status = 200; bytes = Buffer.from(canonicalBytes({ schema: 'run-jobs@1', run, jobs: withEnglish(listed.jobs) })); note = '运行的作业'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
         else note = '作业不可读';
       } else if (exported && successorsOnly) {
         const listed = await deps.runs.exportSuccessors?.(principal, run) ?? null;
@@ -168,7 +170,7 @@ export async function handleRunExport(request: IncomingMessage, response: Server
         else note = '运行没有锁定知识根，或读者读不到它';
       } else if (exported && sha === null) {
         if (runOnly) { status = 200; bytes = Buffer.from(canonicalBytes({ schema: 'run-export@1', run_reference: exported.run_reference, run: exported.run })); note = '运行'; headers['content-type'] = 'application/json'; }
-        else if (!exported.result || exported.submission === null) { status = 409; bytes = Buffer.from('这个运行还没有已受理的提交；按回执改正并重新提交，被受理后再导出\n'); note = '没有已受理结果'; }
+        else if (!exported.result || exported.submission === null) { status = 409; bytes = Buffer.from('The run has no accepted submission yet. Correct the submission as its answer says, submit it again, and export it when it is accepted.\n'); note = '没有已受理结果'; }
         else {
           status = 200;
           bytes = Buffer.from(canonicalBytes({ schema: 'run-export@1', run_reference: exported.run_reference, accepted_result_reference: exported.accepted_result_reference, run: exported.run, result: exported.result, submission: exported.submission }));
@@ -182,12 +184,12 @@ export async function handleRunExport(request: IncomingMessage, response: Server
       } else if (exported && sha !== null) {
         const source = await deps.records.artifacts.sourceForRun(principal, sha, run) ?? await jobOutput(deps, principal, run, sha);
         if (!source) note = '原件没有绑定在这个运行上，也不是它的作业产出';
-        else if (!source.bytes) { status = 403; bytes = Buffer.from('这份原件在你的读取层级不给字节\n'); note = '读取层级不给字节'; }
+        else if (!source.bytes) { status = 403; bytes = Buffer.from('The bytes of this original are not given at your read tier.\n'); note = '读取层级不给字节'; }
         else if (sha256Hex(source.bytes) !== sha) throw new Error('integrity');
         else { status = 200; bytes = Buffer.from(source.bytes); note = '原字节已验证'; headers['content-type'] = 'application/octet-stream'; headers['content-digest'] = digestHeader(bytes); headers.etag = `"${sha}"`; }
       }
     }
-  } catch { status = 500; bytes = Buffer.from('Hub 内部错误\n'); note = '存储被改动过或读取失败'; log('运行导出：存储被改动过或读取失败'); }
+  } catch { status = 500; bytes = FAILED; note = '存储被改动过或读取失败'; log('运行导出：存储被改动过或读取失败'); }
   const notModified = status === 200 && headers.etag !== undefined && ifNoneMatchHit(request.headers['if-none-match'], headers.etag);
   const input: CallLogInput = { ...(deps.now ? { at: deps.now() } : {}), traceId: newTraceId(), userId: principal?.id ?? null, sessionId: null, tool: 'run-export', runId: RunId.safeParse(run).success ? run : null, arguments: { run: { sha256: sha256Hex(run), length: Buffer.byteLength(run) }, ...(sha ? { source: { sha256: sha } } : {}) }, callResult: status === 200 || status === 206 ? 'ok' : 'error', acceptance: null, errorCode: null, durationMs: Math.max(0, performance.now() - started), adminNote: note };
   try { await deps.records.callLog.append(input); } catch { log('运行导出：调用日志写入失败'); }

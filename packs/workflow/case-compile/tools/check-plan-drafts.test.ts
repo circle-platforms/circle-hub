@@ -196,11 +196,14 @@ test('an expected result stated as unmet is refused with the one file the flow t
 });
 
 /** Two devices, each with a method for its command line, one for the commands of the engineer level and one for a partition. `scope`: what the record says of the session that the case runs in. */
-const twoDevices = (scope?: Record<string, unknown>) => {
-  const source_atoms = [{ id: 'a1', kind: 'action', text: '合成动作', quote_ref: 'src:x' }, { id: 'e', kind: 'expectation', text: EXPECTED, quote_ref: EXPECTED_REF }];
-  const record = { schema: 'recompose-record@2', test_case_identifier: { id: 'SYN-BLOCK-1' }, traceability: { source_atoms }, test_inputs: { actions: [] }, expected_results: { slots: [] }, preconditions: [], open_issues: [], ...(scope ? { execution_context: scope } : {}) };
+const twoDevices = (scope?: Record<string, unknown> | Array<Record<string, unknown>>, change: (tree: Record<string, any>) => void = () => {}) => {
+  const source_atoms = [{ id: 'a1', kind: 'action', text: '合成动作', quote_ref: 'src:x' }, ...(Array.isArray(scope) ? [{ id: 'a2', kind: 'action', text: '合成动作二', quote_ref: 'src:y' }] : []), { id: 'e', kind: 'expectation', text: EXPECTED, quote_ref: EXPECTED_REF }];
+  const record = { schema: 'recompose-record@2', test_case_identifier: { id: 'SYN-BLOCK-1' }, traceability: { source_atoms }, test_inputs: { actions: [] }, expected_results: { slots: [] }, preconditions: [], open_issues: [], ...(Array.isArray(scope) ? { execution_parts: scope } : scope ? { execution_context: scope } : {}) };
   const f = fixture(), tree = f.catalog as Record<string, any>, calls = ['ORBIT_0', 'ORBIT_1'].flatMap((object) => ['cmd_config', 'cmd_eng', 'cmd_seg_config'].map((method) => ({ object, method })));
   for (const words of [['demo', 'tune'], ['no', 'demo', 'tune'], ['demo', 'show', 'core']]) { const declaration = `src:${tree.root}/xml@1/x/commands/${words.join('/')}`; tree.entries.push({ words, reference: `tree:${tree.root}/commands/${words.join('/')}`, signatures: [{ id: '1', reference: `${declaration}/arguments`, params: [], access: { name: 'CLI_LEVEL_ENGINEER', declaration, grammar: 'famx-command-tree@2' } }] }); }
+  // A value for which the product has no undo command.
+  tree.entries.push({ ...JSON.parse(JSON.stringify(tree.entries.find((entry: { words: string[] }) => entry.words.join(' ') === 'demo set')).replaceAll('demo/set', 'demo/rate')), words: ['demo', 'rate'] });
+  change(tree);
   f.profileDoc.seats.push({ object: 'ORBIT_1', device: 'dut1', ordinal: 1 });
   f.profileDoc.allowed.push(...calls.map((call) => ({ ...call, reviewed: true, parameters: { line: 'device_cli' } })));
   return world((contract) => {
@@ -234,6 +237,40 @@ test('a record that places the case in the global session holds each device to i
   }
 });
 
+// Case 19 of that mind map sets up a partition in the global session and works in it from then on, and no plan of it could pass.
+test('a record that places each action in a scope of its own takes the plan that has each command there, and names the action of one that is elsewhere', async () => {
+  const w = twoDevices([{ atom_id: 'a1', ...GLOBAL, quote: '合成分组' }, { atom_id: 'a2', ...PARTITION, quote: '合成分组' }]), second = { author_step_refs: ['a2'] };
+  const calls = (first = 'cmd_config', then = 'cmd_seg_config'): Sent[] => [on('ORBIT_0', 'demo set 5', first, AUTHOR), on('ORBIT_0', 'demo set 6', then, second), on('ORBIT_0', 'demo show', 'cmd_seg_config')];
+  for (const [at, plan] of FORMS) {
+    assert.deepEqual([refusals(w.check(plan(calls()))), await w.hub(plan(calls()))], [[], []], at(0));
+    // Each is undone where it was made, the partition first.
+    assert.deepEqual(w.lower(plan(calls())).steps.filter((step) => step.cleanup).map(({ method, args }) => [method, args[0]]), [['cmd_seg_config', 'no demo set'], ['cmd_config', 'no demo set']]);
+    const told = (sent: Sent[]) => w.check(plan(sent)).problems.filter((row) => row.pointer.endsWith('/method')).map((row) => [row.pointer, row.message]);
+    assert.deepEqual(told(calls('cmd_config', 'cmd_config')), [[at(1), 'Received ORBIT_0.cmd_config, and it carries out the action(s) a2 of the author, which run in a partition. The registered partition methods are ORBIT_0.cmd_seg_config.']]);
+    assert.deepEqual(told(calls('cmd_seg_config')), [[at(0), 'Received ORBIT_0.cmd_seg_config, and it carries out the action(s) a1 of the author, which run in the global session. The registered global methods are ORBIT_0.cmd_config, ORBIT_0.cmd_eng.']]);
+    // What the author removes in the partition leaves what he made in the global session, and each has its own undo.
+    const both = [on('ORBIT_0', 'demo set 5', 'cmd_config', AUTHOR), on('ORBIT_0', 'demo set 6', 'cmd_seg_config', second), on('ORBIT_0', 'no demo set', 'cmd_seg_config', second), on('ORBIT_0', 'demo show', 'cmd_seg_config')];
+    assert.deepEqual([refusals(w.check(plan(both))), await w.hub(plan(both)), w.lower(plan(both)).steps.filter((step) => step.cleanup).map(({ method, args }) => [method, args[0]])], [[], [], [['cmd_config', 'no demo set']]]);
+    const [first, then, look] = calls() as [Sent, Sent, Sent];
+    assert.deepEqual(told([then, first, look]).map(([pointer]) => pointer), [at(0)], 'into the partition ahead of what sets it up');
+    // An undo by hand goes through the session of the line that it undoes. Refused for the other one, it met all that the refusal asked for.
+    const id = (n: number): string => (at(n).startsWith('/steps') ? `step_${n + 1}` : `b${n}`), byHand = (made: Sent[], ...undos: Array<[number, Sent]>) => ({ ...plan(made), cleanup_mode: 'manual', manual_cleanup_blocks: undos.map(([n, call]) => ({ step_or_block_id: id(n), call })) });
+    const rated = [on('ORBIT_0', 'demo rate 5', 'cmd_config', AUTHOR), then, look], rate = (method: string) => byHand(rated, [0, on('ORBIT_0', 'demo rate 6', method)]);
+    assert.deepEqual([refusals(w.check(rate('cmd_config'))), await w.hub(rate('cmd_config'))], [[], []]);
+    assert.match(w.check(rate('cmd_seg_config')).problems.map(({ message }) => message).join(' | '), /The undo has to be sent in the session of the line that it undoes: this line is sent in the global session, and "demo rate 6" is given in the partition/);
+    assert.match((await w.hub(rate('cmd_seg_config'))).join(' | '), /The undo has to be sent in the session of the line that it undoes/);
+    // Another one that is right for a line of its own session is not named for it: moved as it was told, it was refused for that line.
+    const inEach = [rated[0]!, on('ORBIT_0', 'demo rate 6', 'cmd_seg_config', second), look], rates = (...undos: Array<[number, string]>) => w.check(byHand(inEach, ...undos.map(([n, value]): [number, Sent] => [n, on('ORBIT_0', `demo rate ${value}`, 'cmd_seg_config')]))).problems.map(({ message }) => message).join(' | ');
+    assert.match(rates([0, '1'], [1, '7']), /and "demo rate 1" is given in the partition/); assert.doesNotMatch(rates([0, '1'], [1, '7']), /"demo rate 7" is given/);
+    assert.doesNotMatch(rates([1, '7']), /is given in the partition/);
+    // A look in the global session is taken for what the author has in the partition, also as the only line, as the task of the writer says.
+    if (at(0).startsWith('/steps')) { const outside = plan([on('ORBIT_0', 'demo set 5', 'cmd_config', AUTHOR), on('ORBIT_0', 'demo show', 'cmd_config', second)]); assert.deepEqual([w.check(outside).problems.map(({ message }) => message), await w.hub(outside)], [[], []]); }
+    // The same line in the two sessions is two undos. The second one was dropped on the other device without a word.
+    const two = byHand(calls(), [0, on('ORBIT_1', 'no demo set')], [1, on('ORBIT_1', 'no demo set', 'cmd_seg_config')]);
+    assert.deepEqual(refusals(w.check(two)), ['/manual_cleanup_blocks/1/call/method']);
+  }
+});
+
 // A case of that mind map sets a route with a command of the engineer level. Its record has no such line; with the one of its neighbour cmd_eng was refused for the session, and every other method for the level of the command.
 // On 2026-12-23 a case in a partition lost a read in the same way: the refusal named two methods, and the check refuses both of them for this command.
 test('a command of the engineer level goes through cmd_eng in whatever session the record places the case, and the undo of the program with it', () => {
@@ -248,6 +285,70 @@ test('a command of the engineer level goes through cmd_eng in whatever session t
     }
     assert.deepEqual(twoDevices(GLOBAL).lower(plan(alone('cmd_eng'))).steps.filter((step) => step.cleanup).map(({ object, method, args }) => [object, method, args[0]]), [['ORBIT_0', 'cmd_eng', 'no demo tune']]);
   }
+});
+
+// A pair of devices synchronises what one of them was given. The plan sends nothing of it to the other, and its undo there was refused as one that matches no command of the plan (18689, case 10).
+test('an undo by hand on another device is taken where it takes back what the plan made on the first, and the check says that nobody has looked whether the other device has it', async () => {
+  const calls = [on('ORBIT_0', 'demo set 5', 'cmd_config', AUTHOR), on('ORBIT_0', 'demo tune', 'cmd_eng'), on('ORBIT_1', 'demo show')];
+  for (const [at, plan] of FORMS) {
+    const w = twoDevices(), of = (...undos: Array<[number, Sent]>) => ({ ...plan(calls), cleanup_mode: 'manual', manual_cleanup_blocks: undos.map(([n, call]) => ({ step_or_block_id: at(n).startsWith('/steps') ? `step_${n + 1}` : `b${n}`, call })) }), sent = (one: Record<string, unknown>) => w.lower(one).steps.filter((step) => step.cleanup).map(({ object, args }) => [object, args[0]]);
+    const own = [['ORBIT_0', 'no demo tune'], ['ORBIT_0', 'no demo set']], peer = on('ORBIT_1', 'no demo set');
+    // Whichever command of the plan it is written for: the undos on the first device are the program's as ever.
+    for (const n of [0, 1]) {
+      const plan = of([n, peer]);
+      assert.deepEqual([refusals(w.check(plan)), await w.hub(plan)], [[], []], `${at(n)}`);
+      assert.deepEqual(sent(plan).toSorted(), [...own, ['ORBIT_1', 'no demo set']].toSorted());
+    }
+    // Also where it is written for the look on the other device, and where the first one has undone it in the plan: left out without a word, the other device kept it.
+    const seen = of([2, peer]), gone = { ...plan([calls[0]!, on('ORBIT_0', 'no demo set'), calls[2]!]), cleanup_mode: 'manual', manual_cleanup_blocks: [{ step_or_block_id: at(0).startsWith('/steps') ? 'step_1' : 'b0', call: peer }] };
+    if (at(2).startsWith('/steps')) { assert.deepEqual([refusals(w.check(seen)), await w.hub(seen)], [[], []]); assert.deepEqual(sent(seen).toSorted(), [...own, ['ORBIT_1', 'no demo set']].toSorted()); }
+    assert.deepEqual([refusals(w.check(gone)), await w.hub(gone), sent(gone)], [[], [], [['ORBIT_1', 'no demo set']]]);
+    // What the other device was given itself has its own undo, whichever command the writer put it beside: it is sent once on each.
+    const both = [on('ORBIT_0', 'demo set 5', 'cmd_config', AUTHOR), on('ORBIT_1', 'demo set 5', 'cmd_config', AUTHOR), on('ORBIT_1', 'demo show')], first = on('ORBIT_0', 'no demo set'), id = (n: number): string => (at(n).startsWith('/steps') ? `step_${n + 1}` : `b${n}`);
+    const byHand = (made: Sent[], ...undos: Array<[number, Sent]>) => ({ ...plan(made), cleanup_mode: 'manual', manual_cleanup_blocks: undos.map(([n, call]) => ({ step_or_block_id: id(n), call })) });
+    for (const undos of [[[0, first], [1, peer]], [[1, first], [0, peer]], ...(at(2).startsWith('/steps') ? [[[2, peer]]] : [])] as Array<Array<[number, Sent]>>) assert.deepEqual([refusals(w.check(byHand(both, ...undos))), sent(byHand(both, ...undos)).toSorted()], [[], [['ORBIT_0', 'no demo set'], ['ORBIT_1', 'no demo set']]], JSON.stringify(undos));
+    // Where the first device only cleared the way for what it made, the plan owes no undo there, and none on the other device either: the two are left out alike.
+    const untune = (object: string): Sent => on(object, 'no demo tune', 'cmd_eng'), cleared = [untune('ORBIT_0'), on('ORBIT_0', 'demo tune', 'cmd_eng', AUTHOR), both[2]!];
+    for (const undos of [[[1, untune('ORBIT_0')], [1, untune('ORBIT_1')]], [[1, untune('ORBIT_1')]]] as Array<Array<[number, Sent]>>) { const one = byHand(cleared, ...undos); assert.deepEqual([refusals(w.check(one)), await w.hub(one), sent(one).filter(([object]) => object === 'ORBIT_1')], [[], [], []], JSON.stringify(undos)); assert.match(w.check(one).disclosure!, /Not sent: .*the undo "no demo tune" on ORBIT_1 \(\/manual_cleanup_blocks\/\d\)/); }
+    assert.doesNotMatch(w.check(byHand(both, [0, first], [1, peer])).disclosure!, /Not sent/);
+    if (at(2).startsWith('/steps')) {
+      // Beside a refusal the sentence says no more than it knows: the step that lacks its undo here is the one that the undo left out is for.
+      const astray = w.check(byHand([both[0]!, both[2]!], [0, untune('ORBIT_0')], [1, first]));
+      assert.ok(!astray.ok); assert.match(astray.disclosure!, /Not sent: the undo "no demo set" on ORBIT_0 \(\/manual_cleanup_blocks\/1\)\. The step that it is written for needs no undo\./); assert.doesNotMatch(astray.disclosure!, /every other step/);
+      // One undo on the other device is one, behind however many looks it is written.
+      const looks = byHand([both[0]!, both[2]!, both[2]!], [1, peer], [2, peer]);
+      assert.deepEqual([refusals(w.check(looks)), sent(looks).toSorted()], [[], [['ORBIT_0', 'no demo set'], ['ORBIT_1', 'no demo set']]]);
+      // So is one that is written for a step of the other device and for one of the first: it was sent there twice.
+      const beside = byHand([both[0]!, on('ORBIT_1', 'demo tune', 'cmd_eng'), both[2]!], [1, untune('ORBIT_1')], [0, peer], [1, peer]);
+      assert.deepEqual(sent(beside).toSorted(), [['ORBIT_0', 'no demo set'], ['ORBIT_1', 'no demo set'], ['ORBIT_1', 'no demo tune']]);
+      // Each one that is left out is named.
+      const seven = [1, 2, 3, 4, 5, 6, 7], none = byHand([both[0]!, both[2]!], ...seven.map((n): [number, Sent] => [1, on('ORBIT_1', `demo rate ${n}`)]));
+      assert.deepEqual(seven.filter((n) => !w.check(none).disclosure!.includes(`"demo rate ${n}" on ORBIT_1 (/manual_cleanup_blocks/${n - 1})`)), []);
+    }
+    // A value that the plan set on the first device is set back on the other one too, wherever the undo is written.
+    const rate = (object: string, value: number, more = {}): Sent => on(object, `demo rate ${value}`, 'cmd_config', more), rated = [rate('ORBIT_0', 5, AUTHOR), both[2]!];
+    for (const n of at(1).startsWith('/steps') ? [0, 1] : [0]) { const one = byHand(rated, [0, rate('ORBIT_0', 6)], [n, rate('ORBIT_1', 6)]); assert.deepEqual([refusals(w.check(one)), await w.hub(one), sent(one).toSorted()], [[], [], [['ORBIT_0', 'demo rate 6'], ['ORBIT_1', 'demo rate 6']]], String(n)); }
+    // What the plan made nowhere is one too many there as well, and it stands for no undo on the first device.
+    const two = (first: Sent[]) => ({ ...plan([...first, on('ORBIT_1', 'demo show')]), cleanup_mode: 'manual', manual_cleanup_blocks: [{ step_or_block_id: at(0).startsWith('/steps') ? 'step_1' : 'b0', call: on('ORBIT_1', 'no demo tune', 'cmd_eng') }] });
+    assert.match(w.check(two([on('ORBIT_0', 'demo set 5', 'cmd_config', AUTHOR)])).problems.map(({ message }) => message).join(' | '), /(?:^| \| )the cleanup has a further configuring command that matches no command the plan runs: "no demo tune"/);
+  }
+});
+
+// The first look on the other device can find what the plan gave that device itself, and the look in vain can miss it for a reason of its own: the plan then passed where nothing had ever been synchronised.
+test('a name that was removed on one device is gone on the other one only where no command of the plan has it there', () => {
+  const w = twoDevices(undefined, (tree) => {
+    const param = (type: string, more = {}) => ({ name: 'value', type, native_type: { name: `synthetic-${type}`, declaration: `src:${tree.root}/json@1/p/types/${type}`, grammar: 'synthetic-tree@1' }, ...more }), name = param('string'), index = param('int', { minimum: 1, maximum: 100 });
+    for (const [words, params] of [['demo key import', [name, index]], ['no demo key', [name, index]], ['demo note', [name, name]]] as const) { const path = `/commands/${words.replaceAll(' ', '/')}`; tree.entries.push({ words: words.split(' '), reference: `tree:${tree.root}${path}`, signatures: [{ id: path, reference: `src:${tree.root}/xml@1/x${path}/arguments`, params }] }); }
+    tree.policy.inverse_rules = [{ source_prefix: '/commands', inverse_prefix: '/commands/no' }, { source_prefix: '/commands/no', inverse_prefix: '/commands' }];
+  });
+  const A = 'ORBIT_0', B = 'ORBIT_1', key = 'demo key import kk 1', gone = 'no demo key kk 1', look = on(B, 'demo show'), first = on(A, key, 'cmd_config', AUTHOR);
+  /** The name is looked for in vain at the end, and found at the look before it. */
+  const said = (calls: Sent[], undos: Array<[number, Sent]> = []) => { const seen = calls.slice(0, -1).findLastIndex((call) => call.args[0] === 'demo show') + 1, found = w.check(draft({ steps: calls, expects: [{ ...judged, after: seen, text: 'kk' }, { after: calls.length, locator: LOCATOR, text: 'kk', op: 'not_found' }], ...(undos.length ? { cleanup_mode: 'manual', manual_cleanup_blocks: undos.map(([n, call]) => ({ step_or_block_id: `step_${n + 1}`, call })) } : {}) })); return refusals(found); };
+  assert.deepEqual(said([first, look, on(A, gone), look]), [], 'what the first device was given came to the other one');
+  assert.deepEqual(said([first, on(B, key), on(B, gone), look, on(A, gone), look]), [], 'and what the plan took away again there is no hindrance');
+  assert.deepEqual(said([first, on(B, 'demo note kk vv'), look, on(A, gone), look], [[1, on(B, 'demo note kk ww')]]), ['/expects/1/text']);
+  assert.deepEqual(said([first, on(B, key), look, on(A, gone), look], [[1, on(B, gone)]]), ['/expects/1/text']);
+  assert.deepEqual(said([first, look, on(A, gone), on(B, key), look], [[3, on(B, gone)]]), ['/expects/1/text']);
 });
 
 // "the value is not one of the declared values" was the whole answer. Of 22 writers that gave such a value, a path, six wrote its first word alone, and five of them were sent back for it, one twice (2026-12-26).

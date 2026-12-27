@@ -11,7 +11,7 @@ test('source reply recovery requires current access, the same tier and clean sou
   const artifact={body:{scan:{inspected:true,truncated:false,findings:[] as unknown[]}}};
   const deps={records:{artifacts:{source:async()=>allowed?{bytes:tier==='retain_only'?null:bytes,size:bytes.length,mediaType:'text/plain',readTier:tier}:null,records:async()=>[{body:{scan:{...artifact.body.scan,findings:clean?[]:[{}]}}}]}},knowledge:{},runs:{}} as unknown as ServerDeps;
   const args={reference:`src:${sha}`},answer={call_result:'ok',errors:[],trace,content:{reference:args.reference,read_tier:'model_readable',readable:true,text:'合成原文'}};
-  const recovered=await recoverRead(deps,user,args,answer,trace,at);assert.equal(recovered?.content?.text,'合成原文');assert.match(recovered!.content!.note!,/历史快照/);
+  const recovered=await recoverRead(deps,user,args,answer,trace,at);assert.equal(recovered?.content?.text,'合成原文');assert.ok(recovered!.content!.note!.includes(trace)&&recovered!.content!.note!.includes(at),'the note names the call and its time');
   allowed=false;assert.equal(await recoverRead(deps,user,args,answer,trace,at),null);
   allowed=true;tier='retain_only';assert.equal(await recoverRead(deps,user,args,answer,trace,at),null);
   tier='model_readable';clean=false;assert.equal(await recoverRead(deps,user,args,answer,trace,at),null);
@@ -25,7 +25,7 @@ test('a tree reply is recovered only while its root, source captures and dynamic
   const deps={records:{artifacts:{source}},knowledge:{__context:{admin:user,records:{artifacts:{source}}},treeReader:()=>({hasRoot:async()=>rootAllowed}),rootSources:async()=>[{sha256:sha,artifact:sourceRecord}],layers:{contributions:{readView:async()=>({record:contribution,status:held?'credential_unreadable':'valid',contribution:{}})}},feeding:{recordState:async()=>({validity:withdrawn?'invalid':'valid'})}},runs:{}} as unknown as ServerDeps;
   const args={root,paths:['/synthetic'],depth:0};
   const answer={call_result:'ok',errors:[],trace,root,nodes:[{path:'/synthetic',reference:`tree:${root}/synthetic`,name:'合成节点',level:'leaf',digest:'f'.repeat(64),children:[],entries:[],contributions:[{record:contribution,status:'valid',note:'合成引用'}],feeding_objects:[{object:'b'.repeat(64),reference:`rec:${feeding}`}]}],coverage:{complete:true,examined:1,total:1}};
-  const recovered=await recoverRead(deps,user,args,answer,trace,at);assert.equal(recovered?.nodes?.[0].name,'合成节点');assert.match(recovered!.coverage!.note!,/历史快照/);
+  const recovered=await recoverRead(deps,user,args,answer,trace,at);assert.equal(recovered?.nodes?.[0].name,'合成节点');assert.ok(recovered!.coverage!.note!.includes(trace)&&recovered!.coverage!.note!.includes(at));
   rootAllowed=false;assert.equal(await recoverRead(deps,user,args,answer,trace,at),null);rootAllowed=true;
   sourceAllowed=false;assert.equal(await recoverRead(deps,user,args,answer,trace,at),null);sourceAllowed=true;
   held=true;assert.equal(await recoverRead(deps,user,args,answer,trace,at),null);held=false;

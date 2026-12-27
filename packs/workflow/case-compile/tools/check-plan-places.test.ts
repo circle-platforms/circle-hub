@@ -14,7 +14,7 @@ import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
 
 // A plan-ir file is checked as the program sends it: a step that widens the terminal of a host, one step for each part of a file and the undo of each
 // configuring command stand between and behind the steps of its writer, who has only the file.
-const LOCATOR={reference:EXPECTED_REF},AUTHORED=['a1','a2'].map(id=>({id,kind:'action',text:`合成动作 ${id}`,quote_ref:`src:${'d'.repeat(64)}/kityminder@1/n/${id}`}));
+const LOCATOR={reference:EXPECTED_REF},AUTHORED=['a1','a2'].map(id=>({id,kind:'action',text:`合成动作 ${id}`,quote_ref:EXPECTED_REF.replace('expected',id)}));
 function world(over:{policy?:Record<string,unknown>;recomposed?:boolean;title?:string}={}){
  const f=fixture(),cg=caseGroup({contract:f.contractDoc,profile:f.profileDoc,manifest:f.inventory},{leases:{now:'2026-10-23T02:00:00.000Z',entries:[]}}),policy={...f.catalog.policy,...over.policy};
  const record={schema:'recompose-record@2',test_case_identifier:{id:'SYN-BLOCK-1'},traceability:{source_atoms:[...AUTHORED,{id:'e',kind:'expectation',text:EXPECTED,quote_ref:EXPECTED_REF}]},test_inputs:{actions:[]},expected_results:{slots:[{slot_id:'e1',atom_id:'e'}]},preconditions:[],open_issues:[]};

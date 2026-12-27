@@ -157,7 +157,7 @@ skill 只在会话加载后启动 `after_tool` 钩子，且默认不采。用户
 
 整合提案只收 `operation-integration@1` 的 observation、procedure、pitfall，引用必须是已上传原件的带行号逐字片段。脚本核验整份清单和引用后开独立回注运行，从运行回答取 product/root；操作者给的构建仅用于运行锁定，不进入提交条目。Hub 对同字节输出取本次运行绑定的具体 artifact，不任选旧上传。模型不能写版本或 Hub 采集字段。`receipts.jsonl` 只追加，未受理返回非零。
 
-清单没有外部信任锚，能重写整个状态目录并重算全部摘要的人可伪造自洽链；这里保证的是检出未同步重算的修改，不是抗恶意重写。验收 `tests/acceptance/37-operation-capture.test.ts` 使用临时 PostgreSQL、真实 Hub 和合成 ORBIT/COMET，未安装到真实 Circle home，未验证真实设备效果；没有启动完整 Circle 会话，协议测试直接执行安装后的 `hooks.json`。
+清单没有外部信任锚，能重写整个状态目录并重算全部摘要的人可伪造自洽链；这里保证的是检出未同步重算的修改，不是抗恶意重写。验收 `tests/acceptance/42-r5-t4-2-operations.test.ts` 使用临时 PostgreSQL、真实 Hub 和合成 ORBIT/COMET，未安装到真实 Circle home，未验证真实设备效果；没有启动完整 Circle 会话，协议测试直接执行安装后的 `hooks.json`。
 
 ## Circle 的 Jev skill
 

@@ -1,9 +1,9 @@
-import { ATTRIBUTION, PRODUCER_KIND } from '../../contracts/generated/vocabulary.ts';
+// The words for a claim, a layer and a result where a person reads them: the console and the command line. What a tool says to a model is in text.ts.
 import { DISPLAY_ORDER } from '../../contracts/generated/protocol.ts';
-import { LAYER, VERDICT, axisLabel, axisUiLabel, labelOf, uiLabelOf, type Attribution, type Epistemic, type ExitAction, type Layer, type ProducerKind, type Reason, type Verdict } from '../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION, VERDICT, axisLabel, axisUiLabel, labelOf, uiLabelOf, type Acceptance, type Layer, type Reason, type Verdict } from '../../contracts/generated/vocabulary.ts';
 import type { Claim } from '../../contracts/src/claim.ts';
 import type { Coverage } from '../../contracts/src/common.ts';
-import { EXIT_NOT_RECORDED, isUnknownVerdict, type LayerResult, type RequirementResult } from '../../contracts/src/validation.ts';
+import { EXIT_NOT_RECORDED, deliveryCountsOf, isUnknownVerdict, type DeliveryCounts, type DeliveryDispositions, type ItemResult, type LayerResult, type RequirementResult } from '../../contracts/src/validation.ts';
 import { toolLocalMinute } from '../telemetry/api.ts';
 
 type DisplayLabel = (typeof DISPLAY_ORDER)[number];
@@ -158,63 +158,29 @@ export function statusText(r: Pick<RequirementResult, 'status' | 'unsatisfied_re
   return `${labelOf('requirement_status', r.status)}${judged?'（'+labelOf('epistemic','model_judgment')+'）':''}${r.unsatisfied_reason ? `（${labelOf('unsatisfied_reason', r.unsatisfied_reason)}）` : ''}`;
 }
 
-/** One requirement of an item: every declared layer's terminal, 本层不适用 for the others (display rule 4), then the status. */
-export function requirementText(r: RequirementResult, labels: Labels = MODEL_LABELS): string {
-  const declared = r.layers.map((layer) => terminalText(layer, labels));
-  const others = LAYER.filter((layer) => !r.layers.some((l) => l.layer === layer)).map((layer) => `${labels.of('layer', layer)}：${NOT_APPLICABLE}`);
-  return `${r.requirement}：${[...declared, ...others].join('；')}；${statusText(r, labels)}`;
-}
-
-export const USER_REASON = Object.fromEntries(ATTRIBUTION.map(code => [code, uiLabelOf('attribution', code)])) as Record<Attribution, string>;
-
-export const USER_DECIDER = Object.fromEntries(PRODUCER_KIND.map(code => [code, uiLabelOf('producer_kind', code)])) as Record<ProducerKind, string>;
-
-export const USER_VERDICT = { pass: '正确', fail: '错误', inconc: null, error: null, none: null } as const satisfies Record<Verdict, string | null>;
-
-export function userVerdict(verdict: Verdict | undefined): string | null | undefined {
-  return verdict === undefined ? undefined : USER_VERDICT[verdict];
-}
-
-const REASON_ATTRIBUTION = {
-  no_check: 'data_gap', check_error: 'unattributed', timeout: 'transient', missing_input: 'data_gap',
-  declared_skip: 'unattributed', not_covered: 'data_gap', awaiting_step: 'data_gap', output_failed: 'unattributed',
-  repair_exhausted: 'unattributed', budget_exhausted: 'unattributed', integrity_unproven: 'data_gap',
-} as const satisfies Record<Reason, Attribution>;
-
 /**
  * What a workflow's items are called when it declares no word of its own (workflow.json item_label): the model's term for
- * the smallest unit of work (W01). The Hub's answers say it wherever they name the items of a run.
+ * the smallest unit of work (W01). The console says it wherever it names the items of a run.
  */
 export const DEFAULT_ITEM_LABEL = '条目';
 
-const NEXT_STEP = {
-  reread: '程序重新读取资料', reconcile: '程序重新检查资料', observe: '程序重新观察',
-  request: '用户补齐资料', rerun: (item: string) => `用户重新检查${item}`, reevaluate: '程序重新检查结论',
-} as const satisfies Record<ExitAction, string | ((item: string) => string)>;
-
-export function userReason(layer: Pick<LayerResult, 'attribution' | 'reason'>): string {
-  return USER_REASON[layer.attribution ?? (layer.reason !== undefined ? REASON_ATTRIBUTION[layer.reason] : 'unattributed')];
+/** The reasons of the items a partition holds with a reason (held back, incomplete), counted in order of first use: （模型声明跳过 47，提交未覆盖 3）; nothing when none carries one. */
+function reasonCounts(items: readonly ItemResult[] | undefined, { of: labelOf }: Labels = MODEL_LABELS): string {
+  const counted = new Map<Reason, number>();
+  for (const item of items ?? []) if ('reason' in item) counted.set(item.reason, (counted.get(item.reason) ?? 0) + 1);
+  return counted.size === 0 ? '' : `（${[...counted].map(([reason, n]) => `${labelOf('reason', reason)} ${n}`).join('，')}）`;
 }
 
-export function userNextStep(layer: Pick<LayerResult, 'exit'>, item: string = DEFAULT_ITEM_LABEL): string {
-  if (layer.exit === undefined) return '用户检查资料后重新交给 Hub 检查';
-  const step = NEXT_STEP[layer.exit.action];
-  return typeof step === 'function' ? step(item) : step;
+/** Items per delivery disposition (a declared skip is told apart from an item the submission did not cover) and the items with an unknown verdict (V03 R[4]); unknown is never an error. */
+export function countsText(counts: DeliveryCounts, partitions?: DeliveryDispositions, labels: Labels = MODEL_LABELS): string {
+  const { of: labelOf, axis: axisLabel } = labels;
+  const shown = DELIVERY_DISPOSITION.map((p) => `${labelOf('delivery_disposition', p)} ${counts[p]}${reasonCounts(partitions?.[p], labels)}`).join('，');
+  return `${axisLabel('delivery_disposition')}：${shown}；${labelOf('verdict', 'inconc')} ${counts.unknown}${counts.pending_unknown ? `；其中 ${counts.pending_unknown} 个还有未决未知` : ''}`;
 }
 
-/** One claim as a sentence for a member; `item` is what the run's workflow calls its items. */
-export function userClaimText(claim: Claim, item: string = DEFAULT_ITEM_LABEL): string {
-  const verdict = userVerdict(claim.statement.verdict);
-  const partial = claim.qualifier.coverage?.complete === false || claim.qualifier.marks.includes('partial');
-  const unknown = partial || claim.validity.status !== 'valid' || verdict === null;
-  const status = unknown ? '未知' : claim.qualifier.epistemic === 'model_judgment' || claim.warrant.producer === 'model' ? '未确认' : '已确认';
-  const judgment = unknown ? undefined : verdict;
-  const parts = [claim.statement.text, `状态${status}`, judgment === undefined ? undefined : `判断${judgment}`];
-  if (unknown || judgment === '错误') {
-    parts.push(`原因${USER_REASON[partial ? 'data_gap' : claim.statement.reason === undefined ? 'unattributed' : REASON_ATTRIBUTION[claim.statement.reason]]}`, `下一步由用户检查${item}和资料`);
-  }
-  const quotes = claim.resolutions?.filter(value => !value.references.includes(value.text)).map(value => value.text) ?? [];
-  if (quotes.length) parts.push(`证据${quotes.join('；')}`);
-  parts.push(`决定者${USER_DECIDER[claim.warrant.producer]}`);
-  return join(parts, '；');
+/** The delivery counts line: receipt, items per disposition and the items with an unknown verdict. */
+export function countsLine(acceptance: Acceptance, partitions: DeliveryDispositions | undefined, labels: Labels = MODEL_LABELS): string {
+  const receipt = `${labels.axis('acceptance')}：${labels.of('acceptance', acceptance)}`;
+  if (partitions === undefined) return `${receipt}；没有分区（未受理的提交不分区）`;
+  return `${receipt}；${countsText(deliveryCountsOf(partitions), partitions, labels)}`;
 }

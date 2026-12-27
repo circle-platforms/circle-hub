@@ -6,6 +6,7 @@ import { ValidationResult } from '../../../contracts/src/validation.ts';
 import { IntegrityError, recordDigest, sha256Hex, type ActionBody, type IndexEntry, type Page, type RecordStore, type StoredRecord, type Transaction } from '../../records/api.ts';
 import { parseReference } from '../../refs/api.ts';
 import { step } from '../../telemetry/api.ts';
+import { RUN_DUE, dueHour } from '../packs/active-compiles.ts';
 import { ENGINE_COMPONENT } from './deps.ts';
 import { isObject } from './util.ts';
 
@@ -14,6 +15,8 @@ export const INDEX = {
   runUser: 'runs.user',
   runPack: 'runs.pack',
   runStarted: 'runs.started',
+  /** The hour of the deadline of a run (dueHour): a publication reads the runs that can still be handed in and no other. */
+  runDue: RUN_DUE,
   runUserPack: 'runs.user_pack',
   runPredecessor: 'runs.predecessor',
   runClientKey: 'runs.client_key',
@@ -229,6 +232,7 @@ export async function putRun(store: RecordStore, body: RunRecord, createdAt: str
     { key: INDEX.runPack, value: record.pack.slice(0, record.pack.indexOf('@')) },
     // The listing order (runCandidates): started_at, then the run; both are ASCII without spaces.
     { key: INDEX.runStarted, value: `${record.started_at} ${record.run}` },
+    { key: INDEX.runDue, value: dueHour(record) },
   ];
   if (record.runner !== undefined) {
     index.push({ key: INDEX.runUser, value: record.runner });

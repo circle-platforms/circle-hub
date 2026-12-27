@@ -1,3 +1,4 @@
+import '../testing/quick-sandbox.ts';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import ExcelJS from 'exceljs';

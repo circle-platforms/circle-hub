@@ -3,7 +3,10 @@
 // - Never flashes silently in multi-version switching / confirmation-gated calls;
 // - Aborts immediately on first step failure with { failed_step, failed_device, log_excerpt, recoverable_state };
 // - Forbids claiming automatic rollback to the previous version unless reboot_and_probe_version actually observed it.
+import { formatCallErrorEnglish } from '../../../contracts/generated/protocol.ts';
+import { countOf } from '../../../contracts/src/english.ts';
 import type { VersionServerClient } from './mcp-server.ts';
+import { CHECKSUM_MISMATCH } from './types.ts';
 import type { DeviceUpgradeTarget, RecoverableState, UpgradeExecutorHooks, UpgradeStageName, UpgradeStageRecord, VersionUpgradeResult } from './types.ts';
 
 export interface RunUpgradePlanInput {
@@ -34,23 +37,23 @@ function unverifiedRecoverableState(step: UpgradeStageName, hookResult: { observ
       rollback_ready: rollbackReady,
       partition_intact: partitionIntact,
       rollback_claim_permitted: true,
-      summary: `在 ${step} 实测读取到原版本 ${observed}，已核实回到原版本。`,
+      summary: `The step ${step} read the former build ${observed} on the device: the device is back on it.`,
     };
   }
   const detail =
     observed !== null
-      ? `实测设备版本为 ${observed}（未证实回到原版本 ${previousBuild ?? '未知'}）`
-      : `在 ${step} 阶段中止，尚未通过 reboot_and_probe_version 实测读回原版本号`;
+      ? `the device shows the build ${observed}, which is not known to be the former one (${previousBuild ?? 'unknown'})`
+      : `the install stopped at the step ${step}, and no build was read on the device after it`;
   const posture = rollbackReady
-    ? '主分区保留原系统或双分区回滚区就绪，可通过控制口/管理口重装恢复'
-    : '需要管理员介入通过控制台/串口恢复';
+    ? 'The former system is still on a partition, and the device can be restored over its console or its management port'
+    : 'An administrator has to restore the device over its console or its serial port';
   return {
     confirmed: observed !== null,
     observed_build: observed,
     rollback_ready: rollbackReady,
     partition_intact: partitionIntact,
     rollback_claim_permitted: false,
-    summary: `未实测回退到原版本：${detail}；${posture}。`,
+    summary: `That the device went back to its former build was not observed: ${detail}. ${posture}.`,
   };
 }
 
@@ -75,7 +78,7 @@ export async function executeBedVersionUpgrade(input: RunUpgradePlanInput): Prom
       bed_id: input.bed_id,
       target_build: input.target_build,
       estimated_install_seconds: 0,
-      estimated_display: '未知',
+      estimated_display: 'unknown',
       confirmation_required: needConfirm,
       awaiting_confirmation: false,
       status: 'failed',
@@ -111,7 +114,7 @@ export async function executeBedVersionUpgrade(input: RunUpgradePlanInput): Prom
         rollback_ready: true,
         partition_intact: true,
         rollback_claim_permitted: false,
-        summary: '尚未开始升级任何设备，等待确认。',
+        summary: 'No device was changed yet.',
       },
       stages: [],
     };
@@ -124,7 +127,7 @@ export async function executeBedVersionUpgrade(input: RunUpgradePlanInput): Prom
       bed_id: input.bed_id,
       target_build: input.target_build,
       estimated_install_seconds: 0,
-      estimated_display: `所有目标设备已处于构建 ${input.target_build}，无须重装。`,
+      estimated_display: `Every device under test has the build ${input.target_build} already, and nothing has to be installed.`,
       confirmation_required: needConfirm,
       awaiting_confirmation: false,
       status: 'succeeded',
@@ -134,16 +137,16 @@ export async function executeBedVersionUpgrade(input: RunUpgradePlanInput): Prom
         rollback_ready: true,
         partition_intact: true,
         rollback_claim_permitted: false,
-        summary: `所有设备已运行目标构建 ${input.target_build}。`,
+        summary: `Every device has the build ${input.target_build}.`,
       },
-      stages: input.devices.map((d) => ({ step: 'reboot_and_probe_version', device: d.device, outcome: 'skipped', detail: '已是目标构建' })),
+      stages: input.devices.map((d) => ({ step: 'reboot_and_probe_version', device: d.device, outcome: 'skipped', detail: 'has the build already' })),
     };
   }
 
   const anchorDevice = targets[0]!.device;
   const catalog = await input.client.lookupXml({ build: input.target_build });
   if (!catalog.ok || catalog.entries.length === 0) {
-    const msg = catalog.message ?? `不存在：版本目录 XML 未包含构建 ${input.target_build}。请检查版本服务器目录后重试。`;
+    const msg = catalog.message ?? formatCallErrorEnglish('not_found', `The version catalog has no build ${input.target_build}`, 'An administrator checks the catalog of the version server');
     stages.push({ step: 'fetch_xml', device: anchorDevice, outcome: 'failed', detail: msg });
     return {
       schema: 'version-server-upgrade@1',
@@ -167,9 +170,9 @@ export async function executeBedVersionUpgrade(input: RunUpgradePlanInput): Prom
 
   const artifact = await input.client.getArtifact(input.target_build, { verify_bytes: true });
   if (!artifact.ok || artifact.bytes === undefined) {
-    const isChecksum = !artifact.ok && artifact.message.includes('校验');
+    const isChecksum = !artifact.ok && artifact.code === CHECKSUM_MISMATCH;
     const step: UpgradeStageName = isChecksum ? 'checksum_verify' : 'download_image';
-    const msg = !artifact.ok ? artifact.message : '暂时不可用：未能读取构建构件字节。请检查版本服务器后重试。';
+    const msg = !artifact.ok ? artifact.message : formatCallErrorEnglish('temporarily_unavailable', 'The file of the build could not be read', 'An administrator checks the version server');
     if (isChecksum) stages.push({ step: 'download_image', device: anchorDevice, outcome: 'done' });
     stages.push({ step, device: anchorDevice, outcome: 'failed', detail: msg });
     return {
@@ -185,7 +188,7 @@ export async function executeBedVersionUpgrade(input: RunUpgradePlanInput): Prom
       failed_step: step,
       failed_device: anchorDevice,
       log_excerpt: msg,
-      error_text: `暂时不可用：${msg}`,
+      error_text: msg,
       recoverable_state: unverifiedRecoverableState(step, { partition_intact: true, rollback_ready: true }, targets[0]!.current_build),
       stages,
     };
@@ -198,7 +201,7 @@ export async function executeBedVersionUpgrade(input: RunUpgradePlanInput): Prom
       const outcome = await fn();
       if (outcome.ok) {
         if (step === 'reboot_and_probe_version' && outcome.observed_build !== input.target_build) {
-          const mismatchMsg = `设备 ${target.device} 重启后实测版本为 ${outcome.observed_build ?? '未知'}，与目标 ${input.target_build} 不符`;
+          const mismatchMsg = `${target.device} shows the build ${outcome.observed_build ?? 'unknown'} after its restart, and ${input.target_build} was to be installed`;
           stages.push({ step, device: target.device, outcome: 'failed', detail: mismatchMsg });
           return {
             schema: 'version-server-upgrade@1',
@@ -213,7 +216,7 @@ export async function executeBedVersionUpgrade(input: RunUpgradePlanInput): Prom
             failed_step: step,
             failed_device: target.device,
             log_excerpt: outcome.log_excerpt ?? mismatchMsg,
-            error_text: `暂时不可用：${mismatchMsg}，已停止，没有再往后装。`,
+            error_text: formatCallErrorEnglish('temporarily_unavailable', `${mismatchMsg}. The install stopped, and no further device was touched`),
             recoverable_state: unverifiedRecoverableState(step, outcome, target.current_build),
             stages,
           };
@@ -235,7 +238,7 @@ export async function executeBedVersionUpgrade(input: RunUpgradePlanInput): Prom
         failed_step: step,
         failed_device: target.device,
         ...(outcome.log_excerpt !== undefined ? { log_excerpt: outcome.log_excerpt } : {}),
-        error_text: `暂时不可用：设备 ${target.device} 在 ${step} 阶段失败，已停止，没有再往后装。`,
+        error_text: formatCallErrorEnglish('temporarily_unavailable', `The install failed on ${target.device} at the step ${step}. It stopped there, and no further device was touched`),
         recoverable_state: unverifiedRecoverableState(step, outcome, target.current_build),
         stages,
       };
@@ -278,7 +281,7 @@ export async function executeBedVersionUpgrade(input: RunUpgradePlanInput): Prom
       rollback_ready: true,
       partition_intact: true,
       rollback_claim_permitted: false,
-      summary: `已确认全部 ${targets.length} 台设备重启并实测运行构建 ${input.target_build}。`,
+      summary: `${countOf(targets.length, 'device')} restarted and ${targets.length === 1 ? 'shows' : 'show'} the build ${input.target_build}.`,
     },
     stages,
   };

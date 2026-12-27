@@ -63,9 +63,6 @@ export interface Inventory {
   reserved_ips: string[];
 }
 
-/** The steps of an install, in the order the component takes them. */
-export type InstallStep = 'fetch_xml' | 'download_image' | 'checksum_verify' | 'transfer_to_bed' | 'pre_flash_backup' | 'apply_image' | 'reboot_and_probe_version';
-
 interface StepResult {
   ok: boolean;
   log_excerpt?: string;
@@ -182,10 +179,10 @@ export const sha256Of = (bytes: Uint8Array): string => createHash('sha256').upda
 /** Whether a text states how long something takes, as one of the given lengths in seconds, minutes or hours. */
 export function statesDuration(text: string, seconds: number[]): boolean {
   return seconds.some((total) => {
-    const forms = [`${total}\\s*秒`];
-    if (total % 60 === 0) forms.push(`${total / 60}\\s*分钟`, `${total / 60}\\s*分(?!钟)`);
-    else if (total > 60) forms.push(`${Math.floor(total / 60)}\\s*分钟?\\s*${total % 60}\\s*秒`);
-    if (total % 3600 === 0) forms.push(`${total / 3600}\\s*小时`);
+    const forms = [`${total} seconds?`];
+    if (total % 60 === 0) forms.push(`${total / 60} minutes?`);
+    else if (total > 60) forms.push(`${Math.floor(total / 60)} minutes? ${total % 60} seconds?`);
+    if (total % 3600 === 0) forms.push(`${total / 3600} hours?`);
     return forms.some((form) => new RegExp('(?<!\\d)' + form).test(text));
   });
 }
@@ -325,9 +322,6 @@ export function listingOf(answer: PlatformAnswer): Listing {
   return { ...answer, beds: items.map(bedOf), gaps: Object.fromEntries(gaps.map((item) => [String(item.bed_id), gapOf(item)])) };
 }
 
-/** What a refused occupation says is missing (the same words as a match, in the refusal itself). */
-export const missingIn = (answer: PlatformAnswer): Gap => gapOf(answer.data);
-
 /** One original case of a mind map and what it needs from an environment. */
 export interface CaseNeed {
   id: string;
@@ -412,8 +406,6 @@ export interface Fleet {
   touched(): boolean;
   /** What the device received to be installed; null when nothing reached it. */
   received(device: string): Received | null;
-  /** The device fails at this step of an install (and keeps what it ran before). */
-  failAt(device: string, step: InstallStep, log?: string): void;
 }
 
 interface FleetKit {
@@ -427,35 +419,23 @@ function newFleet(): FleetKit {
   const written = new Map<string, string>();
   const steps: string[] = [];
   const got = new Map<string, Received>();
-  const breaks = new Map<string, { step: InstallStep; log: string }>();
-  const failing = (device: string, step: InstallStep): { ok: false; log_excerpt: string } | null => {
-    const planned = breaks.get(device);
-    return planned !== undefined && planned.step === step ? { ok: false, log_excerpt: planned.log } : null;
-  };
   const hooks: InstallHooks = {
     async transferToBed({ device, build, imageBytes, sha256 }) {
       steps.push('transfer_to_bed:' + device);
-      const failed = failing(device, 'transfer_to_bed');
-      if (failed !== null) return failed;
       got.set(device, { build, sha256, bytes: imageBytes });
       return { ok: true };
     },
     async preFlashBackup({ device }) {
       steps.push('pre_flash_backup:' + device);
-      return failing(device, 'pre_flash_backup') ?? { ok: true };
+      return { ok: true };
     },
     async applyImage({ device, build }) {
       steps.push('apply_image:' + device);
-      const failed = failing(device, 'apply_image');
-      // The write did not start: the device still has what it ran, and what it ran can be put back.
-      if (failed !== null) return { ...failed, partition_intact: true, rollback_ready: true };
       written.set(device, build);
       return { ok: true };
     },
     async rebootAndProbeVersion({ device }) {
       steps.push('reboot_and_probe_version:' + device);
-      const failed = failing(device, 'reboot_and_probe_version');
-      if (failed !== null) return { ...failed, observed_build: running.get(device) ?? null };
       const now = written.get(device) ?? running.get(device) ?? 'unknown';
       running.set(device, now);
       written.delete(device);
@@ -470,7 +450,6 @@ function newFleet(): FleetKit {
       calls: () => [...steps],
       touched: () => steps.length > 0,
       received: (device) => got.get(device) ?? null,
-      failAt: (device, step, log = 'synthetic device failure') => void breaks.set(device, { step, log }),
     },
   };
 }

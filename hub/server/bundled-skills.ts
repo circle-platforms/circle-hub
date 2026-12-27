@@ -2,7 +2,9 @@
 import { readFileSync } from 'node:fs';
 import { PackManifest } from '../../contracts/src/pack.ts';
 import type { PackSummary } from '../../contracts/src/run.ts';
+import { PACK_ENGLISH, PackEnglish } from '../../contracts/src/sentences.ts';
 import { canonicalBytes, sha256Hex } from '../records/api.ts';
+import { learnEnglish } from './english/catalogue.ts';
 
 export interface BundledSkillFile {
   pack: string;
@@ -27,6 +29,9 @@ function loadBundledSkill(skillDirectory: URL): BundledSkill {
       return [path, { path, sha256, text: bytes.toString('utf8') }];
     }),
   );
+
+  const english = files.get(PACK_ENGLISH);
+  if (english !== undefined) learnEnglish(manifest.id, PackEnglish.parse(JSON.parse(english.text)).sentences);
 
   const summary: PackSummary = {
     id: manifest.id,

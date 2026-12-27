@@ -128,7 +128,10 @@ export interface FlowSearchHit {
 }
 
 export interface FlowSearchResult {
+  /** The best of them, at most FLOW_SEARCH_LIMIT. */
   matches: FlowSearchHit[];
+  /** How many passages hold the words in all. */
+  total: number;
   warnings: ProtocolError[];
 }
 
@@ -821,7 +824,7 @@ export class KnowledgeFlows {
    */
   async search(caller: Principal, words: string, scope: KnowledgeSearchScope = 'all', limit = FLOW_SEARCH_LIMIT): Promise<FlowSearchResult> {
     await this.#activeUser(caller);
-    const result: FlowSearchResult = { matches: [], warnings: [] };
+    const result: FlowSearchResult = { matches: [], total: 0, warnings: [] };
     if (scope === 'shared' || words.trim() === '') return result;
     const warn = (row: FlowRecordResult, message: string, fix: string): void => {
       result.warnings.push({ code: 'SOURCE_UNAVAILABLE', path: `/${row.flow.id}`, message: `知识库“${cut(row.flow.title, 60)}”：${message}；未检索该知识库`, fix });
@@ -906,6 +909,7 @@ export class KnowledgeFlows {
     }
     found.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path) || a.entry.localeCompare(b.entry));
     result.matches = found.slice(0, limit).map(({ score: _score, ...hit }) => hit);
+    result.total = found.length;
     return result;
   }
 

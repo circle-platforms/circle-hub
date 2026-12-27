@@ -1,3 +1,4 @@
+import '../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -5,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import {
   CORE_NAMES_CHECK,
   DEFAULT_EXCEPTIONS_PATH,
@@ -70,6 +72,25 @@ test('repository production modules under hub/ and contracts/src/ match core-nam
     removeWhen: 'C6',
   }));
   assert.deepEqual(coreNamesNoPackProblems(ROOT, { exceptions: syntheticExceptions }), []);
+});
+
+test('no string of a core production module is the id or a name of a product, or the id of its line', () => {
+  const products = loadPackCatalog(ROOT).filter((pack) => pack.kind === 'product');
+  const identities = new Set(products.flatMap((pack) => {
+    const product = JSON.parse(readFileSync(join(ROOT, pack.directory, 'product.json'), 'utf8')) as { id: string; names: string[] };
+    return [pack.id, product.id, ...product.names];
+  }));
+  assert.ok(products.length >= 2 && identities.size >= 4, [...identities].join(', '));
+  const said: string[] = [];
+  for (const { file, source } of loadCoreProductionModules(ROOT)) {
+    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    const walk = (node: ts.Node): void => {
+      if (ts.isStringLiteralLike(node) && identities.has(node.text)) said.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
+      ts.forEachChild(node, walk);
+    };
+    walk(tree);
+  }
+  assert.deepEqual(said, []);
 });
 
 test('pack enumeration dynamically reads packs/{product,skill,system,workflow}/*/pack.json from disk', () => {

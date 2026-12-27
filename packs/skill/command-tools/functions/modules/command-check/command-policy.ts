@@ -37,6 +37,31 @@ export function writesConfiguration(policy:CommandPolicy,path:string,access:stri
  if(!policy.configuration_access||access===null)return true;
  return policy.configuration_access.includes(access);
 }
+/** The commands that the contract of an executor never lets through, by their path, the path above them or a word of it. */
+export interface DestructivePaths {exact:readonly string[];prefixes:readonly string[];segments:readonly string[]}
+export const DESTRUCTIVE='the contract declares the command destructive: it is not sent, and a plan with it is refused';
+/** Why a plan gives no undo for a command, whatever its arguments are, and in words. */
+export interface OwesNoUndo {kind:'never_sent'|'read_only'|'nothing_to_undo'|'not_configuration';says:string;prefix?:string;levels?:string[]}
+/**
+ * The one answer of the look-up and of the brief of a case, from what the check of a plan goes by as well (writesConfiguration, and the paths of the contract): up to case-compile 3.47.0 the brief knew neither the commands that are never sent
+ * nor those that leave nothing to undo, and asked for an undo that the look-up said was not needed. signatures: those of the command in the locked tree.
+ */
+export function owesNoUndo(policy:Pick<CommandPolicy,'read_only'|'no_undo'|'configuration_access'>|null,path:string,signatures:readonly unknown[],destructive?:DestructivePaths):OwesNoUndo|null {
+ if(destructive&&(destructive.exact.includes(path)||destructive.prefixes.some(prefix=>within(path,prefix))||path.split('/').some(word=>destructive.segments.includes(word)||destructive.segments.includes(decodeURIComponent(word)))))return {kind:'never_sent',says:DESTRUCTIVE};
+ if(!policy)return null;
+ const prefix=policy.read_only.find(one=>within(path,one));if(prefix!==undefined)return {kind:'read_only',says:`read-only under ${prefix}`,prefix};
+ const without=noUndoOf(policy,path);if(without!==null)return {kind:'nothing_to_undo',says:`the product declares that it leaves nothing to undo: ${without}`};
+ if(!policy.configuration_access)return null;
+ const levels=new Set<string>();
+ for(const signature of signatures.filter(isRecord)){const access=typeof signature.reference==='string'?signatureAccess(signatures,signature.reference):null;if(access===null||policy.configuration_access.includes(access))return null;levels.add(access);}
+ return levels.size?{kind:'not_configuration',says:`access level ${[...levels].join(', ')} is outside the declared configuration levels`,levels:[...levels]}:null;
+}
+const counted=(signatures:readonly unknown[])=>signatures.filter(isRecord).map(signature=>Array.isArray(signature.params)?signature.params:[]);
+/** Whether some line of a command can say all that the other side of its declared pair takes: "link off <host>" cannot for "link on <host> <port>", and then no undo follows from it. Of a side without signatures it is not known that it cannot. */
+export const fillsPair=(own:readonly unknown[],other:readonly unknown[]):boolean=>{
+ const least=counted(other).map(params=>params.filter(param=>!isRecord(param)||param.optional!==true).length);
+ return !own.length||!least.length||Math.max(...counted(own).map(params=>params.length))>=Math.min(...least);
+};
 const wordsOf=(prefix:string)=>pathSegments(prefix)!.slice(1).map(decodeURIComponent);
 export function inverseLine(policy:CommandPolicy,line:string):string|null {
  const tokens=commandTokens(line,policy.lexer);if(!tokens)return null;

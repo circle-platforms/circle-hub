@@ -683,7 +683,7 @@ repair, previews, admin and user views, tamper detection; cluster cleanup on SIG
 
 `RecordInput.unique_key` atomically binds `(kind, unique_key)` to one immutable record (1–1000 UTF-8 bytes, no NUL); concurrent duplicates return the first verified record with `created: false`, and `RecordStore.getByKey` reads through the public API. `createRecordStore` exposes a shared writer for callers owning a transaction.
 
-`RecordStore.findBatch` / `findDigestsBatch` issue uniform ascending and descending `record_index` queries in two grouped statements at most (keeping index order scans); `callLog.latestAtByRun` aggregates latest call timestamps by run in SQL, and `readScopeValue` memoizes derived request-scoped maps (such as console display names) within `withReadScope` until `retireReadScope()`. Migration 4 (`knowledge_space_search_record`) indexes `knowledge_space_search(record, version)` so `PgSpaceSearchIndex.search` filters active versions without full-table sequential scans. Migrations 1–3 (`baseline`, `external_member_identities`, `token_scope`) remain immutable and verified by `migrations.snapshot.test.ts`.
+`RecordStore.findBatch` / `findDigestsBatch` issue uniform ascending and descending `record_index` queries in two grouped statements at most (keeping index order scans); `RecordStore.indexValues` gives the distinct values that the records of a kind have at an index key, in one statement without a body: it names what to look at, and a read of the record decides; `callLog.latestAtByRun` aggregates latest call timestamps by run in SQL, and `readScopeValue` memoizes derived request-scoped maps (such as console display names) within `withReadScope` until `retireReadScope()`. Migration 4 (`knowledge_space_search_record`) indexes `knowledge_space_search(record, version)` so `PgSpaceSearchIndex.search` filters active versions without full-table sequential scans. Migrations 1–3 (`baseline`, `external_member_identities`, `token_scope`) remain immutable and verified by `migrations.snapshot.test.ts`.
 
 ## Noncanonical stored representations
 
@@ -1313,6 +1313,8 @@ and accepts only a team or all enabled accounts (for business systems; environme
 enabled administrators read all enabled shared business-system resources by default without an extra `resource_assign` grant (revised R01 R[2], R[13]), while non-admin members require a team or `*` grant and disabled/deleted accounts receive `false`. A single SQL permission snapshot collects the
 current account, direct decisions, team registrations, membership decisions, team grants and pack audiences. The same
 snapshot drives `canUse`, `packs`, resource grants and pack-user sharing. Batch pack/user queries use that implementation.
+It holds the decisions on `assign`, `resource_assign` and `share`. What an account published and how a resource is configured
+is asked of the records.
 Frozen runs, remote work and stored results are not cancelled or rewritten by team withdrawal.
 
 Wiring the kit's `teams` member belongs to the index.ts owner. System actor identity remains undecided; no new account,

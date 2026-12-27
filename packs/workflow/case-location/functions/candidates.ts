@@ -53,9 +53,9 @@ const dateOf = (releasedAt: string): string => (/^\d{4}-\d{2}-\d{2}/.test(releas
  * release state written apart (a formal release and the built time are different things). */
 function candidateText(candidate: Candidate): string {
   const family = `${candidate.name}（${candidate.family}${candidate.alias ? `，基于 ${candidate.base}` : ''}）`;
-  const built = candidate.built_at === null ? '制作时间未知' : `制作于 ${builtText(candidate.built_at)}`;
+  const built = candidate.built_at === null ? `${family}制作时间未知` : `${family}制作于 ${builtText(candidate.built_at)}`;
   const released = candidate.released ? `，已发布 ${dateOf(candidate.released_at ?? '')}` : '，未发布';
-  return `${family}${built}${released}`;
+  return `${built}${released}`;
 }
 
 /** How many candidates the statement writes out; the rest are counted, not listed. */

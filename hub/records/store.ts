@@ -176,7 +176,7 @@ export class PgRecordStore implements RecordStore {
     return result.rows.map(row => verifiedRecord<B>(row,tx));
   }
 
-  async findLacking<B = unknown>(query: { kind: import('./api.ts').RecordKind; key: string; values: readonly string[]; lacking: string }, tx?: Transaction): Promise<StoredRecord<B>[]> {
+  async findLacking<B = unknown>(query: { kind: import('./api.ts').RecordKind; key: string; values: readonly string[]; lacking: string; limit?: number }, tx?: Transaction): Promise<StoredRecord<B>[]> {
     for (const key of [query.key, query.lacking]) if (typeof key !== 'string' || !INDEX_KEY.test(key)) throw new TypeError('invalid index key');
     if (!RecordKindSchema.safeParse(query.kind).success) throw new TypeError('unknown record kind');
     const values = [...new Set(query.values.filter(isIndexValue))];
@@ -185,7 +185,7 @@ export class PgRecordStore implements RecordStore {
       `SELECT r.seq,r.id,r.digest,r.kind,r.schema,r.provenance,r.created_at,r.body FROM hub_read_records() r
        WHERE r.kind=$1 AND r.digest IN (SELECT i.digest FROM record_index i WHERE i.key=$2 AND i.value=ANY($3::text[]))
          AND NOT EXISTS (SELECT 1 FROM record_index m WHERE m.digest=r.digest AND m.key=$4)
-       ORDER BY r.seq`, [query.kind, query.key, values, query.lacking], tx);
+       ORDER BY r.seq LIMIT $5`, [query.kind, query.key, values, query.lacking, query.limit ?? null], tx);
     return result.rows.map(row => verifiedRecord<B>(row,tx));
   }
 
@@ -335,6 +335,27 @@ export class PgRecordStore implements RecordStore {
          ORDER BY i.record_seq LIMIT 1
        ) AS matched`, query.kind === undefined ? [query.key, values] : [query.key, values, query.kind], tx);
     return new Map(result.rows.map(row => [row.value, row.digest]));
+  }
+
+  async indexValues(query: { kind: import('./api.ts').RecordKind; key: string; values?: readonly string[]; beside?: IndexEntry }, tx?: Transaction): Promise<string[]> {
+    for (const key of [query.key, ...(query.beside === undefined ? [] : [query.beside.key])]) if (typeof key !== 'string' || !INDEX_KEY.test(key)) throw new TypeError('invalid index key');
+    if (!RecordKindSchema.safeParse(query.kind).success) throw new TypeError('unknown record kind');
+    const params: unknown[] = [query.key, query.kind];
+    let where = 'i.key=$1 AND r.kind=$2';
+    if (query.values !== undefined) {
+      const values = [...new Set(query.values.filter(isIndexValue))];
+      if (!values.length) return [];
+      params.push(values);
+      where += ` AND i.value=ANY($${params.length}::text[])`;
+    }
+    if (query.beside !== undefined) {
+      if (!isIndexValue(query.beside.value)) return [];
+      params.push(query.beside.key, query.beside.value);
+      // The digests are found first, once. Joined, the planner matches both index entries row by row until the table has statistics.
+      where += ` AND i.digest=ANY(ARRAY(SELECT b.digest FROM record_index b WHERE b.key=$${params.length - 1} AND b.value=$${params.length}))`;
+    }
+    const result = await this.#db.query<{ value: string }>(`SELECT DISTINCT i.value FROM record_index i JOIN hub_read_records() r ON r.digest=i.digest WHERE ${where}`, params, tx);
+    return result.rows.map(row => row.value);
   }
 
   async appendHorizon(): Promise<AppendHorizon> {

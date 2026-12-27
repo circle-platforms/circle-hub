@@ -9,15 +9,13 @@ import { readonlyLinuxRefusal } from '../functions/readonly-linux.ts';
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
 import { englishCallError, failCall, parseCliOptions } from '../functions/text.ts';
 import { HOST_READS_DIRECTORY, readFileName, whyFile, wordsProblem } from '../functions/device-read-lines.ts';
-import { bodyOf, headOf, notReadText, readDevice, sizeOf, waitMs } from './device-read.ts';
+import { bodyOf, headOf, notReadText, readDevice, SHOWN_CHARS, sizeOf, waitMs } from './device-read.ts';
 import { hubTools, type CallTool } from './open-compile.ts';
 import { resolveCwdRoots, resolveInsideCwd } from './workspace-path.ts';
 
 // Only the writer of a plan reads what this tool prints: the pipeline starts it too and reads the files alone.
 const USAGE = "host-read.ts --hub <MCP address> --booking <run id of the test-bed booking> --inventory <doc:doc:name> --host <test host> --line <read-only Linux command> --out <path under host-reads/> [--bed <test environment>] [--wait <seconds>]";
 
-/** An answer up to this length is printed as well. A writer opened the file of 10 of its 16 reads in a call of its own; of 184 reads of one compile half had at most 88 characters and 173 at most 2,000. */
-const SHOWN_CHARS = 2_000;
 export interface HostRead { read: true; file: string; host: string; line: string; lines: number; chars: number; truncated: boolean }
 export interface NoHostRead { read: false; why: string }
 
@@ -56,7 +54,7 @@ export async function main(
     if ('why' in got) {
       // The words of the Hub stand where the output would have been, for the people who run the bed.
       await writeFile(whyFile(target.canonical), got.why + '\n', { mode: 0o600 });
-      process.stdout.write(JSON.stringify({ read: false, why: notReadText(`test host ${host}`, line, got) } satisfies NoHostRead) + '\n');
+      process.stdout.write(JSON.stringify({ read: false, why: await notReadText(`test host ${host}`, line, got) } satisfies NoHostRead) + '\n');
       return SYSEXITS.EX_OK;
     }
     const head = `${headOf(got, `Read-only output of host ${host} for "${line}"`, 'host')}# It shows the tools, ports and services of the host as they are. It does not take the place of a test result.\n`;

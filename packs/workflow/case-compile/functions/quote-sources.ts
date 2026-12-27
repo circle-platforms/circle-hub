@@ -4,12 +4,12 @@ import type {LockedTree} from './generated/skills/command-tools/command-check/ca
 import {LISTED_LIMIT,PLAN_DATA,refusalEnglish} from './refusal-form.ts';
 import {isRecord,type Outcome} from './text.ts';
 import {branchNotesOf} from './branch-notes.ts';
+import {MAX_FRAGMENT_BYTES,specificationTexts} from './bound-specifications.ts';
 import type {QuotePlace} from './subject.ts';
 import type {FragmentRead} from '../../../../contracts/generated/vocabulary.ts';
 
 type Row={[key:string]:any};
 export const QUOTE_MISMATCH='QUOTE_MISMATCH';
-const MAX_FRAGMENT_BYTES=1024*1024;
 
 const MAX_REFERENCE_LENGTH=8192;
 const MAX_SEGMENTS=256;
@@ -66,7 +66,8 @@ export function treeAddress(reference:string):TreeAddress|null{
  return DIGEST.test(entry)?{root,path,entry}:null;
 }
 
-export function frozenSourceTexts(run:Record<string,unknown>):Map<string,string>{
+/** The texts that the run holds: those of its items, and with its `objects` (loadRunLoweringInputs) those of the specifications that it is bound to. */
+export function frozenSourceTexts(run:Record<string,unknown>,objects?:Readonly<Record<string,unknown>>):Map<string,string>{
  const texts=new Map<string,string>();
  for(const item of Array.isArray(run.items)?run.items:[]){
   const fields=isRecord(item)&&isRecord(item.fields)?item.fields:{};
@@ -81,11 +82,13 @@ export function frozenSourceTexts(run:Record<string,unknown>):Map<string,string>
   for(const [reference,parts] of cells)if(parts.length===1||!texts.has(reference))texts.set(reference,parts.join(''));
   for(const note of branchNotesOf(fields))texts.set(note.reference,note.text);
  }
- return texts;
+ return new Map([...texts,...specificationTexts(run,objects)]);
 }
-export interface QuoteView {root:string|null;tree?:LockedTree;texts:ReadonlyMap<string,string>}
-export function frozenQuoteView(run:Record<string,unknown>,tree?:LockedTree):QuoteView{
- return {root:typeof run.root==='string'?run.root:null,...(tree!==undefined?{tree}:{}),texts:frozenSourceTexts(run)};
+/** originals: the digests of the originals that the run is bound to, where its sources are known. */
+export interface QuoteView {root:string|null;tree?:LockedTree;texts:ReadonlyMap<string,string>;originals?:ReadonlySet<string>}
+export function frozenQuoteView(run:Record<string,unknown>,tree?:LockedTree,objects?:Readonly<Record<string,unknown>>):QuoteView{
+ return {root:typeof run.root==='string'?run.root:null,...(tree!==undefined?{tree}:{}),texts:frozenSourceTexts(run,objects),
+  ...(Array.isArray(run.sources)?{originals:new Set(run.sources.flatMap(source=>/^src:([0-9a-f]{64})/.exec(isRecord(source)?String(source.reference):'')?.[1]??[]))}:{})};
 }
 type Read={text:string}|{refusal:Refusal}|{unread:string};
 function read(reference:string,view:QuoteView):Read{
@@ -93,7 +96,9 @@ function read(reference:string,view:QuoteView):Read{
  if(reference.startsWith('entry:'))return {refusal:'entry_unaddressed'};
  if(!reference.startsWith('tree:')){
   const text=view.texts.get(reference);
-  return text!==undefined?{text}:{unread:'the text of this fragment or record is not in the frozen run'};
+  if(text!==undefined)return {text};
+  // The Hub reads an original only where the run is bound to it, and refuses the whole hand-in for one quote of another: left unread here, it would be found when the plans of a batch go in together.
+  return reference.startsWith('src:')&&view.originals?.has(reference.slice(4,68))===false?{refusal:'not_bound'}:{unread:'the text of this fragment or record is not in the frozen run'};
  }
  const address=treeAddress(reference);
  if(address===null)return {refusal:'malformed'};
@@ -113,6 +118,11 @@ function read(reference:string,view:QuoteView):Read{
   text=found.statement;
  }else text=entries.length>0?entries.map(row=>String(row.statement)).join('\n\n'):(node.children as Row[]).map(child=>String(child.name)).join('\n');
  return Buffer.byteLength(text,'utf8')>MAX_FRAGMENT_BYTES?{refusal:'too_large'}:{text};
+}
+
+export function quoteText(reference: string, view: QuoteView): string | undefined {
+ const fragment = read(reference, view);
+ return 'text' in fragment ? fragment.text : undefined;
 }
 
 export interface EntrySpan {file:string;from:number;to:number}
@@ -150,19 +160,22 @@ const quoted=(value:string):string=>{const characters=[...value];return `"${char
 // The rule of the Hub core (quote@1) run on the machine of the writer: only the self-check of a plan calls it, so its messages are for a model. The Hub says the same in its own Chinese words.
 const REFUSAL_WORDS={
  malformed:'the reference is not in one of the forms src:<digest>, tree:<root>/<path>@<entry> and rec:<record>#/<field>',
+ not_bound:'the reference names an original that this run is not bound to',
  entry_unaddressed:'an entry: reference alone is no ground for a quote',
  no_fragment:'the reference leads to no fragment',
  too_large:'the fragment the reference leads to is over the size limit',
 } as const satisfies Partial<Record<FragmentRead,string>>;
 export type Refusal=keyof typeof REFUSAL_WORDS;
-const COPY_REFERENCE=`copy the reference as it stands behind "${ENTRY_HEADING.trim()}" in the heading of the entry in knowledge/manual.txt or commands.txt, a blank in its path as %20`;
-const NOWHERE='copy the sentence word for word from the frozen knowledge (knowledge/manual.txt, commands.txt), not reworded, joined or shortened, or quote another one: as it is written here it stands nowhere in the download (the entries of the tree and the texts of the frozen items were searched)';
-function nextStep(kind:Refusal|'mismatch',text:string,held:Holders):string{
+const COPY_REFERENCE=`copy the reference as it stands behind "${ENTRY_HEADING.trim()}" in the heading of the entry in the manual or in knowledge/commands.txt, a blank in its path as %20`;
+const nowhere=(from:string):string=>`copy the sentence word for word from ${from}, not reworded, joined or shortened, or quote another one: as it is written here it stands nowhere in the download (the entries of the tree and the texts that the run holds were searched)`;
+const NOWHERE=nowhere('the frozen knowledge (the manual and knowledge/commands.txt)');
+function nextStep(kind:Refusal|'mismatch',text:string,held:Holders,reference:string):string{
  const there=held.total===1?`the sentence stands at ${held.names[0]}; set reference to that`:held.total>1?`the sentence stands at the ${held.total} places allowed above; set reference to one of them (those of the node you cite come first)`:null;
  switch(kind){
-  case 'mismatch':return blank(text)?'copy one sentence of the knowledge word for word; a quote is not empty or blank':there??NOWHERE;
+  case 'mismatch':return blank(text)?'copy one sentence of the knowledge word for word; a quote is not empty or blank':there??(reference.startsWith('tree:')?NOWHERE:nowhere('the text of that reference'));
   case 'malformed':return `${COPY_REFERENCE}; ${there??NOWHERE}`;
   case 'entry_unaddressed':return `write it as tree:<root>/<path>@<entry>; ${there??NOWHERE}`;
+  case 'not_bound':
   case 'no_fragment':return there??NOWHERE;
   case 'too_large':return `cite a smaller fragment; ${there??NOWHERE}`;
  }
@@ -189,7 +202,7 @@ export function quoteVerdicts(item:string,places:readonly QuotePlace[],view:Quot
    place:`${PLAN_DATA}${place}/${field}`,...(field==='reference'?{seen:reference}:{}),
    ...('text' in got?{also:[`The fragment ${field==='text'?`${reference} `:''}reads ${quoted(got.text)}`]}:{}),
    ...(held.total>1?{allowed:held.names}:{}),
-   next:nextStep(kind,text,held),
+   next:nextStep(kind,text,held,reference),
   });
   outcomes.push({verdict:'fail',code:QUOTE_MISMATCH,statement:english,...base,pointer:`/data${place}/${field}`,data:{quote:text,reference,why:kind,english}});
  }
