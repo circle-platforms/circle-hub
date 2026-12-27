@@ -61,7 +61,11 @@ export function releaseMissingFacts(checks: NonNullable<JobStatus['admin_release
 /** The digests a runner states of itself, as a precheck compares them with its registration: they differ after the runner was replaced and nothing else was. */
 const RUNNER_IDENTITY = new Set(['interface_sha256', 'source_sha256', 'version']);
 
-export function readConditionFact(condition: {pointer:string;operator:string}): DispatchMissingFact {
+export function readConditionFact(condition: {pointer:string;operator:string}, expected?: unknown): DispatchMissingFact {
+  // Only the required device count is public. Other expected values and the raw readings stay private.
+  if (condition.pointer === '/seats' && condition.operator === 'at_least' && typeof expected === 'number' && Number.isSafeInteger(expected) && expected >= 0) {
+    return { fact: `测试环境至少需要 ${expected} 台设备，当前未能确认数量符合要求`, next_action: '请管理员查看检查结果，处理后再试' };
+  }
   const stated = /^\/runtime\/.*\/([a-z0-9_]+)$/.exec(condition.pointer)?.[1];
   if (stated !== undefined && RUNNER_IDENTITY.has(stated)) return {fact:'执行器与登记的版本或内容不一致',next_action:'请管理员检查执行器的登记信息，更新后再试'};
   return {fact:'测试环境未通过执行前的检查',next_action:'请管理员查看检查结果，处理后再试'};
@@ -90,7 +94,11 @@ export function statusDiagnostics(job: Pick<RunJob, 'job' | 'status' | 'ended' |
   } else {
     for (const fact of status.member_missing_facts ?? []) missing_facts.push({ fact: clip(fact.fact), next_action: clip(fact.next_action) });
     if (status.admin_release) missing_facts.push(...releaseMissingFacts(status.admin_release));
-    for (const condition of status.failed_conditions ?? []) missing_facts.push(readConditionFact(condition));
+    for (const condition of status.failed_conditions ?? []) {
+      // Older jobs may have kept only the failed condition, without a member-facing explanation.
+      if (condition.pointer === '/seats' && condition.operator === 'at_least' && status.member_missing_facts?.length) continue;
+      missing_facts.push(readConditionFact(condition));
+    }
     for (const check of status.failed_checks ?? []) {
       if (!check.seat && !check.check && missing_facts.length) continue;
       const device = check.seat || '设备';

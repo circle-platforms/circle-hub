@@ -820,7 +820,9 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
       assert.deepEqual(state.failed_conditions, [{ pointer: '/seats', operator: 'at_least' }], JSON.stringify(state));
       const text = (await client.call('submit_result', v.sent!)).out.dispatch?.[0]?.text ?? '';
       assert.match(text, /Test execution: ended/); assert.doesNotMatch(text, /still going on/);
-      assert.match(text, /check \/seats.*minimum number/);assert.match(text,/[Aa]sk an administrator/);
+      assert.match(text, new RegExp(`minimum number of devices.*\\b${PROFILE_DOC.device_count}\\b`, 'i'));
+      assert.doesNotMatch(text, /\/seats|at_least/);
+      assert.match(text, /[Aa]sk an administrator/);
       assert.equal(text.includes(state.job),false);assert.doesNotMatch(text,/boundary_refused|circle-hub/);
       assert.equal(submissions, before);
     }
@@ -839,7 +841,10 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     assert.equal(refusal.body.error_code,'EFFECT_BUDGET_EXHAUSTED');assert.equal(refusal.body.detail.boundary_clause,4);assert.equal(refusal.body.detail.effect_row,'submit_verified_workbook');
     assert.equal((await dispatch().status(bed.hub.admin.principal,frozen.job)).frozen,true,'a new budget refusal never unfreezes the original effect');
     const whileFrozen=await verify(await plan(booked,1),1);
-    assert.ok(!whileFrozen.result?.dispatch?.some(note=>note.job),JSON.stringify(whileFrozen.result?.dispatch));assert.match(String(whileFrozen.result?.dispatch?.[0]?.text),/not sent to the devices/);
+    assert.ok(!whileFrozen.result?.dispatch?.some(note=>note.job),JSON.stringify(whileFrozen.result?.dispatch));
+    const blocked: DispatchNote | undefined = whileFrozen.result?.dispatch?.[0];
+    assert.deepEqual([blocked?.outcome, blocked?.error_code], ['not_dispatched', 'LEASE_UNAVAILABLE']);
+    assert.match(String(blocked?.text), /Test execution did not start/);
     await assert.rejects(dispatch().dispatch(bed.hub.admin.principal,whileFrozen.run,executor),/冻结|占用/);
     assert.equal(submissions,before+1);
     assert.deepEqual(latest.ids, [ids[0]], 'the next authored case has not been dispatched');

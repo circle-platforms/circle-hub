@@ -9,12 +9,12 @@ import * as deviceOperations from './devices.ts';
 import * as baselineOperations from './baselines.ts';
 import { environmentOf, runBound } from './precheck-context.ts';
 import { identityDocument, recordIdentity, type DocumentIdentityReading } from './document-identity.ts';
-import { parseDeviceDown, reportOutcome, runStop, type DeviceDown, type RunStop } from './report-outcome.ts';
+import { parseDeviceDown, withReportedOutageStart, reportOutcome, runStop, type DeviceDown, type RunStop } from './report-outcome.ts';
 import { REPORT_READ_ATTEMPTS, REPORT_READ_WINDOW_MS, reportPending, reportReadDelay, trustedStatus } from './report-read.ts';
 import { releaseDigest, releaseField, releaseFailure, type ReleaseCheck } from './release-diagnostics.ts';
 import { formatReleaseRefusal } from './refusal-text.ts';
 import { parseReference } from '../refs/api.ts';
-import { BOOKING_NEXT, readConditionFact } from './reasons.ts';
+import { BOOKING_NEXT, readConditionFact, type DispatchMissingFact } from './reasons.ts';
 import type { AdminLogEntry } from '../runs/api.ts';
 import { RETRY_RULES } from './retry-policy.ts';
 import { prepareEffectGate, EffectBoundaryError } from './effect-gate.ts';
@@ -607,7 +607,7 @@ export class DispatchService {
     if (released.length > 1) { log('release ambiguous', released.map((e) => e.id).join('、')); return { started: false, reason: `有 ${released.length} 个执行器同时满足放行条件，请管理员指定执行器后再测试执行` }; }
     if (!released.length) {
       if (!candidates.length) {
-        const fact = `这个工作流没有已启用的执行器，测试执行没有开始`;
+        const fact = `工作流 ${pack} 没有已启用的执行器，测试执行没有开始`;
         const next_action = '等管理员登记执行器';
         return { started: false, reason: `${fact}。${next_action}`, member_missing_facts: [{ fact, next_action }], call_error_category: 'temporarily_unavailable' };
       }
@@ -886,7 +886,8 @@ export class DispatchService {
       }
       else {
         const reason = notSentReason(error);
-        const targetFact = reason;
+        const targetFact = reason && d.target && !(error instanceof ResponseStorageError)
+          ? `测试环境 ${d.target} 的跳板机或执行器：${reason}` : reason;
         const targetNext = '请管理员检查测试环境和执行器，恢复后再试';
         await this.journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', ...(error instanceof CapabilityPolicyError || error instanceof InvocationDefinitionError || error instanceof InputVerificationError || error instanceof PrecheckFactError ? {public_reason:error.message} : reason!==undefined ? {public_reason:reason} : {}),...(error instanceof PrecheckFactError?{missing_fact:error.missing_fact,member_missing_facts:error.member_missing_facts}:targetFact!==undefined?{member_missing_facts:[{fact:targetFact,next_action:targetNext}]}:{}), submit_invoked:false, reason: session.redact(error instanceof Error ? error.message.toWellFormed().slice(0, 1000) : '前提检查出错'), next_action:error instanceof PrecheckFactError?error.next_action:'检查只读条件、租约和执行器定义后重新核验；没有提交' });
         if (remote) await this.release(binding, session, remote);
@@ -1455,7 +1456,7 @@ export class DispatchService {
     return ok && reading.matched === true;
   }
   private async assessConditions(binding:JobBinding,conditions:ExecutorDefinition['conditions'],response:Exchange,context:Record<string,unknown>,phase:string):Promise<boolean> {
-    const readings:ConditionReading[]=[];
+    const readings:ConditionReading[]=[], memberFacts: DispatchMissingFact[] = [];
     const checks=conditions.map(c=>{
       const operator=Object.hasOwn(c,'equals')?'equals':c.at_least!==undefined?'at_least':'sha256';
       const declared=operator==='equals'?c.equals:operator==='at_least'?c.at_least:c.sha256;
@@ -1463,11 +1464,13 @@ export class DispatchService {
       if(runBound(declared).some(key=>context[key]===undefined))return {pointer:c.pointer,operator,expected_sha256:null,matched:null,judged:false};
       let expected:unknown;let matched=false;
       try{expected=bind(declared,context);matched=this.conditions([c],response.value,context);}catch{}
-      if(!matched)readings.push({pointer:c.pointer,read:shortJson(at(response.value,c.pointer)),expected:shortJson(expected)});
+      if(!matched) {
+        readings.push({pointer:c.pointer,read:shortJson(at(response.value,c.pointer)),expected:shortJson(expected)});
+        memberFacts.push(readConditionFact({ pointer: c.pointer, operator }, expected));
+      }
       return {pointer:c.pointer,operator,expected_sha256:expected===undefined?null:digestOfValue(expected),matched};
     });
     const matched=checks.length>0 && checks.every(c=>c.matched===true || 'judged' in c);
-    const memberFacts = checks.filter(check=>check.matched===false).map(readConditionFact);
     // The record says the pointer and the operator, which members read. What was read stands in an object of its own, for the administrator (circle-hub job status).
     const kept = readings.length ? { condition_readings_sha256: (await this.options.records.objects.put(canonicalBytes(readings),'application/json')).sha256 } : {};
     await this.journal.append(binding,phase,'validate','completed',{matched:checks.length?matched:null,conditions:checks,...kept,...(!matched?{member_missing_facts:memberFacts.length?memberFacts:[{fact:'环境只读检查缺少可采用的声明条件',next_action:'请管理员补齐该环境的只读检查声明后重新核验'}],missing_fact:'条件没有满足或缺少期望绑定；见未匹配的指针和运算符',next_action:'检查受限原件和声明条件后重跑预检，未提交'}:{})},[response.source]);
@@ -1915,7 +1918,7 @@ export class DispatchService {
     if(!options?.execution)await this.release(binding,client,remoteLease);
     const unresolved=projected.filter(row=>row.verdict!=='pass'&&row.verdict!=='fail');
     const deviceMemberFacts = deviceDown && unresolved.length ? [{
-      fact: `Hub 在 ${toolLocalMinute(deviceDown.received)} 收到设备 ${deviceDown.device} 不可用的报告；未完成条目（${unresolved.map(row => row.item).join('、')}）没有结果，已完成条目照常保留`,
+      fact: withReportedOutageStart(response.value, `Hub 在 ${toolLocalMinute(deviceDown.received)} 收到设备 ${deviceDown.device} 不可用的报告；未完成条目（${unresolved.map(row => row.item).join('、')}）没有结果，已完成条目照常保留`),
       next_action: `Hub 在 ${toolLocalMinute(deviceDown.received)} 收到设备 ${deviceDown.device} 不可用的报告；待设备恢复后只对未完成条目（${unresolved.map(row => row.item).join('、')}）重开测试执行，不要重跑已完成条目`,
     }] : [];
     await this.journal.append(binding, 'complete', 'read_back', 'completed', { done: true, outcome: 'effective',...(pending?{report_pending:true,missing_fact:'原请求已执行结束，判定仍缺事实：'+[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:row.missing_facts.join('、')))].join('；'),next_action:unresolved.find(row=>'next_action'in row)?.next_action??`circle-hub job resume ${binding.job}；只读补齐报告，不重新提交`}:{}),...(!pending&&unresolved.length?{missing_fact:[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:'动态完整性事实尚不齐全；见 missing_facts'))].join('；'),next_action:[...new Set(unresolved.map(row=>row.next_action))].join('；'),...(deviceMemberFacts.length?{device_down:deviceDown,member_missing_facts:deviceMemberFacts}:{})}:{} ) });

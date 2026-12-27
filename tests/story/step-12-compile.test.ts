@@ -469,7 +469,7 @@ test('S12-20 续 规格书更新以后他要求重新编译：Hub 答得出这�
 
     const aside = JSON.parse((await bed.inFolder(folder, 'pipeline.ts', ['set-aside', ...where])).stdout) as { into: string | null; moved: string[] };
     assert.equal(aside.into, 'previous-compile-1', JSON.stringify(aside));
-    assert.deepEqual((await readdir(folder)).sort(), ['previous-compile-1', 'scope.md', 'spec.json'], '目录里只剩他写的范围、规格书的绑定和收起来的那一份：' + aside.moved.join('、'));
+    assert.deepEqual((await readdir(folder)).sort(), ['previous-compile-1', 'previous-compiles.json', 'scope.md', 'spec.json'], '目录里只剩他写的范围、规格书的绑定、收起来的那一份和它的登记；收进去的是：' + aside.moved.join('、'));
 
     const second = await bed.openByTool({ cases, booking: booked.run, spec, folder });
     assert.equal(second.code, 0, '同一个目录里再开一次没有成功。开始工具的原话：' + (second.stdout + second.stderr).slice(0, 600));

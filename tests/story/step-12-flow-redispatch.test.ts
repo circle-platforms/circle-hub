@@ -31,7 +31,15 @@ function analysisFailures(run: FlowRun, index: string): unknown[] {
 }
 function noPackRestart(run: FlowRun): void {
   assert.equal(run.result.status, 'done', JSON.stringify(run.result).slice(0, 1200));
-  assert.equal(Object.hasOwn(run.result, 'next'), false);
+  // A completed compile can name the run a user may explicitly start over.
+  // Neither a missing answer nor that option starts another compile on its own.
+  if (existsSync(join(run.folder, 'compile-scopes', 'index.json'))) {
+    assert.equal(Object.hasOwn(run.result, 'next'), false);
+  } else {
+    const opened = json(join(run.folder, 'open-compile.json'));
+    assert.ok(String(run.result.next).includes(`"anew ${opened.plan_run}"`), String(run.result.next));
+  }
+  assert.ok(!run.commands.some(one => one.ran === 'pipeline.ts set-aside'));
   assert.equal(existsSync(join(run.folder, 'agent-ends.json')), false);
   assert.equal(existsSync(join(bed.scratch, 'case-compile', 'tools', 'agent-hook.ts')), false);
   assert.ok(run.agentCalls.every(call => call.maxDurationMs === undefined));

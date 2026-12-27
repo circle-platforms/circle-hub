@@ -1,5 +1,5 @@
 // Resolve only the executor-declared complete/list/item/outcome pointers and exact closed scalar map.
-import {at,mapped,type ExecutorDefinition} from './definition.ts';
+import {at,mapped,readDeclaredTime,type ExecutorDefinition} from './definition.ts';
 import {releaseDigest} from './release-diagnostics.ts';
 import {toolLocalMinute} from '../telemetry/api.ts';
 import {labelOf,type Verdict} from '../../contracts/generated/vocabulary.ts';
@@ -17,6 +17,12 @@ export function parseDeviceDown(value:unknown,received:string):DeviceDown|null{
  const {device}=raw as Record<string,unknown>;
  if(typeof device!=='string'||!device.trim())return null;
  return {device:device.trim(),received};
+}
+/** Display the executor's reported start separately. Its clock never decides whether an item ran. */
+export function withReportedOutageStart(value: unknown, fact: string): string {
+ const since = at(value, '/device_down/since');
+ return typeof since === 'string' && Number.isFinite(readDeclaredTime(since))
+  ? `按执行器自己的时钟（可能不准），失联开始于 ${toolLocalMinute(since)}。${fact}` : fact;
 }
 const filled=(value:unknown):boolean=>typeof value==='string'&&value.trim()!=='';
 function reached(row:unknown,d:ExecutorDefinition):boolean{
@@ -83,6 +89,7 @@ export function reportOutcome(value:unknown,d:ExecutorDefinition,id:string,stop:
    check=make('result.item_outcome',pointer,d.result.item_outcome,raw);
   }else{
    const said=stop?stopWords(stop,d,id,deviceDown):deviceDown?downWords(deviceDown,d,id,found.length):null;
+   if (deviceDown && said) said.missing_fact = withReportedOutageStart(value, said.missing_fact);
    check=make('result.complete',d.result.complete,d.result.complete,at(value,d.result.complete),said?.missing_fact??`结果完整字段 ${d.result.complete} 尚不为 true，缺完整报告`,said?.next_action??ENDED);
   }
  }
