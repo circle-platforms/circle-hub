@@ -308,6 +308,11 @@ function bounded(entries: readonly Located[], maxEntries: number, maxChars: numb
   }
   return { shown, hidden: entries.slice(shown.length), byChars };
 }
+/** Where entries of several nodes stand that had no room: each node by the first of them, from which --node goes on. A sentence that is declared for a whole chapter leaves dozens out, and the reference of an entry has two hashes. */
+function omittedPlaces(hidden: readonly Located[]): string {
+  const nodes = [...Map.groupBy(hidden, (l) => l.node).values()], shown = nodes.slice(0, LOOKUP_BOUNDS.rowEntries), rest = nodes.slice(shown.length);
+  return `${shown.map((own) => `'${own[0]!.entry.reference}'${own.length > 1 ? ` (${own.length} entries from there on)` : ''}`).join(', ')}${rest.length ? ` and ${rest.flat().length} more in ${rest.length} other nodes` : ''}`;
+}
 function leftOut(what: string, all: readonly Located[], cut: Cut, cuts: string[]): string[] {
   if (cut.hidden.length === 0) return [];
   cuts.push(`${what} ${cut.shown.length}/${all.length}${cut.byChars ? ' (char limit)' : ''}`);
@@ -527,12 +532,14 @@ function lookupParamData(source: LookupSource, query: string): LookupStructuredR
   const used = new Set<string>();
   out.push(...commandPlaces(source, index, String(found.node.path), head, childNames(found.node), rest.map((token) => token.value), used, cuts, refs.add));
   // What a command leaves off by default can stand with the one that turns it on. The answer on the first had no word of that, and 15 of 19 plans of one compile that made such an object never turned it on.
-  const elsewhere = (index.elsewhere.get(head) ?? []).filter((l, n, all) => !used.has(String(l.entry.reference)) && all.findIndex((one) => one.entry.statement === l.entry.statement) === n);
+  // Two books can have the same sentence, which is told once. A place that has more is told whole: the head of a table can be that of another one too.
+  const said = new Set<string>(), places = Map.groupBy((index.elsewhere.get(head) ?? []).filter((l, n, all) => !used.has(String(l.entry.reference)) && all.findIndex((one) => one.entry === l.entry) === n), (l) => JSON.stringify([l.node.path, l.entry.under]));
+  const elsewhere = [...places.values()].flatMap((place) => { const texts = place.map((l) => String(l.entry.statement)), more = texts.some((text) => !said.has(text)); for (const text of texts) said.add(text); return more ? place : []; });
   if (elsewhere.length > 0) {
     const cut = bounded(elsewhere, LOOKUP_BOUNDS.rowEntries, LOOKUP_BOUNDS.rowChars);
     for (const l of elsewhere) used.add(String(l.entry.reference));
     for (const l of cut.shown) refs.add(String(l.entry.reference), 'manual');
-    out.push(`# The manual on this command beneath other headings (${cut.shown.length}/${elsewhere.length} entries):`, ...groupedLines(source, cut.shown), ...(cut.hidden.length ? [`# Omitted ${cut.hidden.length} entries; --node prints each: ${cut.hidden.map((l) => `'${l.entry.reference}'`).join(', ')}.`] : []));
+    out.push(`# The manual on this command beneath other headings (${cut.shown.length}/${elsewhere.length} entries):`, ...groupedLines(source, cut.shown), ...(cut.hidden.length ? [`# Omitted ${cut.hidden.length} entries; --node prints each: ${omittedPlaces(cut.hidden)}.`] : []));
     if (cut.hidden.length) cuts.push(`other headings ${cut.shown.length}/${elsewhere.length}`);
   }
   // Rows that the import linked to the command and that stand beneath none of its headings.

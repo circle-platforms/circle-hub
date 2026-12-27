@@ -54,6 +54,7 @@ export const UNIT_PATTERNS = [
   'tools/run-guarded-tests.test.ts',
   'tools/run-quick-tests.test.ts',
   'tools/run-unit-tests.test.ts',
+  'tools/runtime-imports.test.ts',
   'tools/slot-schema.test.ts',
   'tests/fixtures/**/*.test.ts',
 ];

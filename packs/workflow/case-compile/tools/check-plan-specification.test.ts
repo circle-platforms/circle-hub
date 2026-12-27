@@ -130,6 +130,30 @@ test('the lines of a file that ends them with a carriage return too are quoted a
   assert.match(w.check(inSteps({ ...lines(text, 2), span: [0, 12] })).problems[0]!.message, /^span \[0, 12\] out of range \(0\.\.11\)$/);
 });
 
+test('a range missing from a specification names the citation problem without prescribing a rejected basis', () => {
+  const w = world(SPEC), expect = { after: 2, op: 'number_after', min: 2, max: 6, text: '设定的数值', locator: lines(SPEC, 3) };
+  const checked = w.check({ ...inSteps(), expects: [{ after: 2, ...judged }, expect] });
+  assert.equal(checked.ok, false);
+  assert.equal(checked.problems.length, 1);
+  assert.doesNotMatch(checked.problems[0]!.message, /\bmodel_judgment\b/);
+  assert.match(checked.problems[0]!.pointer, /expects\/1\/(locator|quote)/);
+});
+
+test('an invalid length placeholder identifies the particular draft check', () => {
+  const w = world(SPEC);
+  const result = w.check({ ...inSteps(), expects: [{ after: 2, ...judged }, { after: 2, text: '{{name}}', locator: lines(SPEC, 3) }] });
+  assert.equal(result.problems[0]?.pointer, '/expects/1/text');
+});
+
+test('an older compacted quote expands only against the exact original held by the run', () => {
+  const name = 'a'.repeat(32), spec = 'item ' + name, w = world(spec);
+  const sent = w.sent({ ...inSteps(lines(spec, 1)), expects: [{ after: 2, ...judged }, { after: 2, locator: lines(spec, 1) }] });
+  const earlier = JSON.parse(JSON.stringify(sent).replaceAll(spec, 'item {{name:32}}'));
+  assert.deepEqual(w.check(earlier).problems, []);
+  const wrong = JSON.parse(JSON.stringify(earlier).replaceAll('{{name:32}}', '{{name:31}}'));
+  assert.equal(w.check(wrong).ok, false);
+});
+
 test('a finished plan that quotes a line with a word in double braces is handed in as it is: the words of a source are no length placeholder', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'cc-plan-braces-')), file = join(root, '01.json');
   t.after(() => rm(root, { recursive: true, force: true }));

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { activeDispatchRuns } from './read-runs.ts';
 import { eventOf } from './journal.ts';
 import { observationLockFree, setup } from './testing/context.ts';
 import { setupOwned } from './testing/owned.ts';
@@ -28,6 +29,32 @@ test('two independent processes dispatching identical bytes produce exactly one 
   assert.equal(outcomes.filter(o => o.code === 0).length, 1, JSON.stringify(outcomes));
   assert.equal(c.calls.filter(n => n === 'send_blob').length, 1);
   assert.ok(c.sawIntentAtSubmit);
+});
+
+test('a restart closes only abandoned checks before intent and lets the same input run once', { timeout: 30000 }, async t => {
+  let child: ChildProcess | undefined;
+  const c = await setup({ alter: (name, reply) => {
+    if (name === 'inspect_slot' && child) child.kill('SIGKILL');
+    return reply;
+  } });
+  t.after(() => c.close());
+  const w = await worker(c);
+  child = w.child;
+  t.after(() => w.child.kill('SIGKILL'));
+  child.send('go');
+  assert.equal((await w.exited).signal, 'SIGKILL');
+  child = undefined;
+  const [job] = (await activeDispatchRuns(c.kit.store)).get(c.run) ?? [];
+  assert.ok(job);
+  await observationLockFree(c, job);
+  assert.deepEqual(await resumeOpenJobs(c.kit, c.service), [], 'do not close a reservation from this start');
+  c.clock.ms += 1000;
+  const started = new DispatchService(c.service.options);
+  assert.deepEqual(await resumeOpenJobs(c.kit, started), [job]);
+  assert.equal((await started.status(c.admin, job)).not_sent, true);
+  const retried = await started.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(retried.outcome, 'effective');
+  assert.equal(c.calls.filter(call => call === 'send_blob').length, 1);
 });
 
 test('a process killed during submission is recovered as unknown and never submits again', { timeout: 30000 }, async t => {

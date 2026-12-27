@@ -1,6 +1,6 @@
 // The last step of a compile of more than one batch in workflows/compile-flow.js: every case has passed, and all of them run in one workbook, which is delivered (functions/whole-run.ts).
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { autoidOf, LOG_LINE, makeWorld, startArgs, UNJUDGED, WHOLE_RECOMPOSE_RUN, type Options, type Out } from '../testing/flow-bench.ts';
@@ -57,6 +57,25 @@ test('where the whole is given up each batch runs as a whole, unless it has pass
   assert.ok(w.logs.some((line) => line.includes('；不再合在一起执行，各份分开执行，通过后交付')), w.logs.join('\n'));
   assert.deepEqual(cases.map((c) => [c.stage, c.passed_in]), [['ready', undefined], ['ready', undefined], ['ready', 'returns-1-b2'], ['ready', 'returns-1-b2']]);
   assert.deepEqual(state().whole_aside, [...w.merges.keys()].slice(3, 6));
+});
+
+// The plan was the one that had passed, and the draft beside it was that of a plan written for the run of all cases: the writer went on from the second and was told that it was the first.
+test('where the whole is given up a case is back at the plan that had passed with the draft of that plan, and its next writer goes on from this one', async () => {
+  const handed: string[] = [];
+  // Case 1 fails once by itself, in the first run of all cases and in its own batch after that; case 3 in the other two.
+  const w = await world({ quoted: { author: '合成步骤', root: 'c'.repeat(64), entries: [] },
+    verdict: (run, autoid) => (autoid === autoidOf(1) && [1, 4, 7, 8].includes(run) || autoid === autoidOf(3) && [5, 6].includes(run) ? 'fail' : 'pass'),
+    gate: (tool, args) => {
+      const of = (name: string): string => args[args.indexOf(name) + 1]!;
+      if (tool === 'task-brief.ts' && of('--role') === 'write' && of('--case') === autoidOf(1)) handed.push(existsSync(of('--out')) ? readFileSync(of('--out'), 'utf8') : '');
+      // The audit writes the plan as it is sent over the draft.
+      if (tool === 'fidelity-apply.ts') for (const name of readdirSync(of('--plans')).filter((one) => one.endsWith('.json'))) { const file = join(of('--plans'), name), { schema: _draft, ...plan } = JSON.parse(readFileSync(file, 'utf8')); writeFileSync(file, JSON.stringify(plan)); }
+      return undefined;
+    } });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  assert.deepEqual([workbooks(w).slice(0, 8), state().whole!.result], [['01', '23', '1', '0123', '0123', '0123', '01', '01'], 'failed']);
+  const last = JSON.parse(handed.at(-1)!);
+  assert.deepEqual([handed.length, last.schema, last.steps[0].args], [4, 'plan-ir@1', ['widget init written again 2']]);
 });
 
 test('a batch that no other goes with runs as a whole beside the workbook of the others, and one that has passed so does not', async () => {
@@ -169,12 +188,14 @@ test('where one workbook of all cases would take longer than a job may, there is
 });
 
 test('a whole run goes ahead where it is not known how long its workbooks took, and is over when the executor ends it at the time limit', async () => {
-  const w = await world({ whole: (batches) => ({ workbooks: [{ batches, seconds: null }], apart: {} }), cutAfter: (run) => (run === 3 ? 2 : undefined), verdict: failsIn(1, 3) });
-  assert.equal((await w.run(startArgs())).status, 'done');
-  const { whole, cases } = state();
-  assert.deepEqual([workbooks(w), whole!.n, whole!.not_passed, whole!.result, whole!.why, whole!.missed], [['01', '23', '0123'], 1, 1, 'failed', { kind: 'cut', limit: 2400 }, ['01']]);
-  assert.deepEqual([cases.map((c) => c.passed_in), startsOf(w, '失败分析')], [['returns-1', 'returns-1', 'returns-1-b2', 'returns-1-b2'], []]);
-  assert.ok(w.logs.some((line) => line.includes('全部用例合在一起执行，到了这套测试环境一次执行的时限 40 分钟还没有执行完')), w.logs.join('\n'));
+  for (const timing of [{ seconds: null }, { seconds: 4914, estimated: true as const }]) {
+    const w = await world({ whole: (batches) => ({ workbooks: [{ batches, ...timing }], apart: {} }), cutAfter: (run) => (run === 3 ? 2 : undefined), verdict: failsIn(1, 3) });
+    assert.equal((await w.run(startArgs())).status, 'done');
+    const { whole, cases } = state();
+    assert.deepEqual([workbooks(w), whole!.n, whole!.not_passed, whole!.result, whole!.why, whole!.missed], [['01', '23', '0123'], 1, 1, 'failed', { kind: 'cut', limit: 2400 }, ['01']]);
+    assert.deepEqual([cases.map((c) => c.passed_in), startsOf(w, '失败分析')], [['returns-1', 'returns-1', 'returns-1-b2', 'returns-1-b2'], []]);
+    assert.ok(w.logs.some((line) => line.includes('全部用例合在一起执行，到了这套测试环境一次执行的时限 40 分钟还没有执行完')), w.logs.join('\n'));
+  }
 });
 
 test('what one workbook cannot hold runs in as few as can, each as a whole, and one of them that has passed does not run again', async () => {

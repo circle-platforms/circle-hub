@@ -2340,6 +2340,38 @@ test('Batch 3 12-5: pipeline.ts stop reports step/remote jobs, keeps booking whi
   assert.equal(cp.environment_released, true);
 });
 
+test('the booking that a compile took itself is kept while its workbook runs after the user began anew, and is released when that is over', async (t) => {
+  const { createServer } = await import('node:http');
+  const MERGE = 'run_01anewmerge000000000000000', PLAN = 'run_01anewplan0000000000000000', BATCH = 'run_01anewbatchplan00000000000', TAKEN = 'run_01anewbooking0000000000000', released: string[] = [];
+  let ended: string | null = null;
+  const srv = createServer(async (req, res) => {
+    const url = req.url ?? '', chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const run = /^\/run-export\/([^/]+)\/(successors|jobs)$/.exec(url);
+    // The merge run of a later batch follows the plan run of that batch: the first plan run does not lead to it.
+    if (run?.[2] === 'successors') { res.end(JSON.stringify({ schema: 'run-successors@1', run: run[1], successors: [] })); return; }
+    if (run?.[2] === 'jobs') { res.end(JSON.stringify({ schema: 'run-jobs@1', run: run[1], jobs: run[1] !== MERGE ? [] : [{ job: 'f'.repeat(64), verification_run: MERGE, plan_run: BATCH, items: ['990000000000001000'], sha256: '2'.repeat(64), frozen: false, outcome: 'effective', ended, rows: null }] })); return; }
+    const body = url === '/mcp' ? JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { arguments?: { parameters?: { booking?: string } } } } : undefined;
+    if (body?.params?.arguments?.parameters?.booking) released.push(body.params.arguments.parameters.booking);
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放' }], structuredContent: { call_result: 'ok', acceptance: 'accepted' }, isError: false } }));
+  });
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => srv.close(() => resolve())));
+  process.chdir(await mkdtemp(join(tmpdir(), 'pipeline-anew-')));
+  writeFileSync('open-compile.json', JSON.stringify({ schema: 'open-compile@1', recompose_run: OPEN.recompose_run, plan_run: PLAN, booking: TAKEN, booking_acquired: true, inventory: 'doc:doc:bed-topology' }));
+  writeFileSync('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', width: 6, max_attempts: 5, model: 'm', recompose_run: OPEN.recompose_run, plan_run: PLAN, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', open: 'open-compile.json', cases: [] }));
+  mkdirSync('merge-1-b2');
+  writeFileSync(join('merge-1-b2', 'merge-state.json'), JSON.stringify({ schema: 'open-merge-state@1', plan_run: PLAN, batch_plan_run: BATCH, merge_run: MERGE }));
+  await setAside({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' });
+  // The new compile could not be opened: the launch ends and settles the booking that it was given.
+  const settle = async () => assert.equal(await main(['stop', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`, '--end', 'not_opened', '--booking', TAKEN, '--booking-acquired', 'yes'], async () => ['tok']), 0);
+  await settle();
+  assert.deepEqual(released, []);
+  ended = 'done';
+  await settle();
+  assert.deepEqual(released, [TAKEN]);
+});
+
 test('a stop that names a booking its caller does not hold never says the environment was released: the lease view tells whether it is still held, and without it the answer says it does not know', async (t) => {
   const { createServer } = await import('node:http');
   const { stopCompile } = await import('./pipeline.ts');
@@ -2706,7 +2738,7 @@ test('what a compile of several batches keeps for its later batches is set aside
   writeFileSync(join('specifications', 'mine.md'), '合成');
   const aside = await setAside({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' });
   assert.equal(aside.into, 'previous-compile-1');
-  assert.deepEqual(readdirSync('.').sort(), ['notes-of-mine', 'previous-compile-1', 'records-submit-backup', 'specifications'], 'what the compile did not write stays');
+  assert.deepEqual(readdirSync('.').sort(), ['notes-of-mine', 'previous-compile-1', 'previous-compiles.json', 'records-submit-backup', 'specifications'], 'what the compile did not write stays');
   assert.deepEqual(readdirSync('specifications'), ['mine.md']);
   assert.deepEqual(readdirSync('previous-compile-1').sort(), ['analysis', 'open-compile.batches.json', 'open-compile.json', 'pipeline.json', 'records', 'records-submit', 'records-submit-b2', 'records-submit-b3', 'specification-search']);
   assert.deepEqual(readdirSync(join('previous-compile-1', 'analysis')), ['003.json']);
@@ -3934,6 +3966,36 @@ test('manuals published again: a record whose texts stand is handed in again wit
   assert.deepEqual(['records', 'records-accepted', 'renew-1', 'recompose-run'].map((name) => aside.moved.includes(name)), [true, true, true, true]);
 });
 
+// Under new manuals the finished plan stayed behind: where the audit of the new one brought no answer there either, the case was in no delivery, and its finished plan lay in the folder.
+test('under new manuals too the finished plan of a case goes along beside a new one that waits for its audit, and is the plan of the case where that brings no answer again', async () => {
+  const { state, cases: [a], open, calls, g } = await republished(), draft = JSON.stringify({ schema: 'plan-ir@1', item: a.plan.item, handling: 'handled', steps: [] });
+  await mkdir(join('cases', '00', 'source'));
+  for (const folder of ['source', 'plan']) await writeFile(join('cases', '00', folder, '00.json'), draft);
+  Object.assign(a, { stage: 'excluded', excluded: STOPS.audit_unanswered, stopped: '合成', stop_kind: 'audit_unanswered', finished: { was: {}, places: [] }, attempts: { recompose: 1, write: 2 } });
+  const audited: RunTool = async (skill, tool, args, stdin) => {
+    if (tool === 'fidelity-brief.ts') { const out = flagOf(args, '--out')!; mkdirSync(out, { recursive: true }); writeFileSync(join(out, '00.12345678.brief.json'), '{}'); return ok('{"briefs":[]}'); }
+    return g.run(skill, tool, args, stdin);
+  };
+  await renew(state, open, { recompose: true }, { ...g, run: audited });
+  await resume(state, { ...g, run: audited });
+  assert.deepEqual([a.stage, JSON.parse(readFileSync(join('cases', '00', 'plan', '00.json'), 'utf8')).schema], ['auditing', 'plan-ir@1'], 'the new one is audited');
+  stopCase(state, '00', '合成：没有回答'); await resume(state, { ...g, run: audited });
+  assert.deepEqual([planOf(a).bucket, planOf(a).recomposition.record_sha256, a.stage], ['00', 'new', 'auditing'], 'the finished one, as one of the record that the Hub has now');
+  assert.equal(calls.some((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write') && call.args.includes(a.autoid)), false);
+});
+
+// The launch ended between the two steps, and new manuals came before the next one: the plan stayed behind, and a writer was sent for another.
+test('a finished plan that was put back as no writer changed it, and whose check is still to come, goes along when the manuals are published again', async () => {
+  const { state: before, cases: [first], open, calls, g } = await republished();
+  Object.assign(first, { stage: 'writing', attempts: { recompose: 1, write: 2 }, finished: { was: {}, anew: true }, action: { label: '编写 00', subagent_type: 'case-compile:compile-writer', description: '合成任务' } });
+  await writeFile('pipeline.json', JSON.stringify(before)); const write = process.stdout.write; process.stdout.write = (() => true) as typeof write;
+  try { assert.equal(await main(['stop-case', '--state', 'pipeline.json', '--case', '00', '--reason', '合成：没有回答'], async () => [], g.run), 0); } finally { process.stdout.write = write; }
+  const state = JSON.parse(readFileSync('pipeline.json', 'utf8')) as PipelineState, a = state.cases[0]!;
+  await renew(state, open, { recompose: true }, g);
+  await resume(state, g);
+  assert.deepEqual([planOf(a).bucket, planOf(a).recomposition.record_sha256, calls.some((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write') && call.args.includes(a.autoid))], ['00', 'new', false], JSON.stringify([a.stage, a.after_record, a.stopped, a.carry]));
+});
+
 test('manuals published again in which nothing but a declaration of the product is new: every record is handed in again without a model, and each plan that had passed goes on as it is, also where they quote the passage that is declared', async () => {
   const { state, cases: [a, b, c, d, e], open, handed, g, calls } = await republished((items) => ok(`合成答复\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: items.map((item) => ({ item, requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } })}`), true), step = await renew(state, open, { recompose: true }, g);
   assert.deepEqual([handed.flat().filter((item) => item.startsWith('run_')), [...handed.flat().filter((item) => !item.startsWith('run_'))].sort()], [[REC2, BATCH2], [a, b, c, d, e].map((row) => row.recompose.item).sort()]);
@@ -5089,25 +5151,48 @@ test('it is the same where the rounds of the case are used up, and where it is n
 });
 
 // Matrix row 761 (2026-12-26). Three runs of such a plan would have ended its case as a defect of the device, and the plan was at fault.
-test('a finding on a run that shows nothing of the device sends no plan out again and ends no case: one that an earlier version kept with what failed as what shows the function at work, and one without the replies to what the plan configured', async () => {
-  const profile = { allowed: ['cmd', 'cmd_config'].map((method) => ({ object: 'dut0', method, parameters: { cmd: 'device_cli' } })) }, KEPT: RanOnce = { in_force: '2026-12-25 08:00:00 state down' }, BLIND: RanOnce = { cut: true };
-  const made = async (runs: RanOnce[], again = false) => { const one = await found(runs); for (const { dir } of [{ dir: 'plan-run' }, ...(one.state.plan_history ?? [])]) await put(join(dir, 'sources', 'profile.json'), profile); if (again) one.b.again = {}; return one; };
+const PROFILE = { allowed: ['cmd', 'cmd_config'].map((method) => ({ object: 'dut0', method, parameters: { cmd: 'device_cli' } })) }, BLIND: RanOnce = { cut: true };
+/** As `found`, with the profile of each round: what a call does is known, and so which replies are missing where a session came back without its beginning. */
+const readable = async (runs: RanOnce[], again = false) => { const one = await found(runs); for (const { dir } of [{ dir: 'plan-run' }, ...(one.state.plan_history ?? [])]) await put(join(dir, 'sources', 'profile.json'), PROFILE); if (again) one.b.again = {}; return one; };
+test('a finding on a run that shows nothing of the device ends no case, and one that an earlier version kept with what failed as what shows the function at work sends no plan out again', async () => {
+  const KEPT: RanOnce = { in_force: '2026-12-25 08:00:00 state down' }, made = readable;
   for (const [what, run] of [['kept so', KEPT], ['no replies', BLIND]] as const) {
-    const one = await made([run]); await one.play();
-    assert.deepEqual([one.b.stage, one.b.again, one.b.device_defect, one.written().length], ['writing', undefined, undefined, 1], `${what}: a writer gets the case as any other`);
+    if (run === KEPT) { const one = await made([run]); await one.play(); assert.deepEqual([one.b.stage, one.b.again, one.b.device_defect, one.written().length], ['writing', undefined, undefined, 1], `${what}: a writer gets the case as any other`); }
     // 3.48.0 had sent the plan out again, and it failed so again. The program does not count that by itself: an analyst is sent, and his answer decides.
     const twice = await made([run, { ...run, noted: false }], true);
     assert.deepEqual((await twice.at()).returns.rows.map((row) => [row.k, row.counted]), [['01', undefined]], what);
     const thrice = await made([run, run, run], true); await thrice.play();
     assert.deepEqual([thrice.b.stage, thrice.b.excluded, thrice.b.device_defect], ['writing', undefined, undefined], `${what}: nor do three`);
     const renewed = await made([run]); await renew(renewed.state, OPENED, {}, gates(renewed.t.run));
-    assert.deepEqual([renewed.b.stage, renewed.b.again, renewed.b.excluded, renewed.written().length], ['writing', undefined, undefined, 1], `${what}: the same at a renewal`);
+    assert.deepEqual([renewed.b.stage, renewed.b.again, renewed.b.excluded, renewed.written().length], run === KEPT ? ['writing', undefined, undefined, 1] : ['ready', {}, undefined, 0], `${what}: the same at a renewal`);
   }
   // With the whole record of a later run the same plan runs again as it is, and the failure before is none of those that count.
   const later = await made([BLIND, {}]); await later.play();
   assert.deepEqual([later.b.stage, later.b.again, later.written()], ['ready', {}, []]);
   const seen = await made([BLIND, {}, {}, {}]); await seen.play();
   assert.deepEqual([seen.b.excluded, seen.b.device_defect?.failed, seen.b.device_defect?.runs, seen.b.device_defect?.runs_in_all], [CLOSING.device_defect, 3, 3, 4]);
+});
+
+test('where a finding has all three quotes and nothing but the replies to the configuring commands is missing, the plan runs again as it is, twice at most and without a round, and what comes back then decides', async () => {
+  const goesOn = async (one: Awaited<ReturnType<typeof readable>>, run: RanOnce) => { await put(join(one.state.plan_dir, 'sources', 'profile.json'), PROFILE); return rework(one.state, ...await comesBack(one.state, [[one.b, run]]), gates(one.t.run)); };
+  const first = await readable([BLIND]), step = await first.play();
+  assert.deepEqual([first.b.stage, first.b.again, first.b.device_rounds, first.planOf(), first.written(), step.came?.[0]], ['ready', {}, 1, first.plan, [], { what: 'runs_again', cases: someOf(1) }]);
+  // The next one lacks the replies to the same step. The plan as it is brings no more, and the case has used one round.
+  await goesOn(first, BLIND);
+  assert.deepEqual([first.b.stage, first.b.again, first.b.device_rounds, first.b.device_defect, first.written().length, first.b.prior!.at(-1)!.settled], ['writing', undefined, 1, undefined, 1, true]);
+  // Runs without a conclusion are among the two.
+  const silent = await readable([BLIND]); await silent.play(); await goesOn(silent, { silent: true });
+  assert.deepEqual([silent.b.stage, silent.b.again, silent.written()], ['ready', {}, []]);
+  await goesOn(silent, { silent: true });
+  assert.deepEqual([silent.b.stage, silent.b.again, silent.b.device_rounds, silent.b.prior!.map((run) => run.returns)], ['writing', undefined, 1, ['returns-1']], 'its writer is given the run with the finding');
+  // The replies are there: the failure counts from here on as any other, a pass is a pass, and an analysis that finds the plan at fault sends the case to a writer.
+  const seen = await readable([BLIND]); await seen.play();
+  for (const run of [{}, { noted: false }, { noted: false }] as RanOnce[]) { assert.deepEqual([seen.b.stage, seen.b.device_rounds, seen.written()], ['ready', 1, []]); await goesOn(seen, run); }
+  assert.deepEqual([seen.b.excluded, seen.b.device_defect?.failed, seen.b.device_defect?.runs, seen.b.device_defect?.runs_in_all], [CLOSING.device_defect, 3, 3, 4]);
+  const held = await readable([BLIND]); await held.play(); await goesOn(held, { passes: true });
+  assert.deepEqual([held.b.stage, held.b.again, held.b.device_passed, held.b.device_rounds, held.planOf(), held.written()], ['ready', undefined, true, 1, held.plan, []]);
+  const other = await readable([BLIND]); await other.play(); await goesOn(other, { attribution: 'producer_error' });
+  assert.deepEqual([other.b.stage, other.b.again, other.written().length], ['writing', undefined, 1]);
 });
 
 test('what the four runs behind the finding say: all of them pass and the case has passed with this plan, or the device does it now and then', async () => {
@@ -5276,11 +5361,37 @@ test('at a renewal the plan of a case that an earlier version had closed after a
   assert.deepEqual([passes.b.stage, passes.b.device_passed, passes.planOf(), passes.written()], ['ready', true, passes.plan, []]);
 });
 
+// The run in which such a plan failed was in no history, and the next writer of the case read that no device had run the plan.
+test('a plan that failed in a run for delivery, was to run once more and is sent back by the checks of a newer version is told as the one that failed there, with that run', async () => {
+  const { state, t, b, plan, play } = await found([{ attribution: 'transient' }]);
+  state.volume = { n: 1 };
+  await play();
+  assert.deepEqual([b.stage, b.prior], ['ready', []], 'nobody writes for it, and it goes with its workbook again');
+  await renew(state, writtenOpen(state), {}, gates(checkedAgain(t.run, (text) => (text.includes('"doc:01"') ? { problems: [{ code: 'synthetic', message: 'synthetic refusal' }] } : undefined))));
+  const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write') && call.args.includes(b.autoid))!.args;
+  assert.deepEqual([b.stage, flagOf(task, '--held'), flagOf(task, '--prior-returns'), flagOf(task, '--prior-notes'), b.prior!.length], ['writing', 'settled', 'returns-1', 'notes', 1], 'the checks do not take it, so it does not run again as it is');
+  const ran = JSON.parse(readFileSync(join(flagOf(task, '--prior-plans')!, '01.json'), 'utf8'));
+  assert.deepEqual([ran.slots, ran.plan_run], [JSON.parse(plan).slots, OPENED.plan_run], 'the plan that ran stands beside its returns');
+  assert.match(flagOf(task, '--note')!, /synthetic refusal/);
+});
+
 test('one that somebody closed by hand as a defect runs once more with its plan, and goes to a writer only where a round is left and the new analysis finds the plan at fault', async () => {
   const byHand = await closedCase([OLD], BY_HAND, { device_rounds: 1 });
   assert.deepEqual([byHand.b.stage, byHand.b.again, byHand.planOf(), byHand.b.passed_before], ['ready', { closed: { why: BY_HAND } }, byHand.plan, undefined]);
   await byHand.back({ attribution: 'producer_error', shows: 'state odd' });
   assert.deepEqual([byHand.b.stage, byHand.b.again, byHand.written().length], ['writing', undefined, 1]);
+});
+
+// The plan that had failed was put back into the folder by hand, and the draft beside it stayed that of a later plan: the writer behind its new run was told that he had the plan which ran, and went on from the other one.
+test('a plan that runs once more does not have the draft of a later one behind it: a writer that gets it goes on from what ran', async () => {
+  const made = await found([OLD]), later = JSON.stringify({ schema: 'plan-ir@1', item: 'doc:01', handling: 'handled', text: 'a later plan', steps: [] });
+  await mkdir(join('cases', '01', 'source'), { recursive: true }); await writeFile(join('cases', '01', 'source', '01.json'), later);
+  Object.assign(made.b, { stage: 'excluded', excluded: BY_HAND, device_rounds: 1 });
+  await renew(made.state, OPENED, {}, gates(made.t.run));
+  assert.deepEqual([made.b.stage, made.planOf()], ['ready', made.plan]);
+  await rework(made.state, ...await comesBack(made.state, [[made.b, { attribution: 'producer_error', shows: 'state odd' }], ...made.state.cases.filter((c) => c !== made.b && c.stage === 'ready' && c.passed_in === undefined).map((c): [CaseState, RanOnce] => { c.prior ??= []; return [c, { passes: true }]; })]), gates(made.t.run));
+  const { schema, slots } = JSON.parse(readFileSync(join('cases', '01', 'plan', '01.json'), 'utf8'));
+  assert.deepEqual([made.b.stage, schema, slots], ['writing', undefined, JSON.parse(made.plan).slots]);
 });
 
 // From the second review of 3.46.0 (2026-12-25), on a defect of a delivered compile that somebody had closed: behind the one new run the case was out for used up rounds, or went to a writer, and his words were gone.

@@ -1,6 +1,9 @@
 // The English of what a run says: its start, its checks, its result (hub/runs), by the Chinese sentence
 // ({0}, {1} … is what the program fills in). How it is found: contracts/src/sentences.ts. Decision 407.
 export const RUNS: Readonly<Record<string, string>> = {
+  "，没能确认手册是否最新，本次使用 Hub 已有的资料": ". The Hub could not confirm whether the manual is up to date. This run uses the material already in the Hub.",
+  "构建 {0} 未能确认资料是否最新，{1}": "Could not confirm whether the material for build {0} is up to date. {1}",
+  "没能确认手册是否最新": "Could not confirm whether the manual is up to date",
   // hub/runs/packs/personal.ts
   "对象不存在或无权读取": "There is no such object, or you have no right to read it",
   "所依赖的通用 skill 不存在或无权使用": "The generic skill that the pack depends on does not exist, or you have no right to use it",

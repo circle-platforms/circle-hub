@@ -59,21 +59,6 @@ export type {
   WorkflowDeclarations,
 } from './packs/types.ts';
 
-// ---------------------------------------------------------------- test support (synthetic packs; never product content)
-export {
-  corruptByte,
-  editJson,
-  productPack,
-  signPack,
-  systemPack,
-  temporaryDirectory,
-  withFiles,
-  workflowPack,
-  writeManifest,
-  writePack,
-} from './packs/testing/builder.ts';
-export type { FileContent, PackDescription, WrittenManifest, WrittenPack } from './packs/testing/builder.ts';
-
 export {recheckEffectChecks} from './engine/recheck-effect.ts';
 export { packSchema } from './engine/slots.ts';
 

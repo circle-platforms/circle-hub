@@ -518,7 +518,7 @@ test('submitPlansDir lowers plan-ir@1 files in memory using Hub run sources and 
     JSON.stringify({ schema: 'run-knowledge@1', run: RUN, root: COMMAND_CATALOG.root, nodes: 1 }),
     JSON.stringify({ path: '/commands/widget/health', children: [], entries: [{ reference: QUOTE.reference, statement: QUOTE.text }] }),
   ].join('\n') + '\n', 'utf8');
-  const submitted: Array<Record<string, unknown>> = [], spec = Buffer.from('# 概述\r\n先设定间隔。\r\n再查看它。\n', 'utf8'), specRef = `src:${sha256(spec)}`;
+  const submitted: Array<Record<string, unknown>> = [], spec = Buffer.from('# 概述\r\n先设定间隔。\r\n再查看它。\n' + 'a'.repeat(32), 'utf8'), specRef = `src:${sha256(spec)}`;
   let specStatus = 200;
   const ir = {
     schema: 'plan-ir@1', item: 'doc:a', handling: 'handled', text: 'IR 提交计划',
@@ -584,6 +584,12 @@ test('submitPlansDir lowers plan-ir@1 files in memory using Hub run sources and 
   const failed = await run(url, quoting);
   assert.deepEqual([failed.code === 0 || failed.code === 65, submitted.length], [false, 2], failed.err); assert.ok(!failed.err.includes('SOURCE_ABSENT'), failed.err);
   assert.deepEqual([(await run(url, dir)).code, submitted.length], [0, 3], 'a plan that quotes none needs none');
+  specStatus = 200;
+  const old = structuredClone((submitted[1]!.items as any)[0]);
+  old.slots.plan[0].data.steps[0].precondition_source.text = '{{name:32}}';
+  const restored = await run(url, await plans({ '01.json': old }));
+  assert.equal(restored.code, 0, restored.err);
+  assert.equal((submitted[3]!.items as any)[0].slots.plan[0].data.steps[0].precondition_source.text, 'a'.repeat(32));
 });
 
 test('a judgment handed in to a run of an earlier pack carries the digest that its pack makes: with the old markers before 3.31, as 3.39 wrote it, and as it is for any other', async () => {

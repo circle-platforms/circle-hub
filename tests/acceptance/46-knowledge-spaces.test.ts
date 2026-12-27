@@ -5,7 +5,7 @@ import { after, before, describe, it, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { writePack } from '../../hub/runs/api.ts';
+import { writePack } from '../../hub/runs/packs/testing/builder.ts';
 import { reviewPack, REVIEW_PACK, locatePack, LOCATE_PACK } from '../../hub/server/assemble/test-packs.ts';
 import { openConsole, type ConsoleClient } from './support/console.ts';
 import { withoutNonces } from '../../hub/server/console/testing-security.ts';

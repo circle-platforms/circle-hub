@@ -1,6 +1,9 @@
 // The English of what the knowledge says (hub/knowledge, hub/jev), by the Chinese sentence
 // ({0}, {1} … is what the program fills in). How it is found: contracts/src/sentences.ts. Decision 407.
 export const KNOWLEDGE: Readonly<Record<string, string>> = {
+  "等待 {0} 毫秒后仍未查完资料来源": "The source check did not finish within {0} milliseconds",
+  "未能更新版本线的资料": "Could not update the material for the version line",
+  "未能更新构建的资料": "Could not update the material for the build",
   // hub/knowledge/read.ts
   "未声明": "undeclared",
   "（继承自章节开头：{0}）": " (inherited from the beginning of the chapter: {0})",

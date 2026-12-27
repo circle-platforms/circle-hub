@@ -186,6 +186,9 @@ test('the report says how many cases have a command whose undo their own plan gi
   const unchecked = [{ pointer: '/steps/0', object: 'dut0', line: 'widget undo a', undo: 'no widget undo a' }], input = report([outcome('a', 'accepted'), outcome('b', 'failed'), outcome('c', 'accepted')], { undo_unchecked: { b: unchecked, c: unchecked } }), text = deliveryReport(input);
   assert.deepEqual([/2 条用例有命令的撤销没有检查过：产品没有给出撤销命令，用的是自动化用例自己给出的/.test(text), text.includes('no widget undo a'), deliveryReport(report([outcome('a', 'accepted')])).includes('撤销没有检查过')], [true, false, false]);
   assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).undo_unchecked), [undefined, unchecked, unchecked]);
+  const lines = deliveryReport({ ...input, prior_removals: { b: ['/steps/0'], c: ['/steps/1'] } }).split('\n');
+  assert.equal(lines.filter(line => line.includes('同名配置')).length, 1);
+  assert.ok(lines.some(line => line.includes('b、c') && line.includes('同名配置')));
 });
 
 test('what the writers of the plans could not settle stands whole in delivery.json, whatever became of the case, and the report says for how many', () => {

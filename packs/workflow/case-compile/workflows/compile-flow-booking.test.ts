@@ -137,3 +137,11 @@ test('a launch that has no booking of its own goes on under the one that the rou
   assert.equal((await w.run(none)).status, 'done');
   assert.ok(workbooks(w).slice(2).every((one) => one.endsWith("'")), workbooks(w).join());
 });
+
+test('a compile on a build that was installed for it goes on and waits for its own workbook, although nobody can read the devices while that runs', async () => {
+  // It runs for longer than the first launch waits.
+  const { w } = await world({ slices: (run) => (run === 1 ? 20 : 0), inputs: () => ({ unknown: ['devices'] }) }), args = startArgs({ install_run: 'run_01installrunofthebooking' });
+  assertStopped(await w.run(args), 'still_running');
+  const done = await w.run(args);
+  assert.equal(done.status, 'done', String(done.kind) + ' ' + String(done.detail ?? done.reason));
+});

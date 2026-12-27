@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { INDEX } from '../../../../hub/runs/engine/store.ts';
-import { temporaryDirectory } from '../../../../hub/runs/api.ts';
+import { temporaryDirectory } from '../../../../hub/runs/packs/testing/builder.ts';
 import { fidelityScope, authorStepCoverage, fidelityBrief } from '../functions/fidelity.ts';
 import { isRecord } from '../functions/text.ts';
 import { recordFor } from '../recompose/tools/submit-records.ts';

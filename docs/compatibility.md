@@ -16,7 +16,7 @@
 | `foundation/circle` | Circle **1.0.4** 源基线，冻结 | `references/README.md` 的来源记录 | 只是源码参考，不装、不跑它的安装器；不是 hub 的运行依赖 |
 | circle-packs | 见其 CHANGELOG | circle-packs 仓库 | 存放已退役服务器用的包（`modules.json`、`product-line/1`、`hub-*/1`），重建后的 Hub 不读取它们；第一个里程碑不改这个仓库 |
 | 执行器网关 | **0.6.12**，已发布 | compile-excel-server 的发布记录、绑定的执行器规则与文档 | 设备编号维持原值，主机编号随设备数量，网关支持主机名查询，并按明确的只读选项检查主机命令。测试环境中实际运行的程序版本由登记与预检确认，本轮目标环境在 Excel 交付后再升级（决定 368） |
-| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.53.0、`command-tools` 1.8.4、`case-fidelity` 1.10.1、`runner-workbook` 1.2.3、`failure-attribution` 1.6.0、`run-tools` 1.0.8、`judge-tools` 1.0.6、`jev-judge` 1.0.6、`plumb` 1.0.10、`recompose` 1.5.18、`recompose-authority` 1.2.8、`recompose-adjudication` 1.2.9、`test-bed` 1.5.2 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
+| 编译及依赖包 | `automation-platform` 1.3.3、`case-compile` 3.53.0、`command-tools` 1.8.5、`case-fidelity` 1.10.1、`runner-workbook` 1.2.4、`failure-attribution` 1.6.1、`run-tools` 1.0.9、`judge-tools` 1.0.7、`jev-judge` 1.0.7、`plumb` 1.0.11、`recompose` 1.5.19、`recompose-authority` 1.2.9、`recompose-adjudication` 1.2.10、`test-bed` 1.5.3 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
 | 会话回放 | Circle Harness **1.17.0、1.22.0、1.25.0、1.26.0、1.26.1、1.26.2** | `scripts/real/replay`、冻结的历史资料及回放报告 | 匹配记录版本及候选版本的回放结果分别记录。真实设备结果仍用测试执行记录验证（决定 387） |
 
 ## 包函数的隔离
@@ -57,6 +57,8 @@
 
 ## 历史
 
+- 2026-12-27 编译工作流 3.54.0（与上面这一批包一起发布；3.53.0 开的编译可以接着编）：同一个文件夹里再启动时接着编，开头和最后写明上次做到几点、写好和通过几条、带了哪几份规格书；要从头编就说“从头编译”，点名的规格书和上次的不同也从头编，上一次的文件都留着。收起的编译还有什么留在 Hub 和设备上，记在根目录的 `previous-compiles.json`：没有结束的运行由 `test-bed` 的 `facts` 接在后面结束（控制台上每次运行多一条记录），测试执行没有做完时不释放预订、不提交新的 Excel。两次启动撞在一个文件夹里时，后来的接手，先前的停下。只给脑图的标题也能编。交付前那次执行没有通过、又被退回重新编写的，编写子代理会读到那次执行。按时间分份。旧 Hub 也能用。
+- 2026-12-27 随下一版 Hub 发布的包升号，17 个各升最末一位：`famx` 1.7.58、`command-tools` 1.8.5、`failure-attribution` 1.6.1、`hub-doc` 1.2.14、`jev-judge` 1.0.7、`judge-tools` 1.0.7、`mindmap-format` 1.0.34、`plumb` 1.0.11、`run-tools` 1.0.9、`runner-workbook` 1.2.4、`workbook-format` 1.0.29、`recompose` 1.5.19、`recompose-authority` 1.2.9、`recompose-adjudication` 1.2.10、`case-compile-criterion-review` 1.0.6、`case-review` 1.1.35、`test-bed` 1.5.3。每个包都带上了自己那些句子的英文（`tables/english.json`），给模型看；检查的结论不变。`automation-platform` 是 1.3.3。编译工作流内嵌其中几个，要在它们之后发布。
 - 2026-12-27 `case-fidelity` 1.10.1（其余的包不变，先发布它，再发布编译工作流）：一串列出来的步骤、动作或编号超过 12 个时，或者连着写几个步骤的编号时，模型读到的英文也完整、编号不错位；中文一个字不变，检查的结论不变，用 1.10.0 记下的审核结论仍然有效。
 - 2026-12-27 编译工作流 3.53.0，与 `command-tools` 1.8.4、用例重组 1.5.18（其余的包不变；先发布这两个，再发布编译工作流）：用户没有点名规格书时，工作流在开运行以前自己找：先按脑图标题和用户原话里的需求号，再按标题；找到哪几份、哪个号没有找到、挑到了哪几份没有带，用一句话写在日志和最后的答复里，找不到不影响编译。要用到手册库的规格书目录设置和需求系统的只读权限，没有时照实说没有读到。`spec: "none"` 表示不要规格书。自检把包的名称清单读到底，脚本里从包里的类继承来的类，用了哪一层都没有的名字会被退回。Hub 没有发到设备的一批，先读上一次再提交的结果再决定。`delivery.json` 多一个字段 `mind_map`：脑图一共多少条用例，多少条没有用例编号，多少条写明不自动化；文件名里有空格的规格书，绑定时空格写成 `%20`（Hub 的外部标识不收空白字符），用户照原名点名也可以；其余输入输出格式不变。3.39.0 起开始的编译可以换到这一版接着做；因为用例重组升了版本，会另开一次用例重组运行，原来通过的记录照样交上去，不重写。已经开始的编译不会补找规格书。执行器和 Hub 都不用升级。
 - 2026-12-27 编译工作流 3.52.0（其余的包不变；3.51.0 没有发布）：用例重组、脚本编写和失败分析的任务写明规格书和手册在哪里、怎么读，两者不一致时规格书优先于手册；看什么由模型自己决定，不加检查和退回。规格书由用户点名，最多 3 份，没有点名就不绑定，启动前告诉用户绑了哪几份或者没有绑；不再要求脑图里有需求号的原文，旧的 `--spec` 文件照收。运行目录里多一个文件夹 `knowledge/manual/`，一节一个文件，原来的 `manual.txt` 照留。已经开始的编译不能再加规格书，要在新的工作目录里从头编译。3.39.0 起开始的编译可以换到这一版接着做，手册的文件夹到时补写。执行器和 Hub 都不用升级，输入输出格式不变。

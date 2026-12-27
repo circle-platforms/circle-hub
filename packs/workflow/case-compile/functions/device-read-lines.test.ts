@@ -116,7 +116,7 @@ test('a writer is told what could not be read, each host once', () => {
 test('the fixed reads of a host are lines every gate on their way takes', () => {
   for (const line of [HOST_LINE, HOST_PACKAGES_LINE]) {
     assert.equal(readonlyLinuxProblem(line), null);
-    assert.ok(commandTokens(line), 'the Hub reads it as whole words: no backslash inside quotes, a blank behind a closing quote');
+    assert.ok(commandTokens(line), 'the Hub reads it as whole words: a blank behind a closing quote');
     assert.ok(line.length <= 400, `${line.length} characters; an executor may declare that it takes no more than 400`);
   }
 });
@@ -136,10 +136,8 @@ test('the read of a host brings the names of its programs, each once, from every
 });
 
 test('a line that the Hub cannot read as words is refused before it is sent, exactly where the Hub refuses it, with the character that does it', () => {
-  const taken = ['uname -sr', 'ss -tlnp | grep -E "80|443"', "grep 'a b' /etc/hosts", 'grep "a\\"b" x', "grep 'a\\\\b' x", 'cut -d " " -f1', `awk -F"," '{print $1}' x`, 'grep a\\|b x', '""'];
+  const taken = ['ss -tlnp | grep "80\\|443"', "sed -n 's/^\\(a\\).*/x/p' x", 'uname -sr', 'ss -tlnp | grep -E "80|443"', "grep 'a b' /etc/hosts", 'grep "a\\"b" x', "grep 'a\\\\b' x", 'cut -d " " -f1', `awk -F"," '{print $1}' x`, 'grep a\\|b x', '""'];
   const refused: Array<[string, string, string]> = [
-    ['ss -tlnp | grep "80\\|443"', '\\|', 'is a backslash inside quotes, where the Hub takes one only before " or another backslash. grep -E "a|b" needs none, and neither does [.] for a plain dot'],
-    ["sed -n 's/^\\(a\\).*/x/p' x", '\\(', "is a backslash inside quotes, where the Hub takes one only before ' or another backslash. grep -E \"a|b\" needs none, and neither does [.] for a plain dot"],
     [`find / -name "a"'b'`, "'b'", 'stands right behind a closing quote, where the Hub wants a blank'],
     ['cut -d" " -f1', '" -f1', 'opens a quote that is not closed. To the Hub a quote opens at the start of a word only: -d " " is read as it is meant, and -d" " is not'],
     ['grep "a b', '"a', 'opens a quote that is not closed. To the Hub a quote opens at the start of a word only: -d " " is read as it is meant, and -d" " is not'],

@@ -60,6 +60,8 @@ const projectedResult=(events:readonly Event[])=>{const intent=events.findLastIn
 const roundRecords=(events:readonly Event[])=>[...new Map(events.filter(event=>event.body.detail.phase==='round'&&typeof event.body.detail.round==='number').map(event=>[Number(event.body.detail.round),event])).values()];
 export interface DispatchOptions {
   executorRegistry?: ExecutorRegistry;
+  /** The installed platform's policy for a read of a seat in the bound inventory. */
+  readAllowed?: (device: unknown, line: string) => boolean;
   adminLog?:(entry:AdminLogEntry)=>void;
   recheckChecks?:import('../ports.ts').EffectCheckReplay;
   redactor?:Redactor;
@@ -127,11 +129,11 @@ export class TargetLeaseError extends Error { constructor(){super('目标租约�
  * target's text, its address and the error's detail stay in the administrator's `reason`.
  */
 function notSentReason(error:unknown):string|undefined {
-  if(error instanceof TargetLeaseError)return '目标环境没有给出租约，可能正被占用';
-  if(error instanceof IncompleteReplyError)return '目标没有给出完整应答：连不上、超时或应答超限';
+  if(error instanceof TargetLeaseError)return '没能取得测试环境的使用权，环境可能正被占用';
+  if(error instanceof IncompleteReplyError)return 'Hub 没有收到执行器的完整回复，可能是连接失败、超时或回复太大';
   if(error instanceof HttpReplyError)return `目标的 HTTP 应答不成功（状态码 ${error.status}）`;
   if(error instanceof RpcReplyError)return '目标的应答不符合约定的协议';
-  if(error instanceof ToolReplyError)return '目标拒绝了提交之前的调用（取得租约或只读检查）';
+  if(error instanceof ToolReplyError)return '执行器拒绝了测试执行前的请求';
   if(error instanceof ResponseStorageError)return 'Hub 没能保存目标的应答';
   return undefined;
 }
@@ -184,9 +186,11 @@ export class DispatchService {
   #bookingReadings = new AsyncLocalStorage<deviceOperations.RecentReadings>();
   #closing: Promise<void> | null = null;
   #preparing = 0;
+  readonly startedAt: number;
   constructor(options: DispatchOptions) {
     this.redactor=options.redactor??new Redactor();
     this.options = options; this.now = options.now ?? (() => new Date());
+    this.startedAt = this.now().getTime();
     this.sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
     this.registry = options.executorRegistry ?? new ExecutorRegistry(options.records); this.journal = new Journal(options.records, this.now);
   }
@@ -603,7 +607,7 @@ export class DispatchService {
     if (released.length > 1) { log('release ambiguous', released.map((e) => e.id).join('、')); return { started: false, reason: `有 ${released.length} 个执行器同时满足放行条件，请管理员指定执行器后再测试执行` }; }
     if (!released.length) {
       if (!candidates.length) {
-        const fact = `工作流 ${pack} 没有已启用的执行器，本次测试执行没有发出`;
+        const fact = `这个工作流没有已启用的执行器，测试执行没有开始`;
         const next_action = '等管理员登记执行器';
         return { started: false, reason: `${fact}。${next_action}`, member_missing_facts: [{ fact, next_action }], call_error_category: 'temporarily_unavailable' };
       }
@@ -629,14 +633,14 @@ export class DispatchService {
     } catch (error) {
       log('error', `${chosen.id}: ${described(error)}`);
       const memberFailure = error instanceof TargetOccupiedError
-        ? {error_code:'LEASE_UNAVAILABLE' as const,call_error_category:'occupied' as const,member_missing_facts:[{fact:'测试环境正被作业占用，这次测试执行没有发出',next_action:'等占用结束后原样重新提交'}]}
+        ? {error_code:'LEASE_UNAVAILABLE' as const,call_error_category:'occupied' as const,member_missing_facts:[{fact:'测试环境正被占用，测试执行没有开始',next_action:'等占用结束后原样重新提交'}]}
         : error instanceof AlreadyDispatchedError
           ? {error_code:'IDEMPOTENCY_MISMATCH' as const,member_missing_facts:[{
             fact:error.ended?'这份产物已经派发过，作业已结束；同一份字节只派发一次':'这份产物已经派发，原作业还没结束或结果未知；同一份字节只派发一次',
             next_action:error.ended?'读取原作业的结果；要再做一次，按任务包规程做一份新的产物，上传后重新开始测试执行':'等原作业结束或管理员对账后读取结果，不要用同一份字节再开运行',
           }]}
           : {};
-      return { started: false, executor: chosen.id, ...memberFailure, ...(!(error instanceof TargetOccupiedError)&&!(error instanceof AlreadyDispatchedError)?{outcome:'unknown' as const}:{}), reason: error instanceof TargetOccupiedError ? '测试环境正被作业占用，这次测试执行没有发出；等占用结束后原样重新提交'
+      return { started: false, executor: chosen.id, ...memberFailure, ...(!(error instanceof TargetOccupiedError)&&!(error instanceof AlreadyDispatchedError)?{outcome:'unknown' as const}:{}), reason: error instanceof TargetOccupiedError ? '测试环境正被占用，测试执行没有开始；等占用结束后原样重新提交'
         : error instanceof AlreadyDispatchedError
           ? error.ended ? `这份产物已经由作业 ${error.job} 派发过，作业已结束；同一份字节只派发一次。结果读那个作业；要再做一次，按任务包的规程做一份新的产物，上传后重新开始测试执行` : `这份产物已经由作业 ${error.job} 派发，那个作业还没结束或结果未知；等它结束（或管理员对账）后读它的结果，不要用同一份字节再开运行`
           : '本次派发状态尚未确认；请管理员只读检查作业记录，不要重新发送' };
@@ -813,7 +817,7 @@ export class DispatchService {
         if (!intent.created) throw new Error('这份字节已经写过意图；未重复提交');
       });
       flags.intended = true;
-      if (this.now().getTime() >= Date.parse(notAfter)) { await this.notSent(binding,session,remote,stop,'准备时间超过了这次派发的时限，测试执行没有发出','可以直接原样重新提交原提交；再次出现时请管理员检查执行端和上机前检查为什么这么慢');return this.status(by,binding.job); }
+      if (this.now().getTime() >= Date.parse(notAfter)) { await this.notSent(binding,session,remote,stop,'准备超时，测试执行没有开始','请稍后再试，仍然超时请联系管理员');return this.status(by,binding.job); }
       if (!this.sameFences(fresh, await this.options.leases.holderSnapshot(d.resources))) { await this.notSent(binding,session,remote,stop,'准备期间测试环境的预订到期或换了持有者，测试执行没有发出','检查测试环境的预订是否还在自己名下并且没有到期，必要时重新预订，再原样重新提交原提交');return this.status(by,binding.job); }
       if(!pulse.held() || this.now().getTime()>=Date.parse(notAfter)) { await stop();await this.release(binding,session,remote);await this.journal.append(binding,'complete','validate','completed',{done:true,outcome:'not_dispatched',submit_invoked:false,public_reason:'目标租约确认失效，尚未调用提交',next_action:'恢复目标租约后重新预检与派发'});return this.status(by,binding.job); }
       // Signals must not cancel an in-flight effect; SIGKILL is recovered from the already committed intent.
@@ -870,7 +874,7 @@ export class DispatchService {
     } catch (error) {
       if(error instanceof EffectBoundaryError&&!flags.intended&&!eventOf(await this.journal.events(binding.job),'intent')){await stop();if(remote)await this.release(binding,session,remote);return this.boundaryRefused(by,binding,error.failure);}
       if (flags.intended || eventOf(await this.journal.events(binding.job), 'intent')) {
-        if((!flags.submitInvoked || error instanceof SubmissionNotSentError || error instanceof InvocationDefinitionError) && remote) {await this.notSent(binding,session,remote,stop,'连接执行端失败，测试执行的请求没有写出','请管理员检查执行端是否可达，恢复后原样重新提交原提交',error instanceof SubmissionNotSentError?[error.source]:[]);return this.status(by,binding.job);}
+        if((!flags.submitInvoked || error instanceof SubmissionNotSentError || error instanceof InvocationDefinitionError) && remote) {await this.notSent(binding,session,remote,stop,'连接执行端失败，测试执行的请求没有写出','请管理员检查执行器的连接，恢复后再试',error instanceof SubmissionNotSentError?[error.source]:[]);return this.status(by,binding.job);}
         const events = await this.journal.events(binding.job);
         const receipt = receiptOf(events);
         const canQuery = Boolean(d.reconciliation && d.calls.query);
@@ -882,11 +886,8 @@ export class DispatchService {
       }
       else {
         const reason = notSentReason(error);
-        const withTarget = reason && d.target && !(error instanceof ResponseStorageError);
-        const targetFact = withTarget ? `${reason}（测试环境 ${d.target} 的跳板机或执行端）` : reason;
-        const targetNext = withTarget
-          ? `联系管理员恢复测试环境 ${d.target} 的跳板机或执行端连接、认证或租约前提后，原样重新提交原提交；未取得新的检查结果前不要另开运行`
-          : '联系管理员恢复目标连接或租约前提后，原样重新提交原提交；未取得新的检查结果前不要另开运行';
+        const targetFact = reason;
+        const targetNext = '请管理员检查测试环境和执行器，恢复后再试';
         await this.journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', ...(error instanceof CapabilityPolicyError || error instanceof InvocationDefinitionError || error instanceof InputVerificationError || error instanceof PrecheckFactError ? {public_reason:error.message} : reason!==undefined ? {public_reason:reason} : {}),...(error instanceof PrecheckFactError?{missing_fact:error.missing_fact,member_missing_facts:error.member_missing_facts}:targetFact!==undefined?{member_missing_facts:[{fact:targetFact,next_action:targetNext}]}:{}), submit_invoked:false, reason: session.redact(error instanceof Error ? error.message.toWellFormed().slice(0, 1000) : '前提检查出错'), next_action:error instanceof PrecheckFactError?error.next_action:'检查只读条件、租约和执行器定义后重新核验；没有提交' });
         if (remote) await this.release(binding, session, remote);
       }
@@ -966,7 +967,7 @@ export class DispatchService {
     if (!intent) {
       const gate = await this.journal.append(binding, 'gate', 'validate', 'completed', { allow_submit: false }, [], `dispatch.gate:${job}`);
       if (!gate.created && gate.body.detail.allow_submit === true) { await this.unknown(binding, '派发可能正在进行；没有完整回执，不能重新提交'); return this.status(by, job); }
-      await this.journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', next_action: '从未写入派发意图，必要时重新检查后派发' });
+      await this.journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', submit_invoked: false, next_action: '从未写入派发意图，必要时重新检查后派发' });
       return this.status(by, job);
     }
     if(reportRefresh){const prior=projectedResult(events)!;await this.journal.append(binding,'result','read_back','completed',{reference:prior.body.detail.reference,...(typeof prior.body.detail.items==='number'?{items:prior.body.detail.items}:{}),...(typeof prior.body.detail.unresolved==='number'?{unresolved:prior.body.detail.unresolved}:{}),report_pending:true,execution_integrity:reportRefresh,refresh_of:'rec:'+prior.digest},['rec:'+prior.digest]);}
@@ -1827,7 +1828,7 @@ export class DispatchService {
     for(let attempt=1;attempt<=REPORT_READ_ATTEMPTS;attempt++){
       // A wrong identity is never a missing report and must take the existing reconciliation exit.
       if(!same(at(response.value,d.result.id),remoteId)||at(response.value,d.result.sha256)!==input.sha256)break;
-      if(parseDeviceDown(response.value)&&at(response.value,d.result.complete)!==true)break;
+      if(parseDeviceDown(response.value, response.received_at)&&at(response.value,d.result.complete)!==true)break;
       if(!reportPending(response.value,d,checkItems))break;
       pending=true;
       if(attempt===REPORT_READ_ATTEMPTS||remaining()<=0)break;
@@ -1841,7 +1842,7 @@ export class DispatchService {
         response=await this.retryRead(binding,client,'result',context,reportDeadline,remaining);pending=false;
       }catch{await this.journal.append(binding,'report_wait','read','error',{attempt:attempt+1,missing_fact:'报告补读未取得可用应答，已有投递不重新提交',next_action:`circle-hub job resume ${binding.job}`});break;}
     }
-    const deviceDown=parseDeviceDown(response.value);
+    const deviceDown=parseDeviceDown(response.value, response.received_at);
     pending=!(deviceDown&&at(response.value,d.result.complete)!==true)&&reportPending(response.value,d,checkItems);
     if (!same(at(response.value, d.result.id), remoteId) || at(response.value, d.result.sha256) !== input.sha256) {
       await this.unknown(binding, '结果身份或摘要不符，整份不采信；请管理员对账', [response.source], { observed_outcome: 'read_back_mismatch' }); return this.status(by, binding.job);
@@ -1914,8 +1915,8 @@ export class DispatchService {
     if(!options?.execution)await this.release(binding,client,remoteLease);
     const unresolved=projected.filter(row=>row.verdict!=='pass'&&row.verdict!=='fail');
     const deviceMemberFacts = deviceDown && unresolved.length ? [{
-      fact: `设备 ${deviceDown.device} 自 ${toolLocalMinute(deviceDown.since)} 起不可用；未完成条目（${unresolved.map(row => row.item).join('、')}）没有结果，已完成条目照常保留`,
-      next_action: `设备 ${deviceDown.device} 自 ${toolLocalMinute(deviceDown.since)} 起不可用；待设备恢复后只对未完成条目（${unresolved.map(row => row.item).join('、')}）重开测试执行，不要重跑已完成条目`,
+      fact: `Hub 在 ${toolLocalMinute(deviceDown.received)} 收到设备 ${deviceDown.device} 不可用的报告；未完成条目（${unresolved.map(row => row.item).join('、')}）没有结果，已完成条目照常保留`,
+      next_action: `Hub 在 ${toolLocalMinute(deviceDown.received)} 收到设备 ${deviceDown.device} 不可用的报告；待设备恢复后只对未完成条目（${unresolved.map(row => row.item).join('、')}）重开测试执行，不要重跑已完成条目`,
     }] : [];
     await this.journal.append(binding, 'complete', 'read_back', 'completed', { done: true, outcome: 'effective',...(pending?{report_pending:true,missing_fact:'原请求已执行结束，判定仍缺事实：'+[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:row.missing_facts.join('、')))].join('；'),next_action:unresolved.find(row=>'next_action'in row)?.next_action??`circle-hub job resume ${binding.job}；只读补齐报告，不重新提交`}:{}),...(!pending&&unresolved.length?{missing_fact:[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:'动态完整性事实尚不齐全；见 missing_facts'))].join('；'),next_action:[...new Set(unresolved.map(row=>row.next_action))].join('；'),...(deviceMemberFacts.length?{device_down:deviceDown,member_missing_facts:deviceMemberFacts}:{})}:{} ) });
     return this.status(by, binding.job);

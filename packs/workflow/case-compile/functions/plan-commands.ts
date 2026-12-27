@@ -119,7 +119,7 @@ function stepSegment(contract:RuntimeContract,profile:RuntimeProfile,step:PlanSt
   const session=managedSession(profile,step.object,step.method,step.keywords.context);
   if(session)return session.segment;
  }
- if(!executionContext)return null;
+ if(!executionContext)return legacyCall(contract,profile,step)?.partition===true?{named:false}:null;
  if(Array.isArray(executionContext)){
   const matched=executionContext.filter(part=>step.author_step_refs?.includes(part.atom_id));
   const segments=[...new Set(matched.map(part=>part.segment))];
@@ -134,6 +134,7 @@ function stepScopeKey(profile:RuntimeProfile,step:PlanStep,scope:VerifiedScope|n
  if(session)return JSON.stringify([session.segment,session.identity]);
  if(isLegacyRoute(scope))return JSON.stringify([segment,Array.isArray(scope)?scope[0]!.identity:scope.identity]);
  if(scope&&!Array.isArray(scope))return JSON.stringify([scope.segment,scope.identity]);
+ if(!scope&&segment!==null)return JSON.stringify([segment]);
  return undefined;
 }
 export function globalOnlyRefusal(policy:CommandPolicy|null,catalog:CommandCatalog,identity:Pick<ResolvedCommand,'path'>,line:string,segment:string|PartitionRoute['segment']):Refusal|null{

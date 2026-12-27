@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { readNotesForModel, type CaseNote, type DefectCandidate } from './delivery.ts';
 import { lineSaid, notAtWork, printedLines, searchedText } from './failure-packet.ts';
 import { cutRead, failuresOf, numbered, type Failure } from './last-round.ts';
-import { lacksReplies, newestRun, outputsRead, ranIn, runsOf, sentSince, type Run } from './plan-runs.ts';
+import { lacksReplies, newestRun, outputsRead, ranIn, repliesLacked, runsOf, sentSince, type Run } from './plan-runs.ts';
 import { NOTES_DIRECTORY, roundDirectories, type CaseView, type StateView } from './round-position.ts';
 import { workOf } from './same-plan.ts';
 
@@ -18,6 +18,8 @@ export const DEFECT_FAILURES = 3;
 export const RUNS_BEHIND = 4;
 /** What says nothing of the device is made up for by another run, but no plan is sent more often than this without a writer. The run with the finding is one of them. */
 export const RUNS_IN_ALL = 8;
+/** So often a plan runs again as it is where its run lacks nothing but the replies to the commands that configure the device. */
+export const RUNS_FOR_REPLIES = 2;
 
 /** A defect of the device that a case ended with, and what the runs of its plan say of it. */
 export interface DeviceDefect {
@@ -120,14 +122,36 @@ function failedSo(seen: Seen, finding: DefectCandidate & { in_force: string }, c
  * What the runs of a plan say. `defect`: what was found, with the check that failed most often, and `complete` where a finding there has all three quotes. `failures`: how many runs failed at all. `outside`: one of the failures at that check came
  * in no run for delivery. `behind`: how many runs count since the first of them. It is since the last failure where all came in runs for delivery, for each of those starts the runs again, and where no finding there is complete: older failures speak against the plan and are no runs behind it. `sent`: how often the plan went to the devices since the first finding on it, at whatever check,
  * also where that says nothing. `last`: what the newest run says. `unseen`: a run without the replies to the configuring commands failed at a check of a finding with the lines that it quotes. That is none of the failures, and no pass covers it.
+ * `owed`: of a plan whose newest run is such a one, and of which none counts (`blind`, blindOf), that another run may bring the replies.
  */
-export interface Count { defect: DeviceDefect; complete: boolean; outside: boolean; failures: number; behind: number; sent: number; passed?: Run; work: string; last: 'passed' | 'failed' | 'left_out' | 'elsewhere'; unseen?: true }
+export interface Count { defect: DeviceDefect; complete: boolean; outside: boolean; failures: number; behind: number; sent: number; passed?: Run; work: string; last: 'passed' | 'failed' | 'left_out' | 'elsewhere' | 'blind'; unseen?: true; owed?: true }
 /** The count for a plan of a case, by what it sends (`work`), or for that of its newest run; undefined where no analysis laid a run of that plan on the device. */
-export async function countOf(state: State, c: Case, of?: string): Promise<Count | undefined> {
+export async function countOf(state: State, c: Case, of?: string): Promise<Count | undefined> { const seen = await seenOf(state, c, of); return seen && counted(state, c, seen); }
+/** The same, and for a plan of whose runs none counts what it is owed (blindOf): by this it is decided what comes next for its case. */
+export async function standingOf(state: State, c: Case, of?: string): Promise<Count | undefined> { const seen = await seenOf(state, c, of); return seen && (await counted(state, c, seen) ?? await blindOf(state, c, seen)); }
+/** The runs of such a plan with what is known of each, oldest first. */
+async function seenOf(state: State, c: Case, of?: string): Promise<Seen[] | undefined> {
   const runs = await runsOf(state, c), work = of ?? runs.at(-1)?.work, seen: Seen[] = [];
   for (const run of runs) if (run.work === work) seen.push({ run, at: run.passed ? null : failedAt(run), ...(run.passed ? {} : { note: await heldNow(await analysisOf(state, c, run), run, c) }) });
   if (!seen.some(({ note }) => note?.attribution === 'target_side')) return undefined;
   for (const one of seen) if (one.at !== null && await lacksReplies(one.run, c)) one.blind = true;
+  return seen;
+}
+/** Whether a run has a finding with all three quotes and lacks the replies to the configuring commands. */
+const lacksOnlyReplies = ({ blind, note }: Seen): boolean => blind === true && holds(findingOf(note));
+/**
+ * What a plan is owed of whose runs none counts, where the newest one lacks nothing but the replies to the configuring commands: a check of the plan failed, and its analysis names all three quotes. Neither the device nor the plan is shown to be at fault then, and a new plan would not say
+ * what became of this one. Its next run may have the replies. Where two runs lack those to the same steps no third is made: how much of a session comes back hangs on what the plan prints.
+ */
+async function blindOf(state: State, c: Case, seen: readonly Seen[]): Promise<Count | undefined> {
+  const found = seen.filter(lacksOnlyReplies), newest = seen.at(-1)!, last = found.at(-1);
+  // What an analysis of the newest run says instead has its word, as after any failure. Where nobody analysed that run it says as little as one without a verdict.
+  if (!last || !newest.blind || newest !== last && newest.note !== undefined) return undefined;
+  const { expected, actual, in_force, repro } = findingOf(last.note) as DefectCandidate & { in_force: string }, { returns, plan, work } = last.run, sent = await sentSince(state, c, found[0]!.run.round, work), lacked = await Promise.all(found.slice(-2).map(({ run }) => repliesLacked(run, c)));
+  return { defect: { expected, actual, in_force, repro, runs: 0, failed: 0, returns, plan }, complete: true, outside: false, failures: 0, behind: 0, sent, work, last: 'blind', ...(sent < RUNS_FOR_REPLIES && !(found.length > 1 && String(lacked[0]) === String(lacked[1])) ? { owed: true as const } : {}) };
+}
+async function counted(state: State, c: Case, seen: readonly Seen[]): Promise<Count | undefined> {
+  const { work } = seen[0]!.run;
   // An earlier version of the pack asked for less than three quotes, and an analysis can name nothing that holds. Such a run is counted, and ends no case. One of which nobody knows whether the device had the configuration of the plan shows nothing of the device: what an analysis laid on it there begins no count.
   const laid = seen.flatMap((one, n) => { const finding = one.note?.attribution === 'target_side' ? one.note.defect_candidate ?? { expected: '', actual: '', repro: '' } : undefined; return finding && one.at !== null && !one.blind ? [{ n, finding, checks: checksOf(one, finding) }] : []; });
   if (!laid.length) return undefined;
@@ -146,10 +170,10 @@ export async function countOf(state: State, c: Case, of?: string): Promise<Count
   // Of the checks that a finding speaks of, the one that failed most often. Of equals that of the newest finding.
   const { finding, n, check } = found.flatMap((one) => one.checks.map((check) => ({ ...one, check }))).reduce((best, one) => (at(one.check).length >= at(best.check).length ? one : best));
   const unseen = seen.some((one, n) => one.blind && said[n] === 'left_out' && laid.some(({ finding, checks }) => givenAgain(one, finding, checks)));
-  const failed = at(check), outside = failed.some((one) => !seen[one]!.run.delivery), first = laid.find((one) => one.checks.includes(check))!.n, passed = seen.filter((_, one) => said[one] === 'passed'), { returns, plan } = seen[n]!.run, told = counts(0), all = await sentSince(state, c, undefined, work!);
+  const failed = at(check), outside = failed.some((one) => !seen[one]!.run.delivery), first = laid.find((one) => one.checks.includes(check))!.n, passed = seen.filter((_, one) => said[one] === 'passed'), { returns, plan } = seen[n]!.run, told = counts(0), all = await sentSince(state, c, undefined, work);
   return {
     defect: { expected: finding.expected, actual: finding.actual, ...(holds(finding) ? { in_force: finding.in_force } : {}), repro: finding.repro, runs: told, failed: failed.length, ...(all > told ? { runs_in_all: all } : {}), returns, plan },
-    complete: holds(finding), outside, failures: said.filter((one) => one === 'failed').length, behind: counts((outside && holds(finding) ? first : Math.max(first, said.lastIndexOf('failed'))) + 1), sent: await sentSince(state, c, seen[laid[0]!.n]!.run.round, work!), ...(passed.length ? { passed: passed.at(-1)!.run } : {}), work: work!, last: said.at(-1)!, ...(unseen ? { unseen: true as const } : {}),
+    complete: holds(finding), outside, failures: said.filter((one) => one === 'failed').length, behind: counts((outside && holds(finding) ? first : Math.max(first, said.lastIndexOf('failed'))) + 1), sent: await sentSince(state, c, seen.find((one, n) => n === laid[0]!.n || lacksOnlyReplies(one))!.run.round, work), ...(passed.length ? { passed: passed.at(-1)!.run } : {}), work, last: said.at(-1)!, ...(unseen ? { unseen: true as const } : {}),
   };
 }
 /**
@@ -157,7 +181,8 @@ export async function countOf(state: State, c: Case, of?: string): Promise<Count
  * other, as before there was a finding. That is so where the analysis of the newest run lays it elsewhere, or does not name all three quotes and none before did, and where the runs show neither of the two. Failures that came in runs for delivery alone
  * show no defect, however many there are: what another case left behind can have caused them.
  */
-export function nextOf({ defect, complete, outside, behind, sent, passed, last, unseen }: Count): 'again' | 'defect' | 'passed' | 'as_ever' {
+export function nextOf({ defect, complete, outside, behind, sent, passed, last, unseen, owed }: Count): 'again' | 'defect' | 'passed' | 'as_ever' {
+  if (last === 'blind') return owed ? 'again' : 'as_ever';
   if (last === 'elsewhere' || last === 'failed' && !complete) return 'as_ever';
   const shown = complete && outside;
   if (shown && defect.failed >= DEFECT_FAILURES) return 'defect';
@@ -195,7 +220,10 @@ export async function failedBefore(state: State, c: Case): Promise<FailedBefore 
   if (!last?.passed) return undefined;
   if (count) return { runs: count.defect.runs, failed: count.defect.failed, ...(count.defect.runs_in_all === undefined ? {} : { runs_in_all: count.defect.runs_in_all }), same: { expected: count.defect.expected, actual: count.defect.actual } };
   const runs = await runsOf(state, c);
-  let failed = 0;
-  for (const run of runs) if (!run.passed) { const note = await analysisOf(state, c, run); if (laidElsewhere(note)) failed = 0; else if (note?.attribution === 'target_side') failed++; }
-  return failed ? { runs: runs.length, failed } : undefined;
+  let failed: Array<{ run: Run; finding?: DefectCandidate }> = [];
+  for (const run of runs) if (!run.passed) { const note = await analysisOf(state, c, run); if (laidElsewhere(note)) failed = []; else if (note?.attribution === 'target_side') failed.push({ run, finding: note.defect_candidate }); }
+  // A failure that does not count, such as one without the replies to the configuring commands (Seen.blind), can have been one of this very plan: nobody has changed it since then.
+  const own = failed.filter(({ run }) => run.work === last.work), finding = own.at(-1)?.finding;
+  if (own.length) return { runs: runs.filter((run) => run.work === last.work).length, failed: own.length, same: { expected: finding?.expected ?? '', actual: finding?.actual ?? '' } };
+  return failed.length ? { runs: runs.length, failed: failed.length } : undefined;
 }

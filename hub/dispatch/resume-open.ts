@@ -1,5 +1,6 @@
 // What the start of a Hub does with the jobs that its stop left on the devices.
 import { isAdmin, type RecordsKit } from '../records/api.ts';
+import { eventOf, isDone } from './journal.ts';
 import { activeDispatchRuns } from './read-runs.ts';
 import type { DispatchService } from './service.ts';
 
@@ -16,9 +17,21 @@ export async function resumeOpenJobs(records: Pick<RecordsKit, 'store' | 'princi
   for (const job of jobs) {
     const failed = (error: unknown): void => { service.options.adminLog?.({ traceId: null, run: null, what: 'resume after a start', detail: `job ${job}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000) }); };
     try {
-      // One that is not certain waits for a decision, and one without a receipt was never sent or is found by its request: maintenance does both.
-      const status = await service.status(admin, job);
-      if (status.frozen || status.outcome !== 'issued') continue;
+      // An abandoned precheck has no receipt to poll. Close it through the normal observation lock
+      // and submission gate before admitting new work. Never count a live precheck as abandoned.
+      let abandoned = false;
+      const status = await service.status(admin, job, { onEvents(events) {
+        const reservation = eventOf(events, 'reservation');
+        abandoned = !!reservation && Date.parse(reservation.created_at) < service.startedAt &&
+          reservation.body.detail.read_only !== true && !isDone(events) &&
+          !eventOf(events, 'intent') && !eventOf(events, 'probe_intent');
+      } });
+      if (status.frozen) continue;
+      if (abandoned) {
+        if ((await service.resume(admin, job)).not_sent) taken.push(job);
+        continue;
+      }
+      if (status.outcome !== 'issued') continue;
       taken.push(job);
       void service.resume(admin, job).catch(failed);
     } catch (error) { failed(error); }

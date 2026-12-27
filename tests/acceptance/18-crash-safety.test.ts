@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { RunSummary } from '../../contracts/src/run.ts';
-import { writePack } from '../../hub/runs/api.ts';
+import { writePack } from '../../hub/runs/packs/testing/builder.ts';
 import { reviewPack } from '../../hub/server/assemble/test-packs.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { createTestHub, type TestHub, type TestUser } from '../../hub/server/testing-real.ts';

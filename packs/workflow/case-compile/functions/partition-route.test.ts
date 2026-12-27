@@ -12,6 +12,10 @@ import { validContext } from './execution-context.ts';
 import { executionContextGaps, executionContextProof, requiredContext, scopeWithoutCall, verifiedContext } from './managed-sessions.ts';
 import { clientOnlyActions, isLegacyGlobalRoute, isPartitionRoute, isRouteParts, legacyCall, legacyGlobalGaps, legacyPartitionGaps, type LegacyGlobalRoute, type PartitionRoute } from './partition-route.ts';
 import { saidToBoth } from '../testing/both-readers.ts';
+import { readCommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
+import { requiredInverses } from './plan-ir.ts';
+import { lockedTreeOf } from '../testing/locked-tree.ts';
+import { catalog as inverseCatalog } from '../testing/inverse-alternatives.ts';
 import { planCommands } from './plan-commands.ts';
 import { typedAuthorityGaps, typedAddressUses } from './typed-authority.ts';
 import { configuredExpectedSources } from './flat-expected.ts';
@@ -75,6 +79,17 @@ function fixture(engineeringAllowed = false, runtime: Record<string, unknown> = 
   assert.ok(parsed.ok, JSON.stringify(parsed));
   return { contract, profile: parsed.profile };
 }
+
+test('partition and global commands cannot cancel each other when no scope was recorded', () => {
+  const { contract, profile } = fixture();
+  const slots: PlanSlots = { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [selected, globalAction] };
+  const resolved = planCommands(contract, profile, slots, COMMAND_CATALOG, null);
+  assert.deepEqual([0, 1].map(i => resolved.byPointer.get(`/steps/${i}/args/0`)?.segmentScope), [true, false]);
+  const inverse = requiredInverses(readCommandPolicy(inverseCatalog.policy), lockedTreeOf(inverseCatalog), contract, profile);
+  const entries = [selected, globalAction].map(({ object, method }, i) => ({ object, method, ptr: '/steps/' + i, line: i ? 'demo feature off' : 'demo feature on' }));
+  assert.equal(inverse(entries).size, 2);
+  assert.equal(inverse(entries.map(e => ({ ...e, method: selected.method }))).size, 0);
+});
 
 test('an unnamed partition with the actor left to the plan selects the declared legacy methods on one device', () => {
   const { contract, profile } = fixture();

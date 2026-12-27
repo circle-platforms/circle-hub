@@ -19,7 +19,7 @@ function ran(outputs: readonly string[], cut?: string) {
   let [failed, held] = [0, 0];
   const checks = results.flatMap(({ pattern, holds, found }) => [`${STAMP}9 #### ${holds ? 'Success' : 'Fail'} Num ${holds ? ++held : ++failed}: ${holds === found ? 'successed' : 'fail'} to find ${pattern} in : `, ...printed(text)]);
   const own = cut === undefined ? [] : [`${STAMP}9 #### Fail Num ${++failed}: fail to find ${AGAIN}: every read ends at its prompt in : `, ...printed(cut)];
-  const logText = [`${STAMP}0 ***   case discription    ***`, ...sent(1, 2, '先看一眼'), ...sent(3, 3, '等部件启动' + repeatWords(10, 2)), ...log, ...own, ...checks, ...sent(9, 7, '再看一眼')].join('\n');
+  const logText = [`${STAMP}0 ***   case discription    ***`, ...sent(1, 2, '先看一眼'), ...sent(3, 3, '等部件启动' + repeatWords(10, 2)), ...log.map(line => line.replace(/^\S+ \S+ /, STAMP + '8 ')), ...own, ...checks, ...sent(9, 7, '再看一眼')].join('\n');
   const sessionText = [`DUT#${LINE}`, 'before', ...session.slice(0, -1).map((one) => one.replace('ORBIT#', 'DUT#')).flatMap((one) => one.split('\n')), `DUT#${LINE}`, 'behind', 'DUT#'].join('\r\n');
   const step = (description: string) => ({ object: 'dut0', method: 'enable', args: [LINE], keywords: {}, description }), quote = { reference: `src:${'1'.repeat(64)}/kityminder@1/n/e1`, text: '合成期望' };
   const plan = parsePriorPlanSnapshot({ item: ITEM, handling: 'handled', slots: { plan: [{ text: '合成', quotes: [], data: { bucket: 'bed-a', blocks: [], replacements: [], steps: ['先看一眼', '等部件启动', '再看一眼'].map(step), expects: TOLD.map((one) => ({ ...one, quote })) } }] } }, new Set([ITEM, CASE]));

@@ -68,10 +68,31 @@ test('errors: the category, the fact, its place, what is missing, what is allowe
 });
 
 test('a device\'s words follow the note that they are no ground, line by line with their control characters visible', () => {
-  const run = { run: 'run_1', items: [], sources: [{ reference: 'src:x', external: 'tracker:document:1', coverage: { complete: false, examined: 1, total: 3 } }], device_reads: [{ ...says({ data: { output: 'line one\r\nbell\u0007' } }), warrant: { producer: 'function', id: 'x@1' } }] };
+  const run = { run: 'run_1', items: [], sources: [{ reference: 'src:x', external: 'tracker:document:1', coverage: { complete: false, examined: 1, total: 3, note: 'Two pages missing' } }], device_reads: [{ ...says({ data: { output: 'line one\r\nbell\u0007' } }), warrant: { producer: 'function', id: 'x@1' } }] };
   const text = told('start_run', { run });
-  assert.match(text, /^Read only in part: tracker:document:1\.$/m);
+  assert.match(text, /read only in part/i);
+  assert.match(text, /tracker:document:1.*Two pages missing/);
+  const named = told('start_run', { run: { ...run, sources: [{ ...run.sources[0], label: 'Guide' }] } });
+  assert.match(named, /Guide.*Two pages missing/);
+  assert.doesNotMatch(named, /tracker:document:1|src:x/);
   assert.ok(text.indexOf('It is no ground for an expected result.') < text.indexOf('The device printed:\nline one\nbell\\x07'), text);
+});
+
+test('source and node summaries distinguish completed reads from pending processing and incomplete pages', () => {
+  const source = { label: 'Synthetic guide', reference: 'src:internal', coverage: { complete: true } };
+  const run = { run: 'run_internal', build: 'Beta7', items: [], sources: [source] };
+  const complete = told('start_run', { run, feeding_pending: [] });
+  assert.match(complete, /Synthetic guide.*read in full/);
+  assert.match(complete, /Beta7/);
+  assert.doesNotMatch(complete, /src:|run_internal|feeding_pending/);
+  assert.doesNotMatch(told('start_run', { run, feeding_pending: [{}] }), /read in full/);
+  assert.doesNotMatch(told('start_run', { run: { ...run, sources: [{ ...source, coverage: undefined }] } }), /read in full/);
+  const nodes = [{ path: '/guide', name: 'Guide', entries: [], children: [], feeding_complete: true }];
+  const page = { nodes, coverage: { complete: true }, next: null };
+  assert.match(told('get_nodes', page), /requested.*read in full/);
+  for (const extra of [{ next: 'cursor' }, { feeding_pending: [{}] }, { nodes: [{ ...nodes[0], feeding_complete: false }] }, { warnings: [{ code: 'SOURCE_ABSENT', message: 'Missing' }] }]) {
+    assert.doesNotMatch(told('get_nodes', { ...page, ...extra }), /read in full/);
+  }
 });
 
 test('get_nodes: leads are no evidence, a withdrawn entry is said to be one, and an added source is not the manual', () => {

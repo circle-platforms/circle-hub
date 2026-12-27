@@ -1,5 +1,5 @@
 // Resolve only the executor-declared complete/list/item/outcome pointers and exact closed scalar map.
-import {at,mapped,readDeclaredTime,type ExecutorDefinition} from './definition.ts';
+import {at,mapped,type ExecutorDefinition} from './definition.ts';
 import {releaseDigest} from './release-diagnostics.ts';
 import {toolLocalMinute} from '../telemetry/api.ts';
 import {labelOf,type Verdict} from '../../contracts/generated/vocabulary.ts';
@@ -9,15 +9,14 @@ export interface ReportCheck {
  missing_fact?:string;next_action?:string;
 }
 export interface RunStop {last:string;closed:boolean|null;unreached:string[]}
-export interface DeviceDown {device:string;since:string}
-export function parseDeviceDown(value:unknown):DeviceDown|null{
+export interface DeviceDown {device:string;received:string}
+export function parseDeviceDown(value:unknown,received:string):DeviceDown|null{
  if(!value||typeof value!=='object'||Array.isArray(value))return null;
  const raw=(value as Record<string,unknown>).device_down;
  if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
- const {device,since}=raw as Record<string,unknown>;
+ const {device}=raw as Record<string,unknown>;
  if(typeof device!=='string'||!device.trim())return null;
- if(typeof since!=='string'||!Number.isFinite(readDeclaredTime(since)))return null;
- return {device:device.trim(),since};
+ return {device:device.trim(),received};
 }
 const filled=(value:unknown):boolean=>typeof value==='string'&&value.trim()!=='';
 function reached(row:unknown,d:ExecutorDefinition):boolean{
@@ -43,11 +42,11 @@ export function runStop(value:unknown,d:ExecutorDefinition,items:readonly string
 const ENDED='执行已结束，报告在补读时限内仍不完整：管理员可再 job resume 一次，读到的仍是同一份就不会再有新内容；按本条已有的日志和会话找出执行没有写完报告的原因，处理后另开一次测试执行，不重新提交这次测试执行';
 const RESUME='按该指针对照已保存原件：原件未齐时稍后 job resume；原件已齐时修正执行器 result 相对指针或完全相等映射后 job resume；不重新提交';
 function downWords(down:DeviceDown,d:ExecutorDefinition,id:string,foundCount:number):{missing_fact:string;next_action:string}{
- const atTime=toolLocalMinute(down.since);
+ const atTime=toolLocalMinute(down.received);
  const detail=foundCount===0?`结果里缺少条目 ${id} 的记录`:`条目 ${id} 在设备失联前未完成收尾或未给出有效结论`;
  return {
-  missing_fact:`设备 ${down.device} 自 ${atTime} 起不可用，结果完整字段 ${d.result.complete} 不为 true，${detail}`,
-  next_action:`设备 ${down.device} 自 ${atTime} 起不可用，已完成的条目照常保留；待设备恢复后只对未完成条目重开测试执行，不要重跑已完成条目`,
+  missing_fact:`Hub 在 ${atTime} 收到设备 ${down.device} 不可用的报告，结果完整字段 ${d.result.complete} 不为 true，${detail}`,
+  next_action:`Hub 在 ${atTime} 收到设备 ${down.device} 不可用的报告，已完成的条目照常保留；待设备恢复后只对未完成条目重开测试执行，不要重跑已完成条目`,
  };
 }
 function stopWords(stop:RunStop,d:ExecutorDefinition,id:string,deviceDown:DeviceDown|null=null):{missing_fact:string;next_action:string}{
@@ -57,11 +56,11 @@ function stopWords(stop:RunStop,d:ExecutorDefinition,id:string,deviceDown:Device
  const where=id===stop.last?`执行在本条处结束${stop.closed===false?'，本条日志没有收尾标记':''}，其后 ${count} 条（${shown}）没有${lacks}`
   :stop.unreached.includes(id)?`本条没有${lacks}，执行在条目 ${stop.last} 处结束，没有到达本条`
   :`执行在条目 ${stop.last} 处结束，其后 ${count} 条没有到达，整份报告因此不完整，本条没有判定`;
- const downPrefix=deviceDown?`设备 ${deviceDown.device} 自 ${toolLocalMinute(deviceDown.since)} 起不可用，`:'';
+ const downPrefix=deviceDown?`Hub 在 ${toolLocalMinute(deviceDown.received)} 收到设备 ${deviceDown.device} 不可用的报告，`:'';
  return {
   missing_fact:`${downPrefix}结果完整字段 ${d.result.complete} 尚不为 true，缺完整报告：${where}`,
   next_action:deviceDown
-   ?`设备 ${deviceDown.device} 自 ${toolLocalMinute(deviceDown.since)} 起不可用，已完成的条目照常保留；待设备恢复后只对未完成条目重开测试执行，不要重跑已完成条目`
+   ?`Hub 在 ${toolLocalMinute(deviceDown.received)} 收到设备 ${deviceDown.device} 不可用的报告，已完成的条目照常保留；待设备恢复后只对未完成条目重开测试执行，不要重跑已完成条目`
    :`执行已结束，缺的条目补读不到，job resume 只会再读到同一份不完整的报告，不必等也不必 resume：读条目 ${stop.last} 的日志，找出执行在那里结束的原因，处理后另开一次测试执行；不重新提交这次测试执行`,
  };
 }

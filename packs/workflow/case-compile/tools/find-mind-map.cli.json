@@ -1,0 +1,54 @@
+{
+  "schema": "tool-cli@2",
+  "stdin": [
+    "%HUB_TOKEN%"
+  ],
+  "options": [
+    {
+      "name": "hub",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "%HUB_URL%",
+      "type": "hub"
+    },
+    {
+      "name": "title",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<base64 of the title>",
+      "type": "text"
+    },
+    {
+      "name": "open",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "open-compile.json",
+      "type": "path"
+    }
+  ],
+  "forms": [
+    {
+      "positional": null,
+      "pairs": [
+        {
+          "name": "hub",
+          "placeholder": "%HUB_URL%",
+          "optional": false
+        },
+        {
+          "name": "title",
+          "placeholder": "<base64 of the title>",
+          "optional": false
+        },
+        {
+          "name": "open",
+          "placeholder": "open-compile.json",
+          "optional": true
+        }
+      ]
+    }
+  ]
+}

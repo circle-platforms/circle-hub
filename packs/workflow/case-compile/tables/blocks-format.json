@@ -893,7 +893,7 @@
   },
   "review_pack": {
     "id": "case-compile-criterion-review",
-    "version": "1.0.5"
+    "version": "1.0.6"
   },
   "limits": {
     "blocks": 256,

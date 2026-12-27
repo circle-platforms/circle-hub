@@ -1,3 +1,4 @@
+import '../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { request } from 'node:http';
@@ -118,6 +119,8 @@ test('a pipelined call entering shutdown is refused before business with retry g
   assert.match(wire, /retry-after: [1-9][0-9]*/i);
   assert.match(wire, /circle-hub-call: not-executed/i, 'a client asks this, and not the words');
   assert.ok(wire.includes('This call was not executed'));
+  // Earlier clients decide whether a 503 can be retried from this protocol marker in the body.
+  assert.ok(wire.includes('这次调用没有执行'));
 });
 
 test('shutdown beyond both budgets reports unknown and never recommends blind resubmission', { timeout: 15_000 }, async t => {

@@ -77,7 +77,7 @@ test('every line of output in a task stands in the named file under its number, 
 });
 
 test('a reply that stands above is named with its lines, and of a long one the lines that are not shown are', () => {
-  const rows = Array.from({ length: 400 }, (_, n) => `row ${n} of a long table`), run = ran([{ ...READ, checks: [] }, { ...READ, at: 12, checks: [] }, { call: 'dut0.enable', line: 'show long', reply: rows, at: 13 }, READ]), { text } = told(run);
+  const rows = Array.from({ length: 400 }, (_, n) => `row ${n} of a long table`), run = ran([{ ...READ, checks: [] }, { ...READ, at: 12, checks: [] }, { call: 'dut0.enable', line: 'show long', reply: rows, at: 13 }, { ...READ, at: 14 }]), { text } = told(run);
   assert.match(text, /^2 {2}\d+ s {2}dut0\.enable: show widget\n {4}as at step 1 \(dut0 lines 5-6\)$/m);
   assert.ok(text.includes('row 0 of a long table') && text.includes('row 399 of a long table') && text.length < 9_000, String(text.length));
   const [, from, to] = /^ {4}\.\.\. \(not shown: lines (\d+)-(\d+)\)$/m.exec(text)!.map(Number), shown = named(text).filter((one) => one.said.startsWith('row '));
@@ -180,9 +180,9 @@ test('what a script printed stands at its step, and not the reason that the exec
 });
 
 test('steps whose replies cannot be told apart have what their session holds between the others, once', () => {
-  // The terminal broke the line that was typed, so that no command of the plan is found in it.
-  const broken = (text: string): string => text.replaceAll('cat /tmp/a-rather-long-name.log', 'cat /tmp/a-rather-long-na\r\nme.log');
-  const run = ran([READ_LOG('echo begin', ['begin'], 1), READ_LOG('cat /tmp/a-rather-long-name.log', ['long 1', 'long 2'], 2), READ_LOG('rm -f /tmp/nothing.log', [], 3), READ_LOG('echo end', ['end'], 4), READ], { sessions: ({ 'host1.txt': text = '', ...rest }) => ({ ...rest, 'host1.txt': broken(text).replace('rm -f /tmp/nothing.log', 'rm -f /tmp/noth\r\ning.log') }) }), { text } = told(run);
+  // The retained text lost characters at both line breaks. A complete wrapped echo is identifiable.
+  const broken = (text: string): string => text.replaceAll('cat /tmp/a-rather-long-name.log', 'cat /tmp/a-rather-long-n\r\nme.log');
+  const run = ran([READ_LOG('echo begin', ['begin'], 1), READ_LOG('cat /tmp/a-rather-long-name.log', ['long 1', 'long 2'], 2), READ_LOG('rm -f /tmp/nothing.log', [], 3), READ_LOG('echo end', ['end'], 4), READ], { sessions: ({ 'host1.txt': text = '', ...rest }) => ({ ...rest, 'host1.txt': broken(text).replace('rm -f /tmp/nothing.log', 'rm -f /tmp/not\r\ning.log') }) }), { text } = told(run);
   assert.match(text, /^2 {2}1 s {2}host1\.shell: cat .*\n {4}Its reply cannot be told apart\. Between those of the steps around it stands in host1:\n(?: {4}\d \| .*\n)* {4}5 \| long 1\n {4}6 \| long 2\n(?: {4}\d \| .*\n)*3 {2}2 s {2}host1\.shell: rm -f .*\n {4}Its reply cannot be told apart either: see step 2\.$/m);
   assert.equal(text.split('| long 1').length, 2);
 });

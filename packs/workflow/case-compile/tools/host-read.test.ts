@@ -75,7 +75,7 @@ const answering = (answer: ToolAnswer | Error, seen: Array<{ name: string; args:
 test('host-read calls test-bed read action, creates host-reads directory with 0600 file, and never leaks token', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'host-read-'));
   const seen: Array<{ name: string; args: Record<string, unknown> }> = [];
-  const line = 'uname -sr; which curl nghttp; ss -tlnp';
+  const line = 'uname -sr; which curl nghttp; ss -tlnp | grep "80\\|443" ; echo "a b" ; ip route get 192.0.2.1';
   const got = await capture(() => main(
     ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', ` ${line} `, '--out', 'host-reads/env-client0.txt', '--bed', 'bed-a'],
     async () => 'synthetic-token-1234',
@@ -106,7 +106,7 @@ test('host-read calls test-bed read action, creates host-reads directory with 06
   const outPath = join(dir, 'host-reads', 'env-client0.txt');
   const kept = await readFile(outPath, 'utf8');
   assert.equal((await stat(outPath)).mode & 0o777, 0o600);
-  assert.deepEqual(['client0', '"uname -sr; which curl nghttp; ss -tlnp"', '2026-01-02T03:04:05.000Z', 'cut'].filter((fact) => !kept.split('\n')[0]!.includes(fact)), [], kept);
+  assert.deepEqual(['client0', '"' + line + '"', '2026-01-02T03:04:05.000Z', 'cut'].filter((fact) => !kept.split('\n')[0]!.includes(fact)), [], kept);
   assert.ok(kept.endsWith('Linux 6.6\n/usr/bin/curl\n'));
   assert.equal(got.out.includes('synthetic-token-1234') || kept.includes('synthetic-token-1234'), false);
 });
@@ -160,7 +160,7 @@ test('host-read refuses mutating commands and workspace escapes locally before a
   const cases: Array<[string[], number, string]> = [
     [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'rm -rf /tmp/x', '--out', 'host-reads/a.txt'], 65, 'rm is not on the read-only list'],
     [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr > /tmp/x', '--out', 'host-reads/a.txt'], 65, 'only 2>&1 is allowed'],
-    [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'ss -tlnp | grep "80\\|443"', '--out', 'host-reads/a.txt'], 65, 'is a backslash inside quotes'],
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'echo "x" > /tmp/x', '--out', 'host-reads/a.txt'], 65, 'only 2>&1 is allowed'],
     [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', '../outside.txt'], 65, 'outside the working directory: ../outside.txt'],
     [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'existing-dir'], 65, '--out is a directory: existing-dir'],
     [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'link.txt'], 65, 'symbolic link: link.txt'],

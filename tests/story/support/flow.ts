@@ -52,6 +52,10 @@ export interface FlowOptions {
   judge?: 'plumb' | 'model';
   /** The user names no specification, and the workflow looks for them: what the subagent picks from the list. */
   picks?: string[];
+  /** The user names this specification, whose requirement the mind map does not name. */
+  names?: string;
+  /** The user wants to begin anew, in the words of the argument. */
+  previous?: string;
   /** Omit to exercise the client's default. Legacy batch stories name their own width. */
   width?: number;
   /** Start with the records that an earlier version's scheduled opener would have created. */
@@ -240,6 +244,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     return id;
   };
   if (specified) writeFileSync(join(folder, 'spec.json'), JSON.stringify([{ file: SPEC_PAGE.file, requirement: SPEC_PAGE.requirement, spec_quote: SPEC_PAGE.header, subject_quote: '合成需求 ' + SPEC_PAGE.requirement }]));
+  if (options.names !== undefined) writeFileSync(join(folder, 'spec.json'), JSON.stringify([{ file: options.names }]));
   /** The cases the specification says are unsupported: the devices refuse them in every round. */
   const refusedByDevice = (): Set<string> => new Set((options.unsupported ?? []).flatMap(place => idOf(place) ?? []));
   const chooseFailing = (): void => {
@@ -515,7 +520,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true,
     judge: options.judge ?? 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}),
     // A story that is not about specifications does not look for them.
-    ...(specified ? { spec: 'spec.json' } : options.picks === undefined ? { spec: 'none' } : {}),
+    ...(options.previous === undefined ? {} : { previous: options.previous }),
+    ...(specified || options.names !== undefined ? { spec: 'spec.json' } : options.picks === undefined ? { spec: 'none' } : {}),
     ...(options.keepBooking ? { keep_booking: true } : {}), ...(options.stop ? { stop: true } : {}),
   };
   if (options.legacyScopes) {

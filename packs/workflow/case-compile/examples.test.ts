@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 // Issue #130: the bundled examples are one consistent set. Uploading examples/case-mindmap.json and starting the run of
 // examples/start-run.json must give exactly the item ids and quote references examples/submit-result.json answers with.
 // When this fails, regenerate with `node testing/examples.ts --write` instead of editing values by hand.

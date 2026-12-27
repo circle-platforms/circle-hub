@@ -37,7 +37,11 @@ export async function inputsNowOf(ctx: EngineContext, user: Principal, stored: S
           const packChanged = sealed.product_pack !== null && now.product_pack !== sealed.product_pack;
           // Decision 254 (W03 R[9]): a root that differs from the sealed one in nothing the run depends on is the same knowledge for it.
           const sameCatalogs = await sameDependedKnowledge(ctx, run, workflow, now, traceId);
-          knowledge = { sealed, now, changed: packChanged || (now.root !== sealed.root && !sameCatalogs), ...(sameCatalogs ? { reference_changed: true as const } : {}) };
+          const changed = packChanged || (now.root !== sealed.root && !sameCatalogs);
+          const unconfirmed = target.basis.some(({ statement }) => statement.data?.field === 'build' && statement.data.refresh_confirmed === false);
+          knowledge = !changed && unconfirmed
+            ? { sealed, now, changed: null, reason: '没能确认手册是否最新' }
+            : { sealed, now, changed, ...(sameCatalogs ? { reference_changed: true as const } : {}) };
         }
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;

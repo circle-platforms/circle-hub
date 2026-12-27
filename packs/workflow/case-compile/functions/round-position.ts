@@ -22,7 +22,7 @@ import { ANSWERS_DIRECTORY } from './answer.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { checkReturnsFormat } from './returns-format.ts';
 import { jobSeconds } from './profile.ts';
-import { endedAtLimit, MAX_WHOLE_RUNS, unjudgedTogether, wholeBooks, type WholeRun } from './whole-run.ts';
+import { endedAtLimit, hasOutput, jobOf, MAX_WHOLE_RUNS, unjudgedTogether, wholeBooks, type WholeRun } from './whole-run.ts';
 import type { DeviceDefect } from './device-defect.ts';
 
 /** The names the artifacts of a plan run carry inside its directory ('.' for the first run, rework-<n>, reopen-<n>, renew-<n>, deliver-<n> after it). */
@@ -80,8 +80,8 @@ export interface CaseView {
   finished?: object;
   /** The digest of its finished plan. */
   ready_sha256?: string;
-  /** False where its record has still to be taken by the Hub. */
-  record_accepted?: boolean;
+  /** False where its record has still to be taken by the Hub. Not there where a case stopped before it had one, and in what an earlier version wrote: there a writer was sent only once the Hub had taken it. */
+  record_accepted?: boolean; attempts?: { write?: number };
   /** The commands that the devices refused, by their place in the tree, of which a writer of the case was told. */
   told_refused?: string[];
   prior?: Array<{ plans: string; returns: string; notes?: string; /** Its checks were given the output of other commands. */ misread?: true }>;
@@ -123,7 +123,7 @@ export interface Position {
   /** Whether the card of the user's words (scope.md) is in the working directory: no task file is written without it. */
   scope_card: boolean;
   /** `other_cases`: this launch names other cases than the compile was opened for (there when the caller says what the launch names, as pipeline.ts position always does). */
-  opened: { exists: boolean; record: Record<string, unknown> | null; other_cases?: true; /** This launch names other specifications than the compile was opened with. */ other_specifications?: true };
+  opened: { exists: boolean; record: Record<string, unknown> | null; other_cases?: true; /** This launch names other specifications than the compile was opened with, or none where it has some. */ other_specifications?: true; /** The file in which this launch names them cannot be read, or has no name in it. */ specifications_unread?: true };
   downloads: { recompose: boolean; plan: boolean };
   /** The cases of the mind map that are not compiled for want of a number of their own, as the plan run has them (functions/project.ts). */
   left_out_of_map?: OfMap;
@@ -354,6 +354,19 @@ export async function batchesOut(state: Pick<StateView, 'plan_dir' | 'plan_run' 
   });
 }
 /**
+ * The batch that is out, for whoever is refused a read meanwhile: the Hub says that a job is at work, and not how long it takes. `since`: when its merge run was opened, or, where the Hub had not sent it then, when that was noted before it went in once more. `until`: about when it is over, where
+ * runs of the compile are back that say how long they took (`ran` of download-returns.ts, which counts from the same moment): as long for each case as in these. `limit`: how many seconds a job may run on the executor. Null where none is out, or nothing says since when.
+ */
+export async function batchOut(state: Pick<StateView, 'plan_dir' | 'plan_run' | 'plan_history'>): Promise<{ since: number; until?: number; limit: number } | null> {
+  const [batch] = await batchesOut(state), round = roundDirectory(state.plan_dir), merge = (await mergesOf(round, state.plan_run)).find((one) => one.batch === batch), unsent = (await roundUnsentBatches(round)).get(batch!);
+  const record = merge && await readJson(join(merge.latest!.dir, merge.inProgress ? 'merge-state.json' : 'open-merge.json')), opened = isRecord(record) ? Date.parse(String(record.opened_at)) : NaN;
+  if (Number.isNaN(opened)) return null;
+  const since = unsent === undefined ? opened : Math.max(opened, (await stat(join(unsent.dir, 'index.json'))).mtimeMs);
+  const back = (await Promise.all(roundDirectories(state).map(async (dir) => Promise.all((await roundReturns(dir).catch(() => [])).map((one) => jobOf(one.dir)))))).flat().flatMap((job) => (job?.seconds ? [{ seconds: job.seconds, cases: job.rows.filter(hasOutput).length }] : [])).filter(({ cases }) => cases > 0);
+  const all = (what: 'seconds' | 'cases'): number => back.reduce((sum, one) => sum + one[what], 0), cases = Number((record as Record<string, unknown>).items);
+  return { since, limit: jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json'))), ...(back.length && cases > 0 ? { until: since + cases * all('seconds') / all('cases') * 1000 } : {}) };
+}
+/**
  * The batches that can go to the devices while cases of the round are still written, the one that is there already first: those whose cases are all done, and those of which the last cases are still written
  * (`partly`), the one with the most to run first.
  */
@@ -446,7 +459,7 @@ export async function howFar(state: StateView, doTheSame: (one: string, other: s
   const standing = state.cases.map((c) => (c.after_record?.waits === undefined ? c : { ...c, stage: 'excluded', excluded: c.after_record.waits }));
   const out = standing.filter((c) => c.stage === 'excluded' && !c.next_round && !WAITS.has(c.stop_kind) && !rulingGone(c, card) && !decidedSince(c, card)).length, ready = state.cases.filter((c) => c.stage === 'ready');
   const together = state.whole === undefined ? state.volume?.result === undefined && (state.cases.some((c) => c.passed_before !== undefined || (planKept(c) || c.stage === 'ready' && c.device_passed === true && c.passed_in === undefined && ran.get(c.autoid)?.row.verdict !== 'pass') && passed(c)) || new Set(ready.map((c) => c.part ?? c.batch ?? 1)).size > 1) : whole !== undefined && !(ready.length > 0 && ready.every((c) => c.passed_in !== undefined || ran.get(c.autoid)?.row.verdict === 'pass'));
-  const recomposed = state.cases.filter((c) => c.stage === 'excluded' ? c.record_accepted === true : c.after_record?.taken === true || c.stage !== 'queued' && c.stage !== 'recomposing' && c.record_accepted !== false).length;
+  const recomposed = state.cases.filter((c) => c.stage === 'excluded' ? c.record_accepted === true : c.after_record?.taken === true || c.stage !== 'queued' && c.stage !== 'recomposing' && (c.record_accepted ?? (c.stage !== 'stopped' || (c.attempts?.write ?? 0) > 0))).length;
   return { cases: state.cases.length, recomposed, written: state.cases.filter((c) => c.stage === 'ready' || planKept(c)).length, passed: state.cases.filter(passed).length, out, ...(together ? { together: true as const } : {}) };
 }
 /** Where the work folder keeps the workbooks that went to the devices, by the run of the merge, which is that of their test execution. */
@@ -508,17 +521,25 @@ export async function runsWithoutJob(state: Pick<StateView, 'plan_dir' | 'plan_h
   return found;
 }
 
+/** The merge runs that a round has a folder for. */
+async function mergeRunsOf(round: string): Promise<Set<string>> {
+  const runs = new Set<string>();
+  for (const { dir } of await batchDirs(round, MERGE_PREFIX)) for (const name of ['open-merge.json', 'merge-state.json']) { const made = await readJson(join(dir, name)); if (isRecord(made) && typeof made.merge_run === 'string') runs.add(made.merge_run); }
+  return runs;
+}
 export interface BatchReturns { batch: number; dir: string; index: Record<string, unknown> }
 /**
  * The device returns a round directory holds, one entry for each batch that reached a device: the latest attempt of that batch whose index.json
  * is there and has a job with rows. A compile of one batch has one entry at most. The rows of a round are the rows of all its entries.
  */
 export async function roundReturns(round: string): Promise<BatchReturns[]> {
-  const out = new Map<number, BatchReturns>();
+  const out = new Map<number, BatchReturns>(), own = await mergeRunsOf(round), foreign = own.size > 0 || existsSync(`${SET_ASIDE_PREFIX}1`);
   // Newest first, and no further than the first attempt that reached a device: an older attempt of the batch is not read (one written by an earlier version of the pack would be refused).
   for (const attempt of (await batchDirs(round, RETURNS_PREFIX)).reverse()) {
     if (out.has(attempt.batch)) continue;
     const index = await readIndex(attempt.dir);
+    // A launch that waited for the devices can still fetch what they brought after its compile was set aside. It is no result of this one, whose workbook would not be sent for it.
+    if (foreign && isRecord(index) && typeof index.run === 'string' && !own.has(index.run)) continue;
     if (reached(index)) out.set(attempt.batch, { batch: attempt.batch, dir: attempt.dir, index });
   }
   return [...out.values()].sort((a, b) => a.batch - b.batch);
@@ -672,6 +693,20 @@ async function leftOutOfMap(first: string, state: unknown): Promise<Pick<Positio
   const of = ofMap(await readJson(join(isRecord(state) && typeof state.plan_dir === 'string' ? state.plan_dir : first, 'run.json')));
   return of?.unnumbered || of?.repeated || of?.not_automated ? { left_out_of_map: of } : {};
 }
+/** Whether the run of this compile was downloaded. A download that began for the compile before this one, and ended after that was set aside, leaves the run of that one. */
+async function downloaded(dir: string, record: unknown, which: 'recompose_run' | 'plan_run'): Promise<boolean> {
+  const run = await readJson(join(dir, 'run.json')), has = isRecord(run) && typeof run.run === 'string' ? run.run : undefined, wanted = isRecord(record) && typeof record[which] === 'string' ? record[which] : undefined;
+  return existsSync(join(dir, 'run.json')) && (has === undefined || wanted === undefined || has === wanted);
+}
+/** The specifications that a compile is bound to, as its open record has them. */
+export const boundSpecifications = (record: unknown): string[] => (isRecord(record) && Array.isArray(record.spec) ? record.spec.map(String) : []);
+/** Those that a launch names: none for "none", null where it names no file or where the file has no name that can be read. */
+export async function namedSpecifications(spec: string | undefined): Promise<string[] | null> {
+  if (spec === undefined) return null;
+  if (spec === 'none') return [];
+  const given = await readJson(spec), files = Array.isArray(given) ? given.filter(isRecord).flatMap(({ file }) => (typeof file === 'string' && /^\w+:file:/.test(file.trim()) ? [externalNamed(file.trim())] : [])) : [];
+  return files.length ? files : null;
+}
 async function foundSpecifications(record: unknown): Promise<Pick<Position, 'specifications'>> {
   const specifications = resultOfBound(await readJson(join(SEARCH_DIRECTORY, SEARCH_FILE)), record);
   return specifications === null ? {} : { specifications };
@@ -686,16 +721,15 @@ export async function position(input: { state: string; open: string; recomposeDi
   const has = input.cases ?? (isRecord(record) && Array.isArray(record.batches) ? record.batches.flatMap((batch) => (isRecord(batch) && Array.isArray(batch.cases) ? batch.cases.map(String) : [])) : []);
   const named = told ? namedCases({ autoid: input.asks!.autoid, scope, exclude: input.asks!.exclude }) : '';
   const other = told && isRecord(record) && named !== (input.asked ?? namedCases(record)) && (has.length === 0 || named !== namedCases({ scope: { cases: has } }));
-  const given = input.asks?.spec === undefined ? null : await readJson(input.asks.spec), bound = isRecord(record) && Array.isArray(record.spec) ? record.spec : [];
-  const files = Array.isArray(given) ? given.filter(isRecord).flatMap(({ file }) => (typeof file === 'string' && /^\w+:file:/.test(file.trim()) ? [externalNamed(file.trim())] : [])) : [];
-  const otherFiles = isRecord(record) && files.length > 0 && (files.length !== bound.length || files.some((one) => !bound.includes(one)));
+  const bound = boundSpecifications(record), files = await namedSpecifications(input.asks?.spec);
+  const otherFiles = isRecord(record) && files !== null && (files.length !== bound.length || files.some((one) => !bound.includes(one)));
   const raw = await readJson(input.state);
   const cpRaw = await readJson(join(dirname(input.state), CHECKPOINT_FILE));  const checkpoint = isRecord(cpRaw) && cpRaw.schema === 'compile-checkpoint@1' ? cpRaw : undefined;
   const base = {
     schema: 'compile-position@1' as const,
     scope_card: existsSync('scope.md'),
-    opened: { exists: existsSync(input.open), record: isRecord(record) ? record : null, ...(other ? { other_cases: true as const } : {}), ...(otherFiles ? { other_specifications: true as const } : {}) },
-    downloads: { recompose: existsSync(join(input.recomposeDir, 'run.json')), plan: existsSync(join(input.planDir, 'run.json')) },
+    opened: { exists: existsSync(input.open), record: isRecord(record) ? record : null, ...(other ? { other_cases: true as const } : {}), ...(otherFiles ? { other_specifications: true as const } : {}), ...(isRecord(record) && files === null && input.asks?.spec !== undefined ? { specifications_unread: true as const } : {}) },
+    downloads: { recompose: await downloaded(input.recomposeDir, record, 'recompose_run'), plan: await downloaded(input.planDir, record, 'plan_run') },
     ...(await leftOutOfMap(input.planDir, raw)),
     ...(await foundSpecifications(record)),
     ...(checkpoint ? { checkpoint } : {}),

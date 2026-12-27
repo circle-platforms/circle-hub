@@ -11,7 +11,7 @@ import { SyncModeSchema, type Acceptance, type CallResult, type KnowledgeSearchS
 import { annotationsFor, type ToolAnnotations } from '../../contracts/src/annotations.ts';
 import { RunId, type ProtocolError } from '../../contracts/src/common.ts';
 import { countOf } from '../../contracts/src/english.ts';
-import type { PackSummary } from '../../contracts/src/run.ts';
+import type { PackSummary, RunSummary } from '../../contracts/src/run.ts';
 import { ExternalObjectId } from '../../contracts/src/reference.ts';
 import {
   GetNodesInput,
@@ -858,7 +858,7 @@ const startRun: Handler = async (deps, call, args) => {
   if (answer.call_result === 'ok') {
     // What the version the run locked lacks (its manual) and what the member set for it: said in the answer, never part of the run.
     if (answer.done === undefined) {
-      const notices = await versionNotices(deps, call.principal, answer.run as { product?: string; root?: string } | undefined, call.context.adminNote);
+      const notices = await versionNotices(deps, call.principal, answer.run as RunSummary | undefined, call.context.adminNote);
       if (notices.length > 0) answer = { ...answer, notices };
     }
     try {
@@ -1117,6 +1117,7 @@ const getNodes: Handler = async (deps, call, args) => {
     root=(space==='team'||space===call.principal.id?await deps.knowledge.spaces.ensure(call.principal,space):await deps.knowledge.spaces.current(space))?.root;
   }
   let composition: string | null | undefined;
+  let readBuild: string | undefined;
   let feedingOffset:import('../../contracts/src/feeding.ts').FeedingOffset|undefined;
   if (input.run !== undefined) {
     const detail = await runDetail(input.run);
@@ -1128,6 +1129,7 @@ const getNodes: Handler = async (deps, call, args) => {
       if(!root)return {answer:errorAnswer('get_nodes',[unavailable()])};
     }
     root ??= detail.run.root??detail.run.knowledge_spaces?.team;feedingOffset=detail.run.feeding_offset;
+    if (root === detail.run.root) readBuild = detail.run.build;
     if(root===detail.run.root){composition=null;const ids=detail.run.target_basis.flatMap(claim=>{const data=claim.statement.data;return data&&data.root===root&&typeof data.composition==='string'?[data.composition]:[];});if(new Set(ids).size===1)composition=ids[0];}
     if (root === undefined) {
       note(`run ${input.run} locked no knowledge root`);
@@ -1176,6 +1178,7 @@ const getNodes: Handler = async (deps, call, args) => {
   // What the reader's own knowledge bases add to this version: read with his permission, on the first page that holds the top.
   const supplements = cursor === null && page.nodes.length > 0 && (input.paths ?? ['/']).includes('/') ? await supplementsOf(deps, call.principal, root, call.context.adminNote) : [];
   return {
+    text: { cursor, ...(readBuild === undefined ? {} : { build: readBuild }) },
     answer: { call_result: 'ok', errors: [], root, nodes: page.nodes, coverage: page.coverage, next: page.next, ...(warnings.length > 0 ? { warnings: atMost(warnings) } : {}), ...(supplements.length > 0 ? { supplements } : {}) },
   };
 };
@@ -1425,7 +1428,7 @@ async function callToolWithPermissions(deps: ServerDeps, call: ToolCall, name: s
     content: [
       { type: 'text', text },
       // The packs' own tools read the answer of a hand-in from this block, whole.
-      { type: 'text', text: modelReferencesText(value, context, name === 'submit_result' ? '' : text) },
+      { type: 'text', text: modelReferencesText(value, context, name === 'submit_result' ? '' : text, call.context.returnMinimal) },
     ],
     structuredContent: value,
     isError: value.call_result === 'error',

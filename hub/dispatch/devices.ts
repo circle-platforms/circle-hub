@@ -397,6 +397,15 @@ export async function readDevice(this: DeviceContext, by: Principal, run: string
     if ('covered' in found) return nothing(found.covered, '管理员用 executor update 给绑定这份清单的执行器加上按请求读设备的声明（probes.read）；做完以前这台设备读不了');
     const checked = checkReadLine(target.line, found.registered.definition.probes!.command_pattern);
     if (!checked.ok) return nothing(checked.fact, checked.next_action);
+    // A caller can use an older workflow without the current local checks. Resolve the
+    // registered seat against the inventory the executor is bound to, never a caller label.
+    if (this.options.readAllowed) {
+      const bytes = await this.options.records.objects.get(target.inventory);
+      const device = bytes && at(JSON.parse(Buffer.from(bytes).toString('utf8')), found.seat.manifest.device);
+      if (!device || !this.options.readAllowed(device, checked.line)) {
+        return nothing('测试环境的只读检查没有通过', '请检查设备清单和只读命令');
+      }
+    }
     return whenIdle(this, run, found.registered, target.keys, READ, nothing, () => this.readSeat(by, run, found.registered, found.seat, target, checked.line));
   }
 

@@ -59,20 +59,19 @@ export function releaseMissingFacts(checks: NonNullable<JobStatus['admin_release
 }
 
 /** The digests a runner states of itself, as a precheck compares them with its registration: they differ after the runner was replaced and nothing else was. */
-const RUNNER_IDENTITY: Record<string, string> = { interface_sha256: '接口摘要', source_sha256: '源码摘要', version: '版本' };
+const RUNNER_IDENTITY = new Set(['interface_sha256', 'source_sha256', 'version']);
 
 export function readConditionFact(condition: {pointer:string;operator:string}): DispatchMissingFact {
-  const stated = /^\/runtime\/.*\/([a-z0-9_]+)$/.exec(condition.pointer)?.[1], runner = stated !== undefined && Object.hasOwn(RUNNER_IDENTITY, stated) ? RUNNER_IDENTITY[stated] : undefined;
-  if (runner !== undefined) return {fact:`执行器现在的${runner}与登记的不一致（检查项目 ${condition.pointer}）`,next_action:'执行器换过版本而登记没有跟着更新时会这样：请管理员确认新版本后用 circle-hub executor update 更新登记，再原样重新提交原提交'};
-  const operation = condition.operator==='at_least'?'至少数量':condition.operator==='equals'?'相等':condition.operator==='sha256'?'摘要一致':'声明';
-  return {fact:`缺少通过环境只读检查项目 ${condition.pointer}（${operation}）的有效前提`,next_action:'请管理员在这次作业的状态里查看这一项读到什么、要求什么，处理后重新核验'};
+  const stated = /^\/runtime\/.*\/([a-z0-9_]+)$/.exec(condition.pointer)?.[1];
+  if (stated !== undefined && RUNNER_IDENTITY.has(stated)) return {fact:'执行器与登记的版本或内容不一致',next_action:'请管理员检查执行器的登记信息，更新后再试'};
+  return {fact:'测试环境未通过执行前的检查',next_action:'请管理员查看检查结果，处理后再试'};
 }
 
 /** A check without a seat and a name of its own is told by its place among the checks before a dispatch; its declaration and its reading stay with the administrator. */
 function unnamedCheck(step: string | undefined): string {
   const place = /^precheck\.(\d+)$/.exec(step ?? '');
-  if (place) return `上机前的第 ${Number(place[1]) + 1} 项环境只读检查没有通过`;
-  return step === 'precheck.execution' ? '执行器的运行状态没有读成，或与登记的不一致' : step === 'precheck.failure' ? '上机前的一项环境只读检查没有读成' : '上机前的一项环境只读检查没有通过';
+  if (place) return `测试执行前的第 ${Number(place[1]) + 1} 项环境只读检查没有通过`;
+  return step === 'precheck.execution' ? '执行器的运行状态没有读成，或与登记的不一致' : step === 'precheck.failure' ? '测试执行前的环境检查没有读成' : '测试执行前的环境检查没有通过';
 }
 
 export function statusDiagnostics(job: Pick<RunJob, 'job' | 'status' | 'ended' | 'boundary_refused'>, admin: boolean): DispatchDiagnostics {
@@ -82,7 +81,7 @@ export function statusDiagnostics(job: Pick<RunJob, 'job' | 'status' | 'ended' |
     : status.booking?.coverage_complete===false?BOOKING_NEXT
     : status.booking?.coverage_complete===null?(admin?'恢复预订记录读取后重新检查覆盖范围；当前不能派发':'联系管理员恢复预订记录读取后重新检查覆盖范围；当前不能派发')
     : status.report_pending ? admin ? `circle-hub job resume ${job.job}；只读补取原报告，不重新发送` : '原样重新提交原提交读取报告进展；不要重新发送作业'
-    : status.outcome === 'not_dispatched' ? admin ? `circle-hub job status ${job.job}` : job.boundary_refused || status.not_sent ? '按缺失条件检查预订或联系管理员处理，再原样重新提交原提交' : '联系管理员检查本次未派发原因；不要绕过当前运行的派发保护'
+    : status.outcome === 'not_dispatched' ? admin ? `circle-hub job status ${job.job}` : job.boundary_refused || status.not_sent ? '请检查测试环境的预订，或联系管理员处理后再试' : '请管理员检查测试执行没有开始的原因'
     : admin ? `circle-hub job status ${job.job}` : '读取本次结果引用查看逐条结论；没有结论时不要当作通过';
   const missing_facts: DispatchMissingFact[] = [];
   if (admin) {
@@ -94,7 +93,12 @@ export function statusDiagnostics(job: Pick<RunJob, 'job' | 'status' | 'ended' |
     for (const condition of status.failed_conditions ?? []) missing_facts.push(readConditionFact(condition));
     for (const check of status.failed_checks ?? []) {
       if (!check.seat && !check.check && missing_facts.length) continue;
-      missing_facts.push({ fact: check.seat||check.check ? `检查项目 ${[check.seat,check.check].filter(Boolean).join(' ')}：`+(check.check === 'version' ? '设备报告的版本尚未与本次核验要求匹配' : check.check === 'interfaces' ? '设备接口集合尚未与本次绑定清单匹配' : check.check?.startsWith('residue') ? '设备上仍留有未清理或未排除的残留状态' : '本次环境检查仍有未满足的条件') : unnamedCheck(check.step), next_action: '请管理员检查该项目的声明和受限原件，补齐这项条件后重新核验', ...ofResidue(check.check) });
+      const device = check.seat || '设备';
+      const fact = check.check === 'version' ? `${device} 的版本与测试要求不一致`
+        : check.check === 'interfaces' ? `${device} 的接口与测试环境清单不一致`
+        : check.check?.startsWith('residue') ? `${device} 上的残留配置还没有清除或排除`
+        : check.seat ? `${device} 未通过测试环境检查` : unnamedCheck(check.step);
+      missing_facts.push({ fact, next_action: '请管理员查看测试环境的检查结果，处理后再试', ...ofResidue(check.check) });
     }
     if (!missing_facts.length && (status.missing_fact || status.reason || status.failed_conditions?.length)) missing_facts.push({ fact: uncertain ? '原作业是否执行或执行到哪一步尚未确认' : status.report_pending ? '原作业的完整报告尚未取得' : status.outcome === 'not_dispatched' ? '本次测试执行未发出，但缺少可供用户读取的具体原因' : '本次结果仍有缺失事实，尚不能据此确认逐条结论', next_action: next });
   }

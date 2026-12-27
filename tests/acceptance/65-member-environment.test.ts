@@ -159,6 +159,33 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.ok((await hub().hub.docs.show('member-bed-' + ENVIRONMENT)) !== null, 'its inventory');
   });
 
+  test('the environment reports stale copies after a program document changes, even before another booking', async () => {
+    const { docs, deps } = hub().hub;
+    const check = async () => {
+      const report = await deps.dispatch!.readiness!(maker.principal, ENVIRONMENT);
+      return report.executors.flatMap(row => row.checks).find(row => row.condition === 'document_copies')?.satisfied;
+    };
+    assert.equal(await check(), true);
+    const profileName = 'member-profile-' + ENVIRONMENT;
+    const profile = (await hub().records.objects.get((await docs.show(profileName))!.sha256))!;
+    try {
+      const local = { ...JSON.parse(Buffer.from(profile).toString()), bed: 'other-name', case_addresses: ['192.0.2.10'] };
+      await docs.put(hub().admin.principal, profileName, Buffer.from(JSON.stringify(local)));
+      assert.equal(await check(), true, 'local addresses and the environment name are independent of the program');
+    } finally {
+      await docs.put(hub().admin.principal, profileName, profile);
+    }
+    const original = 'runner-contract';
+    const bytes = (await hub().records.objects.get((await docs.show(original))!.sha256))!;
+    try {
+      await docs.put(hub().admin.principal, original, Buffer.from('{"synthetic":"changed"}'));
+      assert.equal(await check(), false);
+    } finally {
+      await docs.put(hub().admin.principal, original, bytes);
+    }
+    assert.equal(await check(), true);
+  });
+
   /** A member starts a search of the booking workflow with one named document as its inventory input: the way a run reads a named document. */
   const searchWith = async (who: TestUser, name: string) =>
     (await bed.connect(who)).call('start_run', { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:' + name } }, parameters: { action: 'search', need: { devices: [{ type: 'client', count: 1 }] } } });

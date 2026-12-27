@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 // Every pack of this package, staged exactly as it is published, against the real validator of the pack registry and its
 // publish check (hub/runs api: readPackDirectory, validatePack, runPublishCheck, refusalsOf), without a database. The
 // registry publication itself (records, owner, activation) runs in packs/workflow/case-review-verify/end-to-end.test.ts.

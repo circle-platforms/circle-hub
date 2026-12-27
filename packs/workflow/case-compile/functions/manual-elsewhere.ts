@@ -13,23 +13,27 @@ function around(statement: string, text: string): string {
   return `${from ? '...' : ''}${said.slice(from, to)}${to < said.length ? '...' : ''}`;
 }
 /**
- * The passages on the commands of these paths, those of one place and on the same commands together, for a row of a table says nothing without its head. A text is told once: manuals of two books, and two chapters of one, can have the same sentence. `told` says of an entry whether the reader has these words of it already, beside its place: then the line gives the commands, the heading and the place alone. What does not fit is named by its commands
+ * The passages on the commands of these paths, those of one place together, for a row of a table says nothing without its head: the head can be declared for more commands than a row, and then each line has its own before it. A place is left out where others have all its texts for the same commands, for manuals of two books, and two chapters of one, can
+ * have the same sentence; one that has more is told whole, for two tables can have the same head. `told` says of an entry whether the reader has these words of it already, beside its place: then the line gives the commands, the heading and the place alone. What does not fit is named by its commands
  * and places: an analyst has the files of the knowledge and no look-up. Empty where there is none.
  */
 export function elsewhereLines(knowledge: BriefKnowledge, paths: readonly string[], told: (reference: string, text: string) => boolean = () => false): string[] {
-  type Row = { commands: Set<string>; reference: string; statement: string; text: string; beneath: string | null; path: string; told: boolean };
-  const names = new Set(paths.map((path) => decodeURIComponent(path.split('/').slice(2).join(' ')))), found = new Map<string, Row>();
-  for (const node of knowledge.nodes.values()) for (const entry of inSourceOrder(node.entries)) for (const { text, commands } of alsoDescribes(entry, node.path)) {
-    const asked = commands.filter((one) => names.has(one));
-    if (!asked.length) continue;
-    const beneath = standsWith(entry, node.path), key = JSON.stringify([entry.statement, text]), row = found.get(key) ?? { commands: new Set(), reference: entry.reference, statement: entry.statement, text, beneath, path: node.path, told: false };
-    if (told(entry.reference, text) && !row.told) Object.assign(row, { told: true, reference: entry.reference, beneath, path: node.path });
-    for (const one of asked) row.commands.add(one);
-    found.set(key, row);
+  type Row = { commands: string[]; reference: string; statement: string; text: string; beneath: string | null; path: string; told: boolean };
+  const names = new Set(paths.map((path) => decodeURIComponent(path.split('/').slice(2).join(' ')))), rows: Row[] = [];
+  for (const node of knowledge.nodes.values()) for (const entry of inSourceOrder(node.entries)) {
+    const asked = Map.groupBy(alsoDescribes(entry, node.path).flatMap(({ text, commands }) => commands.filter((one) => names.has(one)).map((command) => ({ text, command }))), ({ text }) => text);
+    for (const [text, found] of asked) rows.push({ commands: [...new Set(found.map(({ command }) => command))], reference: entry.reference, statement: entry.statement, text, beneath: standsWith(entry, node.path), path: node.path, told: told(entry.reference, text) });
   }
-  const groups: Row[][] = [], sameAs = (a: Row, b: Row): boolean => a.told === b.told && a.path === b.path && a.beneath === b.beneath && [...a.commands].join() === [...b.commands].join();
-  for (const row of found.values()) { const last = groups.at(-1); if (last && sameAs(last[0]!, row)) last.push(row); else groups.push([row]); }
-  const more = groups.slice(PASSAGES), named = ([row, ...others]: Row[]): string => `${[...row!.commands].join(', ')}${row!.beneath === null ? '' : `, beneath ${row!.beneath}`}: ${shortReference(row!.reference)}${others.length ? ` and ${others.length} more entries of this place${row!.told ? '' : ', a line each'}` : ''}`;
-  return [...groups.slice(0, PASSAGES).map((group) => `- ${named(group)}${group[0]!.told ? ', given above' : group.map((row) => `\n  ${around(row.statement, row.text).replace(/\n/g, group.length > 1 ? ' ' : '\n  ')}`).join('')}`),
+  const places = [...Map.groupBy(rows, (row) => JSON.stringify([row.path, row.beneath, row.told])).values()], said = new Set<string>(), kept = new Set<Row[]>();
+  // What the reader has already comes first: a second place of it adds nothing.
+  for (const place of [...places.filter(([row]) => row!.told), ...places.filter(([row]) => !row!.told)]) {
+    const texts = place.flatMap((row) => row.commands.map((command) => JSON.stringify([row.statement, row.text, command])));
+    if (texts.some((text) => !said.has(text))) kept.add(place);
+    for (const text of texts) said.add(text);
+  }
+  const groups = places.filter((place) => kept.has(place)), listed = (commands: Iterable<string>): string => [...new Set(commands)].join(', ');
+  const more = groups.slice(PASSAGES), named = (group: Row[]): string => { const [row, ...others] = group; return `${listed(group.flatMap(({ commands }) => commands))}${row!.beneath === null ? '' : `, beneath ${row!.beneath}`}: ${shortReference(row!.reference)}${others.length ? ` and ${others.length} more entries of this place${row!.told ? '' : ', a line each'}` : ''}`; };
+  const lineOf = (row: Row, group: Row[]): string => `\n  ${group.some((one) => listed(one.commands) !== listed(row.commands)) ? `${listed(row.commands)}: ` : ''}${around(row.statement, row.text).replace(/\n/g, group.length > 1 ? ' ' : '\n  ')}`;
+  return [...groups.slice(0, PASSAGES).map((group) => `- ${named(group)}${group[0]!.told ? ', given above' : group.map((row) => lineOf(row, group)).join('')}`),
     ...(more.length ? [`- ${more.length} more passages, by their places: ${more.slice(0, PLACES).map(named).join('; ')}${more.length > PLACES ? ` and ${more.length - PLACES} more` : ''}`] : [])];
 }

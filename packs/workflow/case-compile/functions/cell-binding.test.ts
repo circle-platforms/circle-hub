@@ -48,6 +48,16 @@ test('a filename selected at runtime stays bound in the device operation, its de
   const model = coreModel(generateWorkbook(input)), read = readWorkbook(model, input);
   assert.ok(read.ok);
   assert.deepEqual(read.executions.filter(e => e.i === 'filename').map(e => e.args[0]), ['demo set files/{}', 'no demo set files/{}']);
+  const manual = lowerPlanIr({ ...ir, cleanup_mode: 'manual', manual_cleanup_blocks: [
+    { step_or_block_id: 'configure', input_register: 'filename', call: { ...p.blocks[2].call, args: ['no demo set files/{}'] } },
+  ] }, { knowledgeRoot: c.root, profileBed: f.profile.bed, profile: f.profile, knowledgeTexts: new Map([[EXPECTED_REF, EXPECTED]]), policy: { ...c.policy, inverse_alternatives: [] } });
+  assert.ok(manual.ok, JSON.stringify(manual));
+  const written = readSlots(manual.payload.slots!.plan[0].data);
+  assert.ok(written.ok);
+  const given = { ...input, slots: written.slots };
+  const again = readWorkbook(coreModel(generateWorkbook(given)), given);
+  assert.ok(again.ok);
+  assert.deepEqual(again.executions.filter(e => e.i === 'filename').map(e => e.args[0]), ['demo set files/{}', 'no demo set files/{}']);
   const original = sourceDocument(input.contract)! as Record<string, any>;
   original.runtime.block_model.capture_registers = false;
   assert.equal(readWorkbook(model, input).ok, false);

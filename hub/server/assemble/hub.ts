@@ -28,9 +28,9 @@ import { createPool, Database } from '../../records/api.ts';
 import { createSkillParserRegistry, type ParserRegistry } from '../../refs/api.ts';
 import { isolationFailureText, osIsolationAvailable, osIsolationFailure, type SandboxOptions } from '../../rules/api.ts';
 import { AssemblyError } from './errors.ts';
-import { closeComponents, startComponents, type InstalledComponent } from './components.ts';
+import { hostReadRefusal, sameProgramDocument, closeComponents, startComponents, type InstalledComponent } from './components.ts';
 import { createComponentRuns } from './component-runs.ts';
-import { createHostedEnvironments } from './environments.ts';
+import { compareCopies, createHostedEnvironments } from './environments.ts';
 import { PROGRAM_KITS_DIRECTORY, ProgramDownloads } from './program-kits.ts';
 import { leaseRowsHeld } from './lease-rows.ts';
 import { createClaimGuard } from './claim-guard.ts';
@@ -313,7 +313,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   };
   const engine=createRunsService(engineDeps);
   const runs = withCallNotes(engine, notes);
-  dispatch = leases ? new DispatchService({ records, executorRegistry, leases, runs, workflows, knowledge, adminLog:notes.engine,recheckChecks:input=>recheckEffectChecks(engineDeps,input),redactor:connectors.redactor, ...(leaseDatabase ? { close: () => leaseDatabase.end() } : {}), ...(now ? { now } : {}) }) : null;
+  dispatch = leases ? new DispatchService({ records, readAllowed: (device, line) => hostReadRefusal(device, line) === null, executorRegistry, leases, runs, workflows, knowledge, adminLog:notes.engine,recheckChecks:input=>recheckEffectChecks(engineDeps,input),redactor:connectors.redactor, ...(leaseDatabase ? { close: () => leaseDatabase.end() } : {}), ...(now ? { now } : {}) }) : null;
 
   // 8. The components the Hub hosts in its own process (D06 R[8]), over the services they keep their state in. A command assembly
   // serves nobody and hosts none.
@@ -391,7 +391,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
           return (await records.artifacts.source(by, original.body.sha256, { consumer: 'function', record: original.digest }))?.bytes ?? null;
         });
       },
-      ...(dispatch && leases ? { readiness: createEnvironmentReadiness(records, new ExecutorRegistry(records), dispatch, leases, (actor, id) => canUseEnvironment(records, actor, id), now) } : {}),
+      ...(dispatch && leases ? { readiness: createEnvironmentReadiness(records, new ExecutorRegistry(records), dispatch, leases, (actor, id) => canUseEnvironment(records, actor, id), now, compareCopies(executorRegistry, docs, records.objects, sameProgramDocument)) } : {}),
       executors: async (by) => {
         const views: ExecutorView[] = [];
         for (const entry of await new ExecutorRegistry(records).views(by)) {

@@ -20,14 +20,14 @@ export const PACK_DIR = fileURLToPath(new URL('./', import.meta.url));
 export const IDENTITY = {
   schema: 'pack@1',
   id: 'case-compile',
-  version: '3.53.0',
+  version: '3.54.0',
   kind: 'workflow',
   // The format skills parse this workflow's inputs on the Hub; case-fidelity and failure-attribution bring the subagents the
   // compile flow dispatches (fidelity-auditor, failure-attributor), which a client only has when the Hub has them installed.
   dependencies: [{pack:'mindmap-format'},{pack:'workbook-format'},{pack:'case-fidelity'},{pack:'failure-attribution'}],
-  embeds: [{pack:'mindmap-format',version:'1.0.33',module:'case-structure'},{pack:'run-tools',version:'1.0.8',module:'hub-client'},{pack:'run-tools',version:'1.0.8',module:'http-resilience'},{pack:'runner-workbook',version:'1.2.3',module:'workbook-writer'},{pack:'command-tools',version:'1.8.4',module:'command-check'},{pack:'command-tools',version:'1.8.4',module:'plan-lowering'},{pack:'case-fidelity',version:'1.10.1',module:'fidelity-audit'},{pack:'failure-attribution',version:'1.6.0',module:'attribution'}],
+  embeds: [{pack:'mindmap-format',version:'1.0.34',module:'case-structure'},{pack:'run-tools',version:'1.0.9',module:'hub-client'},{pack:'run-tools',version:'1.0.9',module:'http-resilience'},{pack:'runner-workbook',version:'1.2.4',module:'workbook-writer'},{pack:'command-tools',version:'1.8.5',module:'command-check'},{pack:'command-tools',version:'1.8.5',module:'plan-lowering'},{pack:'case-fidelity',version:'1.10.1',module:'fidelity-audit'},{pack:'failure-attribution',version:'1.6.1',module:'attribution'}],
   title: '用例编译',
-  description: '把一整份测试脑图编译成自动化用例 Excel 工作簿，再交给测试环境执行；需要这份脑图在敏捷平台上的文档号。每个用例的第一步写着它在脑图里的层级（AAA>BBB>CCC），方便人工对照原文。工作簿由客户端生成，Hub 只逐行检查并重算，不生成内容、不调用模型；检查通过不证明在真实设备上跑得通',
+  description: '把一整份测试脑图编译成自动化用例 Excel 工作簿，再交给测试环境执行；需要这份脑图在敏捷平台上的文档号或者标题。每个用例的第一步写着它在脑图里的层级（AAA>BBB>CCC），方便人工对照原文。工作簿由客户端生成，Hub 只逐行检查并重算，不生成内容、不调用模型；检查通过不证明在真实设备上跑得通',
 } as const;
 
 /** Top-level declaration files and the folders whose files belong to the pack. */

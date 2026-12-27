@@ -21,11 +21,13 @@ const POLICY = { schema: 'command-policy@1', read_only: ['/commands/show'], inve
 test('the Hub tells of a run whether a run opened now would seal the same knowledge and pack, and names the knowledge once the product pack was published again', { timeout: 180_000 }, async (t) => {
   const postgres = await startPostgres();
   const scratch = await mkdtemp(join(tmpdir(), 'circle-hub-run-inputs-'));
+  let unavailable = false;
   let text = 'Synthetic source';
   /** While it is set, the source has been asked for the page the build is made from and does not answer yet. */
   let held: { asked: PromiseWithResolvers<void>; answer: PromiseWithResolvers<void> } | null = null;
   const server = createServer(async (request, response) => {
     if (held !== null && request.url === '/items/1') { held.asked.resolve(); await held.answer.promise; }
+    if (unavailable && request.url === '/items/1') { response.writeHead(503).end(); return; }
     response.setHeader('content-type', 'application/json'); response.end(JSON.stringify({ text }));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -152,6 +154,16 @@ test('the Hub tells of a run whether a run opened now would seal the same knowle
     assert.equal((await unsettled).isError, false);
     assert.deepEqual(order, ['the source answers', 'the run is opened']);
   } finally { held = null; page.answer.resolve(); }
+
+  unavailable = true;
+  const fallback = await start();
+  assert.equal(fallback.isError, false);
+  assert.ok((fallback.structuredContent as { notices?: string[] }).notices?.some(line => /could not confirm/.test(line)));
+  assert.doesNotMatch(JSON.stringify(fallback.content), /503 Service Unavailable/);
+  const checked = await ask((fallback.structuredContent as { run: { run: string } }).run.run);
+  assert.equal(checked.knowledge?.changed, null);
+  assert.ok(checked.knowledge && 'reason' in checked.knowledge && checked.knowledge.reason);
+  assert.doesNotMatch(String(checked.knowledge.reason), /503|demo-inputs:item/);
 
   // Only the runner and an administrator are answered; another run id of the right shape is not a run.
   const none = await requestHttp(hub.port, '/run-export/run_00000000000000000000000000/inputs', { headers: { authorization: 'Bearer ' + hub.admin.token } });

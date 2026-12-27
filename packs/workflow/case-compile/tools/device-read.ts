@@ -1,14 +1,15 @@
 import { realpathSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { readTokenFromStdin, requireBearerToken } from '../functions/hub-retry.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
-import { clip, englishCallError, failCall, inEnglish, isRecord, parseCliOptions } from '../functions/text.ts';
+import { clip, englishCallError, failCall, inEnglish, isRecord, localMinute, parseCliOptions } from '../functions/text.ts';
 import { failureOf, kindLine } from '../functions/failure.ts';
 import { whyFile } from '../functions/device-read-lines.ts';
+import { batchOut, type StateView } from '../functions/round-position.ts';
 import { hubTools, NotReady, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
 
 // A writer runs this tool itself, and reads English. compile-flow.js runs it for the people who read the workflow (--people yes), and the pipeline reads the files alone.
@@ -30,11 +31,20 @@ export interface DeviceRead { read: true; file: string; line: string; device: st
 export interface NoDeviceRead { read: false; why: string; english?: string }
 /** The output of a command, empty where it ran and printed nothing. */
 export interface ReadOutput { output: string; truncated: boolean; observed: string | null }
-/** Why there is no output: `why` in the words of the Hub, for the people who run the bed, and `english` for a model. What only the Hub can say stands in it as a quotation. */
-export interface NotRead { why: string; english: string }
+/** Why there is no output: `why` in the words of the Hub, for the people who run the bed, and `english` for a model. What only the Hub can say stands in it as a quotation. `unsent`: the Hub sent nothing to the device. */
+export interface NotRead { why: string; english: string; unsent?: true }
 const quoted = (words: string): string => JSON.stringify(clip(words, 200));
-/** What a model is told of a read that brought no output: what was asked, and why it was not read. */
-export const notReadText = (on: string, line: string, missed: NotRead): string => `"${line}" was not read on ${on}: ${missed.english}`;
+/**
+ * What a model is told of a read that brought no output: what was asked, and why it was not read. Where the Hub did not send it while a batch of the compile in the working directory is out, that is told with its times by the files of the compile, and not by the words of the Hub. A time that is past already is left out: this batch takes longer
+ * than those before it.
+ */
+export async function notReadText(on: string, line: string, missed: NotRead): Promise<string> {
+  const why = `"${line}" was not read on ${on}: ${missed.english}`, state: unknown = missed.unsent ? await readFile('pipeline.json', 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null) : null;
+  const out = isRecord(state) && state.schema === 'compile-pipeline@1' ? await batchOut(state as unknown as StateView).catch(() => null) : null, now = Date.now();
+  if (out === null) return why;
+  const at = (time: number): string => localMinute(new Date(time)), minutes = (time: number): string => { const n = Math.round(time / 60_000); return `${n} ${n === 1 ? 'minute' : 'minutes'}`; };
+  return `${why}. A batch of this compile went out for its test execution at ${at(out.since)}, ${minutes(now - out.since)} ago, and the Hub sends no read until that is over: ${out.until !== undefined && out.until > now ? `about ${at(out.until)}, in ${minutes(out.until - now)}, if its cases take as long as those of the runs before` : `a job may run for ${minutes(out.limit * 1000)} on this executor`}`;
+}
 /** The header of a kept output, what is said of it behind the name of the command. */
 export const headOf = (got: ReadOutput, of: string, itself: string): string => `# ${of}${got.observed ? ` (read ${got.observed})` : ''}. The ${itself} reports it itself; local actions on it are not ruled out${got.output === '' ? '. The command printed nothing' : got.truncated ? '. The output was too long and is cut' : ''}\n`;
 /** The kept output below its header, and how much of it there is. */
@@ -54,7 +64,7 @@ export function readClaim(envelope: Record<string, unknown> | null): ReadOutput 
   const english = data.withheld === true ? 'there is an output, and the Hub holds it back because its scan for credentials found something in it'
     : typeof data.sent === 'boolean' ? `${data.sent ? 'the Hub sent it and got no output that it can show' : 'the Hub did not send it'}${fact ? `: ${quoted(fact)}` : ''}`
       : `the answer of the Hub has no output of it${fact ? `: ${quoted(fact)}` : ''}`;
-  return { why: read.map((claim) => claim.text).filter(Boolean).join('；') || 'Hub 的答复里没有这条命令的设备输出', english };
+  return { why: read.map((claim) => claim.text).filter(Boolean).join('；') || 'Hub 的答复里没有这条命令的设备输出', english, ...(data.sent === false ? { unsent: true as const } : {}) };
 }
 
 /** One read by the read action of the test bed. A call that the Hub does not answer is a read that brought nothing too. */
@@ -83,7 +93,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     // As for a host (host-read.ts): the reason stands where the output would have been.
     await mkdir(dirname(resolve(args.out)), { recursive: true });
     if ('why' in got) {
-      const english = notReadText(`device ${args.device}`, line, got);
+      const english = await notReadText(`device ${args.device}`, line, got);
       await writeFile(whyFile(args.out), got.why + '\n', { mode: 0o600 });
       process.stdout.write(JSON.stringify((people ? { read: false, why: got.why, english } : { read: false, why: english }) satisfies NoDeviceRead) + '\n');
       return SYSEXITS.EX_OK;

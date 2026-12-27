@@ -42,16 +42,16 @@ async function ready(options: { reply?: Reply; read?: Record<string, unknown> | 
 }
 
 test('one line is sent once through the per-seat read inside one gateway lease, with no certified premise, and the device words come back as received', async (t) => {
-  const { c, sent, target } = await ready();
+  const { c, sent, target } = await ready({ reply: command => scripted(command.replace(/ +/g, ' ')) });
   t.after(() => c.close());
   assert.deepEqual((await c.registry.get(c.executor.id))!.definition.premises, {}, 'nothing is certified: the call is the one every precheck sends');
   const [result] = await c.service.readDevices(c.owner, 'run_synthetic', [target('inspect   peers')]);
   assert.equal(result!.missing, null);
   assert.equal(result!.sent, true);
-  assert.equal(result!.line, 'inspect peers', 'the line as it was sent');
+  assert.equal(result!.line, 'inspect   peers', 'the line as it was sent');
   const answer = result!.answer!;
   assert.deepEqual([answer.has_output, answer.output, answer.truncated, answer.withheld, answer.anomaly], [true, KNOWN['inspect peers'], false, false, null], 'the device words, as received');
-  assert.deepEqual(sent, [{ seat: 1, command: 'inspect peers', ticket: 'synthetic-ticket' }], 'one call: the seat of the device, the line, the gateway lease of this read');
+  assert.deepEqual(sent, [{ seat: 1, command: 'inspect   peers', ticket: 'synthetic-ticket' }], 'one call: the seat of the device, the line, the gateway lease of this read');
   assert.ok(!c.calls.includes('send_blob') && !c.calls.includes('inspect_slot'), 'nothing is dispatched or prechecked');
   assert.deepEqual(c.calls.filter((name) => ['open_slot', 'inspect_seat', 'close_slot'].includes(name)), ['open_slot', 'inspect_seat', 'close_slot'], 'read inside one gateway lease, released after');
   const raw = await c.kit.artifacts.source(c.admin, answer.reference.slice(4), { consumer: 'function' });
@@ -61,7 +61,7 @@ test('one line is sent once through the per-seat read inside one gateway lease, 
   assert.equal(new TextDecoder().decode(stored!.bytes!), KNOWN['inspect peers']);
   const logged = (await c.kit.store.find<ActionBody>({ kind: 'action', key: 'dispatch.phase', value: 'device_read', limit: 5 })).items;
   assert.equal(logged.length, 1);
-  assert.deepEqual([logged[0]!.body.detail.line, logged[0]!.body.detail.has_output, logged[0]!.body.inputs], ['inspect peers', true, [answer.reference, answer.text_reference]]);
+  assert.deepEqual([logged[0]!.body.detail.line, logged[0]!.body.detail.has_output, logged[0]!.body.inputs], ['inspect   peers', true, [answer.reference, answer.text_reference]]);
 });
 
 test('a device that prints nothing is an observation of no output, with no text original', async (t) => {

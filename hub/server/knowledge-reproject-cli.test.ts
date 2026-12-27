@@ -1,3 +1,4 @@
+import '../testing/own-folder.ts';
 // `circle-hub knowledge reproject <product> <line>` (fed-case-reprojection): usage errors are refused before anything is
 // opened, and the usage text names the command.
 import assert from 'node:assert/strict';

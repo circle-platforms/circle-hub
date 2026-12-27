@@ -243,7 +243,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
         const k = caseOf(flagOf(args, '--case')), returns = args.includes('--prior-returns') ? flagOf(args, '--prior-returns').split(',') : [], file = flagOf(args, '--out'), verdict = existsSync(file) ? saidOf.get(`${k} ${writerOf(readFileSync(file, 'utf8'))}`) : undefined;
         const held = args.includes('--held') ? flagOf(args, '--held') : undefined, is = verdict === undefined ? 'new' : verdict === 'pass' ? 'passed' : verdict === 'none' ? 'silent' : 'ran';
         if (new Set(returns).size !== returns.length) wrong.push(`the writer of ${k} is given one run as two rounds: ${returns.join(', ')}`);
-        if (held !== undefined && held !== is) wrong.push(`the writer of ${k} is told that the plan it has is ${held}, and by its runs it is ${is}`);
+        // Settled: it ran, and does not run again as it is.
+        if (held !== undefined && (held === 'settled' ? 'ran' : held) !== is) wrong.push(`the writer of ${k} is told that the plan it has is ${held}, and by its runs it is ${is}`);
         if (held !== undefined) met.add(`a writer has a plan that is ${held}`);
         const told = readJson(join(flagOf(args, '--run'), 'sources', 'contract.json')).runtime.block_model.facts.length;
         // What a writer of the case has read: his task, and what the check of his own says of whatever he sends, as things stand when he is sent. The state may not hold for told what none of them could read.
@@ -256,7 +257,9 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
         const plans = flagOf(args, '--plans'), briefs = flagOf(args, '--briefs'), verdict = readdirSync(briefs).find((name) => name.endsWith('.verdict.json')), name = verdict?.replace(/\..*$/, '.json');
         if (name === undefined) return done({ ok: true });
         if (readJson(join(briefs, verdict!)).back) return done({ ready: false, attention: [{ file: name, state: '未确认', message: '合成', english: 'synthetic finding' }], rows: [{ n: 'a1', verdict: 'changed', step_indices: [1], rationale: '合成' }] });
-        writeFileSync(join(plans, name), JSON.stringify({ ...readJson(join(plans, name)), fidelity: { by: `x@${version}` } }));
+        // As functions/fidelity-apply.ts writes it: the judgment stands in the plan as it is sent, which is no draft any more.
+        const { schema: _draft, ...sent } = readJson(join(plans, name));
+        writeFileSync(join(plans, name), JSON.stringify({ ...sent, fidelity: { by: `x@${version}` } }));
         return done({ ok: true });
       }
       if (tool === 'submit-records.ts' && !power.off && launch < 5 && drawn('cut at the Hub', launch, counted.get('hand-in') ?? 0) < cutAtHub) {

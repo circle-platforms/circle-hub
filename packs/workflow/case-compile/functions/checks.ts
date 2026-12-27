@@ -105,7 +105,7 @@ function awaitingRecomposition(s: CheckSubject): Outcome | null {
 }
 const requiredFor = (s: CheckSubject, slots: PlanSlots) =>
   requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,slots.steps,{contract:s.contract!,profile:s.profile!,path:s.path,sourceAtoms:s.source_atoms,bedServices:s.bed_services,executionRequirements:slots.execution_requirements});
-function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerCovered[], undosOfPlan?: UndoOfPlan[]): Outcome[] | null {
+function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerCovered[], undosOfPlan?: UndoOfPlan[], priorRemovals?: string[]): Outcome[] | null {
   const awaiting=awaitingRecomposition(s);if(awaiting)return [awaiting];
   const recomposition=recompositionGaps(slots,s.recomposition,{item:s.item});
   // The projection froze its own words, and the reason why a record cannot be taken is the Hub's: both are quoted.
@@ -120,7 +120,7 @@ function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerC
   // Model identity proposals belong to commands_known, not shared contract prerequisites.
   const plan=withoutModelIdentities(slots);
   const localCovered = covered ?? [];
-  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredFor(s,plan),s.source_atoms,undosOfPlan);
+  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredFor(s,plan),s.source_atoms,undosOfPlan,priorRemovals);
   if (!gaps.length) return null;
   const cleanup = s.contract!.cleanup;
   const cleanupText = runnerCleanupText(s.contract!, localCovered);
@@ -171,8 +171,8 @@ export function checkContractShape(input: unknown): Outcome[] { return contractS
 function contractShape(s: CheckSubject): Outcome[] {
   const missing = prerequisites(s); if (missing) return missing;
   const read = slotsOf(s); if (read.errors) return read.errors;
-  const covered: RunnerCovered[] = [], undosOfPlan: UndoOfPlan[] = [];
-  const unverified = typedPrerequisites(s, read.slots, covered, undosOfPlan); if (unverified) return unverified;
+  const covered: RunnerCovered[] = [], undosOfPlan: UndoOfPlan[] = [], priorRemovals: string[] = [];
+  const unverified = typedPrerequisites(s, read.slots, covered, undosOfPlan, priorRemovals); if (unverified) return unverified;
   const catalogLexer = readCommandPolicy(isRecord(s.command_catalog) ? s.command_catalog.policy : undefined)?.lexer;
   const out: Outcome[] = [];
   for (const [i, step] of read.slots.steps.entries()) {
@@ -203,7 +203,7 @@ function contractShape(s: CheckSubject): Outcome[] {
   }
   // The report names those of the first kind for a command without an undo of the product (undosOf of delivery.ts).
   const cleanup = s.contract!.cleanup, own = undosOfPlan.filter((row) => row.made_on === undefined);
-  return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用的执行器规则，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已检查；单格实际值在测试执行时取得':'参数角色、签名和值规则均已检查'}${runnerCleanupText(s.contract!, covered)}${undosOfPlanText(undosOfPlan)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(own.length ? { undos_of_plan: own } : {}), ...(own.length < undosOfPlan.length ? { undos_elsewhere: undosOfPlan.filter((row) => row.made_on !== undefined) } : {}), ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
+  return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用的执行器规则，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已检查；单格实际值在测试执行时取得':'参数角色、签名和值规则均已检查'}${runnerCleanupText(s.contract!, covered)}${undosOfPlanText(undosOfPlan)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(priorRemovals.length ? { prior_removals: priorRemovals } : {}), ...(own.length ? { undos_of_plan: own } : {}), ...(own.length < undosOfPlan.length ? { undos_elsewhere: undosOfPlan.filter((row) => row.made_on !== undefined) } : {}), ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
 }
 const ONE_TO_ONE = 'a replacement has to map one address to one address of the same declared family, by their numeric values';
 const UNREACHABLE = 'the environment cannot be reached, and this workbook will not run its test.', BLIND = 'The address is on a blind segment, one without a trigger device';
@@ -483,7 +483,9 @@ function expectedSources(s: CheckSubject): Outcome[] {
       out.push(refute(s, 'expect_not_in_criterion', `预期结果引用记录 ${expect.quote.reference}，但本次运行没有冻结这条已受理判据声明；缺的事实：本运行冻结的声明；下一步：由作者以外的账号复核接受该声明后以本运行为前驱开新修订，或改回逐字出自预期来源的引文`, `the expected result cites the record ${expect.quote.reference}, but this run froze no accepted declaration of a criterion of this name. Next: an account other than the author reviews and accepts the declaration, and a new revision is started with this run as its predecessor; or go back to a quote that stands word for word in the expected source`, `${pointer}/quote/reference`));
     } else if (!rangeStandsIn(expect.quote.text, expect)) {
       // Without a word on it the receipt would call the check one that stands word for word in the expected result.
-      out.push(refute(s, 'expect_not_in_quote', `min ${expect.min} 和 max ${expect.max} 不在引用的预期结果里，是模型自己定的范围；请写 basis: model_judgment 和 rationale`, `min ${expect.min} and max ${expect.max} do not both stand in the quoted expected result, so the range is your judgment. Next: write basis model_judgment and a rationale`, `${pointer}/basis`));
+      if (/^src:[0-9a-f]{64}$/.test(expect.quote.reference)) {
+        out.push(refute(s, 'expect_not_in_quote', `引用的规格书没有同时写明范围的两个端点 ${expect.min} 和 ${expect.max}`, `The quoted specification does not state both bounds of the range, ${expect.min} and ${expect.max}`, `${pointer}/quote`));
+      } else out.push(refute(s, 'expect_not_in_quote', `min ${expect.min} 和 max ${expect.max} 不在引用的预期结果里，是模型自己定的范围；请写 basis: model_judgment 和 rationale`, `min ${expect.min} and max ${expect.max} do not both stand in the quoted expected result, so the range is your judgment. Next: write basis model_judgment and a rationale`, `${pointer}/basis`));
     } else if (!quoteMatches(replacedQuote(expect.quote.text, slots.replacements), expect.text)) {
       out.push(refute(s, 'expect_not_in_quote', '预期结果必须逐字来自原引文；普通断言文字不做地址扫描或隐式替换，请保留原文或先补结构化断言的执行器规则', 'the expected text has to stand word for word in the original quote. No address is looked for or replaced in the text of an ordinary assertion: keep the original words, or have the runner contract declare a structured assertion first', `${pointer}/text`));
     }

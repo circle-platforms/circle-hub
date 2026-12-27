@@ -107,8 +107,8 @@ export function namedCommand(grammar:ReturnType<typeof compileGrammar>,text:stri
  if(first!==undefined&&[...first.value].every(c=>c.charCodeAt(0)<128))return null;
  return {path:found.path,words:tokens.slice(0,found.at+1).map(token=>token.value).join(' ')};
 }
-export function commandObligations(operations:readonly Operation[],slots:PlanSlots,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],cellOutputType?:'ipv4'|'ipv6',commands?:ReadonlyMap<string,ParsedCommandAt>,isBanned?:(path:string)=>boolean,undosOfPlan?:UndoOfPlan[],/** The case has actions in the global session and in a partition. */scopes?:'both'):AuthorityGap[]{
- return inspect(operations,slots,raw,sourceTexts,runner,covered,undoneConfigurations,undefined,cellOutputType,commands,isBanned,undosOfPlan,undefined,scopes);
+export function commandObligations(operations:readonly Operation[],slots:PlanSlots,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],cellOutputType?:'ipv4'|'ipv6',commands?:ReadonlyMap<string,ParsedCommandAt>,isBanned?:(path:string)=>boolean,undosOfPlan?:UndoOfPlan[],/** The case has actions in the global session and in a partition. */scopes?:'both',priorRemovals?:string[]):AuthorityGap[]{
+ return inspect(operations,slots,raw,sourceTexts,runner,covered,undoneConfigurations,undefined,cellOutputType,commands,isBanned,undosOfPlan,undefined,scopes,priorRemovals);
 }
 
 /** The lines of which no undo is asked for: those that the author alone wrote, and those that the executor clears by itself on every device that gets them. */
@@ -133,7 +133,7 @@ export function undoesElsewhere(operations:readonly Pick<Operation,'object'|'lin
  return elsewhere.has(at);
 }
 
-function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],proposed?:Map<string,ResolvedCommand|null|UnreadLine|NoUndo>,cellOutputType?:'ipv4'|'ipv6',commands?:ReadonlyMap<string,ParsedCommandAt>,isBanned?:(path:string)=>boolean,undosOfPlan?:UndoOfPlan[],elsewhere?:Set<string>,scopes?:'both'):AuthorityGap[]{
+function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],proposed?:Map<string,ResolvedCommand|null|UnreadLine|NoUndo>,cellOutputType?:'ipv4'|'ipv6',commands?:ReadonlyMap<string,ParsedCommandAt>,isBanned?:(path:string)=>boolean,undosOfPlan?:UndoOfPlan[],elsewhere?:Set<string>,scopes?:'both',priorRemovals?:string[]):AuthorityGap[]{
  if(!operations.length&&!sourceTexts.length&&!slots.steps.some(step=>step.restore_for!==undefined))return [];
  const policy=readCommandPolicy(isRecord(raw)?raw.policy:undefined);
  const gaps:AuthorityGap[]=[];
@@ -472,7 +472,14 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
  }
  const configured=replay(main).reverse();
  if(undoneConfigurations)replay(parsed,true);
- const clearsLater=(removal:typeof main[number])=>isRemoval(removal.identity!)&&main.some(later=>later.object===removal.object&&ordinal(later.pointer)>ordinal(removal.pointer)&&modifies(later.identity!)&&inverseProblem(later,{...removal,restore:undefined})===null&&inverseProblem(removal,{...later,restore:undefined})!==null);
+ const recreatedBy=(removal:typeof main[number])=>isRemoval(removal.identity!)&&main.find(later=>later.object===removal.object&&ordinal(later.pointer)>ordinal(removal.pointer)&&modifies(later.identity!)&&inverseProblem(later,{...removal,restore:undefined})===null&&inverseProblem(removal,{...later,restore:undefined})!==null);
+ const clearsLater=(removal:typeof main[number])=>!!recreatedBy(removal);
+ // An earlier configuration of the plan is its own to remove. Only an initial removal
+ // could have discarded a pre-existing object. This observation never changes the pairing.
+ if(priorRemovals)for(const operation of configured){
+  const created=recreatedBy(operation);
+  if(created&&!runnerRule(runner,created.object,created.line)&&!runnerRule(runner,operation.object,operation.line)&&!madeBefore(operation))priorRemovals.push(operation.pointer);
+ }
  // Reverse order binds within one device: a device does not undo another's state, so the order between devices is free
  // sent line against the runner's prefix rules, first hit) needs none, and its explicit inverse is accepted wherever it
  // stands on that device, the runner tearing down whatever is left anyway; the case then undid it itself. Each other live
@@ -553,9 +560,21 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
   };
   // A left-over step that is the declared inverse of a live configuration of the same device stands out of reverse order; only
   // one that undoes nothing still live there is without an executed command.
+  const paired = new Map<Written, typeof main[number]>();
   const leftOver=(extra:Written)=>{
    if(tellPeer(extra))return;
    const byHand=ordered.filter(operation=>productGivesNone(operation)&&!given.has(operation)),undone=ordered.find(operation=>undoes(operation,extra))??byHand.find(operation=>mayUndo(operation,extra));
+   // A removal may need a sequence to restore the same named object. Only a contiguous
+   // continuation of a paired undo in the same session can belong to that restoration.
+   const previous = rest[rest.indexOf(extra) - 1], original = previous && paired.get(previous);
+   const name = original && objectOf(original.identity!);
+   if (!undone && original && name && isRemoval(original.identity!) && sameSession(original, extra) &&
+       ordinal(previous.pointer) + 1 === ordinal(extra.pointer) && previous.line !== extra.line &&
+       objectOf(previous.identity!) === name && extra.identity && !isRemoval(extra.identity) && objectOf(extra.identity) === name) {
+    paired.set(extra, original);
+    undosOfPlan?.push({pointer:original.pointer, object, line:original.line, undo:extra.line, undo_pointer:extra.pointer});
+    return;
+   }
    const others=undone?[]:byHand.slice(0,5).map(operation=>({line:operation.line,...acceptedUndo(operation)})),more=byHand.length>5?byHand.length-5:0;
    const forThese=others.length?{message:`；自动化用例自己给出的撤销命令，只用在产品没有给出的这些命令上：${others.map(({line,message})=>`“${line}”${message&&`（撤销命令的${message.replace(/，$/,'')}）`}`).join('、')}${more?`，另有 ${more} 条`:''}`,
     english:`. An undo that the plan gives itself is taken for a command that the product gives none for: ${others.map(({line,english})=>`${JSON.stringify(line)}${english&&` (one that ${english.replace(/,? and $/,'')})`}`).join('; ')}${more?`; and ${more} more`:''}`}:{message:'',english:''};
@@ -604,12 +623,12 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
    // A step that is spare is passed over where no other way of pairing the undos is as good.
    const withThis=()=>{const own=undoes(operation,rest[next]),free=own||early||needsNone(operation)?way(n+1,own?next+1:next):-1,by=could(operation,n,rest[next])?way(n+1,next+1):-1;return Math.max(free,by<0?-1:by+common(operation,rest[next]!));};
    while(settled&&isSpare(rest[next])&&withThis()<way(n,next)){tellPeer(rest[next]);placed.add(rest[next++]);}
-   if(undoes(operation,rest[next])){if(none)undosOfPlan?.push({pointer:operation.pointer,object:operation.object,line:operation.line,undo:rest[next].line,undo_pointer:rest[next].pointer});placed.add(rest[next++]);continue;}
+   if(undoes(operation,rest[next])){paired.set(rest[next],operation);if(none)undosOfPlan?.push({pointer:operation.pointer,object:operation.object,line:operation.line,undo:rest[next].line,undo_pointer:rest[next].pointer});placed.add(rest[next++]);continue;}
    // A removal ahead of the setting that it clears the way for is asked for no undo. One that the plan gives is taken: it brings back what the environment had.
    if((early||needs_none)&&proposed){proposed.set(operation.pointer,{no_undo:'',forms:[],needs_none:true});continue;}
    // Where something is missing: whether a later command has the undo that stands here, and this one is the one without.
    const kept=!settled&&!proposed&&rest[next]!==undefined&&best(n+1,next)>best(n+1,next+1)-(isSpare(rest[next])?0:EXTRA);
-   if(could(operation,n,rest[next])&&(!settled&&best(n+1,next+1)+common(operation,rest[next])>=best(n+1,next)-(needs_none||early?0:MISSING)||settled&&way(n+1,next+1)>=0&&way(n+1,next+1)+common(operation,rest[next])===way(n,next))){const told={pointer:operation.pointer,object:operation.object,line:operation.line,undo:rest[next].line,undo_pointer:rest[next].pointer};given.add(operation);undosOfPlan?.push(told);byHand.push({operation,step:rest[next],told});placed.add(rest[next++]);continue;}
+   if(could(operation,n,rest[next])&&(!settled&&best(n+1,next+1)+common(operation,rest[next])>=best(n+1,next)-(needs_none||early?0:MISSING)||settled&&way(n+1,next+1)>=0&&way(n+1,next+1)+common(operation,rest[next])===way(n,next))){const told={pointer:operation.pointer,object:operation.object,line:operation.line,undo:rest[next].line,undo_pointer:rest[next].pointer};given.add(operation);paired.set(rest[next],operation);undosOfPlan?.push(told);byHand.push({operation,step:rest[next],told});placed.add(rest[next++]);continue;}
    const byPlan=none!==null;
    if(needs_none||early)continue;
    if(proposed){

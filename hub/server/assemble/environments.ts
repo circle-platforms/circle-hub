@@ -27,6 +27,33 @@ export const inventoriedEnvironment = (name: string): string | null => (name.sta
 /** The name of an environment's copy of one of its program's documents. */
 export const documentCopyName = (slot: string, environment: string): string => `member-${slot.replaceAll('_', '-').slice(0, 12)}-${environment}`;
 
+/** Compare only the documents of this executor's own program. An unreadable source proves no difference. */
+export function compareCopies(registry: Pick<ExecutorRegistry, 'readSource'>, docs: Pick<Docs, 'show'>, objects: RecordsKit['objects'], same: (original: Uint8Array, copy: Uint8Array) => boolean) {
+  return async (id: string): Promise<boolean | null | undefined> => {
+    const copy = (await registry.readSource(id))?.source;
+    if (!copy) return null;
+    const program = programOf(copy);
+    if (!program) return undefined;
+    const source = (await registry.readSource(program))?.source;
+    if (!source) return null;
+    const originals = source.input_documents ?? {};
+    const copies = copy.input_documents ?? {};
+    const slots = new Set([...Object.keys(originals), ...Object.keys(copies)]);
+    if (!slots.size) return undefined;
+    let current: boolean | null = true;
+    for (const slot of slots) {
+      if (!originals[slot] || !copies[slot]) return false;
+      const original = await docs.show(originals[slot]);
+      const saved = await docs.show(copies[slot]);
+      const bytes = original && await objects.get(original.sha256);
+      const local = saved && await objects.get(saved.sha256);
+      if (!bytes || !local) current = null;
+      else if (!same(bytes, local)) return false;
+    }
+    return current;
+  };
+}
+
 export interface HostedEnvironmentsDeps {
   records: Pick<RecordsKit, 'principals' | 'objects' | 'authorizations'>;
   docs: Pick<Docs, 'put' | 'show' | 'list'>;

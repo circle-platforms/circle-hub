@@ -1293,6 +1293,44 @@ const CUT = '(4000 characters before this line are left out)';
 /** A log that names the device of each step, in the form of 2026-12-26: `to` has the address that a step went to, by its place. */
 const logOf = (steps: Array<ReturnType<typeof call>>, to: readonly string[], checks: readonly number[] = []): string => { let n = 2; return steps.flatMap((step, at) => { const lines = [`#######   step${n}: ${step.description}`, `${to[at]} - sends command in config: ${step.args[0]}`]; n += 1 + (checks[at] ?? 0); return lines; }).map((line) => `2026-12-26 08:00:00 ${line}`).join('\n'); };
 
+test('an exact per-step echo owns its file before a masked login can claim it', () => {
+  const commands = ['fetch user-one@service', 'fetch user-two@service'];
+  const steps = commands.map(line => call('dut0', 'exec', [line]));
+  const masked = 'dut0# fetch <redacted>@service\ndenied\n', exact = 'dut0# fetch user-two@service\nwelcome\n';
+  const read = (files: Record<string, string>) => ranRound(1, { steps }, files).deviceEvidence.stepExcerpts.map(row => row.found ? row.sessionName : null);
+  assert.deepEqual(read({ 'cli-2.txt': masked, 'cli-3.txt': exact }), ['cli-2.txt', 'cli-3.txt']);
+  assert.deepEqual(read({ 'cli-2.txt': masked }), [null, null]);
+});
+
+test('a multipart transfer delimits the previous reply at the first file command in a cut session', () => {
+  const lines = hostFileLines('/tmp/example.py', program('data', 70));
+  const steps = ['list ports', ...lines].map(line => call('host1', 'shell', [line]));
+  const file = [CUT, 'port 1', 'port 2', ...lines.map(line => 'host1# ' + hidden(line)), 'FILE_OK', 'host1#'].join('\n');
+  const first = ranRound(1, { steps }, { 'host1.txt': file }).deviceEvidence.stepExcerpts[0]!;
+  assert.equal(first.ending, true);
+});
+
+test('a wrapped host command with a redrawn edge leaves only the answer in its output rows', () => {
+  const line = 'list ' + 'abcdefghij'.repeat(8) + ' --all';
+  const steps = [call('host1', 'shell', [line])];
+  const file = ['host1# ' + line.slice(0, 57), line.slice(54), 'one answer', 'host1# '].join('\r\n');
+  const row = ranRound(1, { steps }, { 'host1.txt': file }).deviceEvidence.stepExcerpts[0]!;
+  assert.deepEqual([row.found, row.rows, row.excerpt?.split('\n').at(-1)], [true, [2, 3], 'one answer']);
+});
+
+test('an echo after an anchor cannot stand for a missing earlier copy in a truncated host or device session', () => {
+  for (const host of [true, false]) {
+    const line = 'list ' + 'abcdef'.repeat(12);
+    const steps = [line, 'anchor', line].map(cmd => call(host ? 'host1' : 'dut0', host ? 'shell' : 'exec', [cmd]));
+    const name = host ? 'host1.txt' : 'front_192.0.2.1.txt';
+    const file = [CUT, 'reply tail', session(host ? 'host1' : 'dut0', ['anchor', 'second'], [line, 'third'])].join('\n');
+    const log = host ? steps.map((s, i) => '####### step' + (i + 2) + ': call\nhost1 executes command: ' + s.args[0]).join('\n') : logOf(steps, steps.map(() => '192.0.2.1'));
+    const rows = ranRound(1, { steps }, { [name]: file }, log).deviceEvidence.stepExcerpts;
+    assert.equal(rows[0]?.missingNotice, MISSING_STEP_TRUNCATION_MSG);
+    assert.equal(rows[2]?.found, true);
+  }
+});
+
 // Matrix row 761: of a pair 30 of 43 steps "could not be uniquely located", and steps of one device had what the other had printed.
 test('the steps of an object are looked for in the session of the device that the log says it is, also where another device was sent the same and where one session is without its beginning', () => {
   const steps = ['widget on', 'widget on', 'show widget', 'show widget', 'widget off', 'widget off'].map((line, n) => call(n % 2 ? 'dut1' : 'dut0', 'exec', [line])), to = steps.map((_, n) => `192.0.2.${1 + n % 2}`), [one, two] = ['front_192.0.2.1.txt', 'front_192.0.2.2.txt'] as const;

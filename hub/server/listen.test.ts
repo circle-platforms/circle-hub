@@ -1,3 +1,4 @@
+import '../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { createServer, request } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';

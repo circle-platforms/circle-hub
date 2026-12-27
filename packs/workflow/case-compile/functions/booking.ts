@@ -5,6 +5,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
+import type { PreviousCompile } from './previous-compiles.ts';
 import { failCall, isRecord } from './text.ts';
 import { replaceFile } from './whole-file.ts';
 import { DEFAULT_DOCS, settledBooking, type GivenBooking, type OpenedBooking, type Settled } from '../tools/open-compile.ts';
@@ -29,6 +30,15 @@ export function bookingsToSettle(recorded: OpenedBooking | null, given: GivenBoo
   if (recorded === null) return [{ ...named, role: 'given' }];
   if (named.run === recorded.run) return [{ ...recorded, role: 'ran_on' }];
   return [{ ...recorded, role: 'ran_on' }, { ...named, role: 'given' }];
+}
+
+/**
+ * With the bookings that compiles set aside in this folder had taken themselves: nobody else knows of them any more. They come first, and one that this compile runs on too is one that a compile took itself.
+ * `over`: only those of compiles that have nothing on the devices any more.
+ */
+export function withPrevious(bookings: readonly BookingToSettle[], previous: readonly PreviousCompile[], over = false): BookingToSettle[] {
+  const taken = new Map(previous.filter((one) => !over || one.jobs_over).flatMap((one) => one.bookings).filter((one) => one.acquired).map((one) => [one.run, one] as const));
+  return [...[...taken.values()].filter((one) => !bookings.some(({ run }) => run === one.run)).map((one) => ({ run: one.run, acquired: true, inventory: one.inventory, role: 'round' as const })), ...bookings.map((one) => (taken.has(one.run) ? { ...one, acquired: true } : one))];
 }
 
 export interface SettleFlags { keep: boolean; release: boolean }

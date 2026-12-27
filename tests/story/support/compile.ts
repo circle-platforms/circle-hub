@@ -216,6 +216,7 @@ interface Played extends Gateway {
 }
 
 function playGateway(manifest = MANIFEST_DOC, deviceCount = manifest.beds[0].devices.length): Played {
+  let running = false;
   const gateway: Played = {
     behaviour: normalBehaviour(),
     submissions: [],
@@ -233,6 +234,9 @@ function playGateway(manifest = MANIFEST_DOC, deviceCount = manifest.beds[0].dev
         if (b.cleanable) { if (args.seat === undefined) b.residue.clear(); else b.residue.delete(Number(args.seat)); }
         return { ok: true, output: 'DEMO#' };
       }
+      // While a workbook runs its job has the lease, as at the real gateway: nobody else gets one, and the devices answer nobody else.
+      if (running && !b.working) running = false;
+      if (running && (name === 'open_slot' || name === 'inspect_seat')) return { ok: false, error: 'bed busy: a run is in progress' };
       if (name === 'open_slot') { gateway.calls.open++; return { ok: true, ticket: 'synthetic-ticket', token: 'synthetic-fence', ttl: 60000 }; }
       if (name === 'touch_slot') return { ok: true, ticket: 'synthetic-ticket', token: 'synthetic-fence', ttl: 60000 };
       if (name === 'close_slot') { gateway.calls.close++; return { ok: true }; }
@@ -258,6 +262,7 @@ function playGateway(manifest = MANIFEST_DOC, deviceCount = manifest.beds[0].dev
         const payload = Buffer.from(String(args.blob), 'base64');
         const sent: Submission = { request: String(args.request), key: 'synthetic-remote-' + (gateway.submissions.length + 1), digest: sha256Hex(payload), ids: args.ids as string[], payload };
         gateway.submissions.push(sent);
+        running = b.working;
         if (b.loseReceipt) { response.destroy(); return {}; }
         return { request: sent.request, ok: true, key: sent.key, digest: sent.digest, ids: sent.ids };
       }

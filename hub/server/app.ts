@@ -280,7 +280,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
       request.resume();
       // A client asks the header whether the call was executed.
       const headers = { connection: 'close', 'retry-after': '5', 'circle-hub-call': 'not-executed' };
-      if (isRpc) return sendRpcError(response, 503, -32000, 'The Hub is restarting. This call was not executed. Next: send the same call again in a few seconds', headers);
+      if (isRpc) return sendRpcError(response, 503, -32000, 'The Hub is restarting. This call was not executed (这次调用没有执行). Next: send the same call again in a few seconds', headers);
       const message = 'Hub 正在重启，这次调用没有执行，稍后原样重试';
       if (isCircleLogin) return sendJson(response, 503, { error: 'temporarily_unavailable', message }, headers);
       if (isBot) return sendJson(response, 503, botError('BOT_UPSTREAM_UNAVAILABLE', message, '请等待 Hub 重启完成后原样重试'), headers);

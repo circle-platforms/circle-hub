@@ -88,7 +88,8 @@ export interface ToolCallResult {
  */
 export function answerOfBlocks(result: ToolCallResult): Record<string, unknown> {
   const above = result.content[0].text ?? '', text = result.content[1].text ?? '';
-  const { texts_above: places = [], ...rest } = JSON.parse(text.slice(text.indexOf('\n') + 1)) as { texts_above?: string[] } & Record<string, unknown>;
+  const body = text.slice(text.indexOf('\n') + 1).replace(/^供模型引用\n/, '');
+  const { texts_above: places = [], ...rest } = JSON.parse(body) as { texts_above?: string[] } & Record<string, unknown>;
   const whole = (part: unknown, full: unknown, at: string): unknown => {
     if (Array.isArray(part)) return part.map((row, i) => whole(row, (full as unknown[] | undefined)?.[i], `${at}/*`));
     if (typeof part !== 'object' || part === null) return part;

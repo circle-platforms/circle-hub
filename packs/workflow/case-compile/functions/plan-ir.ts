@@ -16,15 +16,14 @@ import { HubReplyError, sha256 } from './generated/skills/run-tools/hub-client/i
 import { lockedTree, selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import { fetchBytesRetrying, getRetrying, KNOWLEDGE_MAX_BYTES, MAX_BYTES, type RetryControl } from './hub-retry.ts';
 import { knowledgeFiles } from './generated/skills/command-tools/command-check/knowledge-text.ts';
-import { fetchLate } from './refresh-late.ts';
-import { expandValue } from './length-literals.ts';
+import { compactQuoteReferences, expandValue, hasCompactQuote } from './length-literals.ts';
 import { readLateFile, recompositionOf, recompositionRecordOf, type RunLate } from './late.ts';
 import { addressKey, parseManifest } from './manifest.ts';
 import { draftProblems } from './draft-shape.ts';
 import { requiredContext } from './managed-sessions.ts';
 import { isRouteParts, legacyKindOf } from './partition-route.ts';
 import { allowedCall, parseProfile, type RuntimeProfile } from './profile.ts';
-import { frozenSourceTexts } from './quote-sources.ts';
+import { frozenQuoteView, frozenSourceTexts, quoteText } from './quote-sources.ts';
 import { licensedAddressTexts } from './replacement-source.ts';
 import CHECKS from '../tables/blocks-format.json' with { type: 'json' };
 import { blockChecks, foundTimes, runtimeBlocks, stepOps } from './block-runtime.ts';
@@ -55,6 +54,11 @@ export function collectKnowledgeTexts(run: Record<string, unknown>, catalog?: Lo
     for (const e of entries) if (typeof e.reference === 'string' && typeof e.statement === 'string') texts.set(e.reference, e.statement);
   }
   return texts;
+}
+
+export function expandForRun(value: unknown, run: unknown, catalog?: LockedTree, objects?: Readonly<Record<string, unknown>>) {
+  let view: ReturnType<typeof frozenQuoteView> | undefined;
+  return expandValue(value, reference => isRecord(run) ? quoteText(reference, view ??= frozenQuoteView(run, catalog, objects)) : undefined);
 }
 
 export function resolveGroupInputs(run: Record<string, unknown>, objects?: Readonly<Record<string, unknown>>) {
@@ -94,7 +98,7 @@ function commandsOf(policy: CommandPolicy, catalog: LockedTree, lines: readonly 
 }
 
 /** Replay only the original operations. Different managed identities can never discharge one another's cleanup. cleared: also of what the executor clears by itself, which needs no undo in the plan. */
-export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTree | undefined, contract: RuntimeContract, profile: RuntimeProfile, scopeOf: (entry: { object: string; method: string }) => unknown = () => undefined): NonNullable<PlanLoweringContext['requiredInverses']> {
+export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTree | undefined, contract: RuntimeContract, profile: RuntimeProfile, scopeOf: (entry: { object: string; method: string }) => unknown = entry => legacyKindOf(contract, profile, entry.object, entry.method) === true): NonNullable<PlanLoweringContext['requiredInverses']> {
   return (entries, cleared = false) => {
     const unresolved = () => new Map(entries.map(e => [e.ptr, null]));
     if (!policy || !catalog) return unresolved();
@@ -149,8 +153,8 @@ export function buildLoweringContext(params: { run: Record<string, unknown>; ite
   const caseId = isRecord(rec) && isRecord(rec.test_case_identifier) && typeof rec.test_case_identifier.id === 'string' ? rec.test_case_identifier.id : '';
   const policy = readCommandPolicy(run.command_policy), fields = isRecord(item?.fields) ? item!.fields : {};
   // Where the actions of the case are in different scopes the method of a call says in which it is, and what is made in the one is undone there.
-  const mixed = isRouteParts(requiredContext(fields.execution_context, { record: rec }, g.profile.execution_contexts, [], { contract: g.contract, profile: g.profile, path: fields.path }));
-  const scopeOf = (entry: { object: string; method: string }): boolean | undefined => (mixed ? legacyKindOf(g.contract, g.profile, entry.object, entry.method) : undefined);
+  const scope = requiredContext(fields.execution_context, { record: rec }, g.profile.execution_contexts, [], { contract: g.contract, profile: g.profile, path: fields.path });
+  const scopeOf = (entry: { object: string; method: string }): boolean | undefined => (scope == null || isRouteParts(scope) ? legacyKindOf(g.contract, g.profile, entry.object, entry.method) === true : undefined);
   return {
     problems: [],
     contract: g.contract, profile: g.profile,
@@ -344,12 +348,11 @@ export class PlanNotLowered extends CallFailure {
 export const placeholderRefused = (file: string, error: unknown): CallFailure => new CallFailure('invalid_parameters', `${file}：${error instanceof Error ? error.message : String(error)}`, '请修正自动化用例文件后重试',
   inEnglish(`${basename(file)}: ${englishFact(error)}`, 'Correct the placeholder in the plan'));
 
-export async function lowerIrPlansForSubmit(origin: string, bearer: string, runId: string, items: Record<string, unknown>[], retry?: RetryControl): Promise<void> {
-  const rawRun = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await getRetrying(`${origin}/run-export/${runId}/run`, bearer, retry)));
-  if (!isRecord(rawRun) || rawRun.schema !== 'run-export@1' || !isRecord(rawRun.run)) throw new CallFailure('invalid_parameters', 'Hub 返回的运行导出不完整，自动化用例展开不成要提交的格式', '重试 submit-plans.ts', inEnglish('Incomplete run export from Hub; cannot lower plan-ir@1', 'Retry submit-plans.ts'));
-  const runRecord = rawRun.run, late = await fetchLate(origin, bearer, runId, retry);
+export async function lowerIrPlansForSubmit(origin: string, bearer: string, runId: string, items: Record<string, unknown>[], runRecord: Record<string, unknown>, late: RunLate | null, retry?: RetryControl): Promise<void> {
+  const drafts = items.filter(isPlanIr), compact = new Set(compactQuoteReferences(items.filter(item => !isPlanIr(item))));
+  if (!drafts.length && !compact.size) return;
   let catalog: LockedTree | undefined;
-  try {
+  if (drafts.length || [...compact].some(reference => reference.startsWith('tree:'))) try {
     const batch = await fetchBytesRetrying(`${origin}/run-export/${runId}/knowledge`, bearer, KNOWLEDGE_MAX_BYTES, retry);
     if (batch.digest !== null && sha256(batch.bytes) === batch.digest) {
       const nodesEntry = knowledgeFiles(batch.bytes, runId).outputs.find((o) => o.name === 'knowledge/nodes.jsonl');
@@ -365,7 +368,7 @@ export async function lowerIrPlansForSubmit(origin: string, bearer: string, runI
     else if (Array.isArray(v)) v.forEach(walk);
     else if (isRecord(v)) Object.values(v).forEach(walk);
   };
-  walk(runRecord.groups);
+  if (drafts.length) walk(runRecord.groups);
   for (const digest of wanted) {
     try {
       const fetched = await fetchBytesRetrying(`${origin}/run-export/${runId}/sources/${digest}`, bearer, MAX_BYTES, retry);
@@ -373,14 +376,19 @@ export async function lowerIrPlansForSubmit(origin: string, bearer: string, runI
     } catch { }
   }
   // Only plans that name a whole original need the specifications. One whose bytes the Hub does not give to this account (403) cannot be quoted; any other failure says nothing of a plan and is thrown as it is.
-  for (const { digest, media_type } of items.some((raw) => isPlanIr(raw) && /"src:[^"/]*"/.test(JSON.stringify(raw))) ? boundSpecifications(runRecord) : []) {
+  const originals = drafts.some(raw => /"src:[^"/]*"/.test(JSON.stringify(raw)));
+  for (const { digest, media_type } of boundSpecifications(runRecord)) {
+    if (!originals && !compact.has(`src:${digest}`)) continue;
     const bytes = await getRetrying(`${origin}/run-export/${runId}/sources/${digest}`, bearer, retry).catch((error: unknown) => { if (error instanceof HubReplyError && error.status === 403) return null; throw error; });
     if (bytes !== null && sha256(bytes) === digest) objects[digest] = specificationText(bytes, media_type);
   }
   const runItems = Array.isArray(runRecord.items) ? runRecord.items.filter(isRecord) : [];
   for (let i = 0; i < items.length; i++) {
     const raw = items[i]!;
-    if (!isPlanIr(raw)) continue;
+    if (!isPlanIr(raw)) {
+      if (hasCompactQuote(raw)) items[i] = expandForRun(raw, runRecord, catalog, objects).value as Record<string, unknown>;
+      continue;
+    }
     let expandedIr: unknown = raw;
     try { expandedIr = expandValue(raw).value; } catch (error) { throw placeholderRefused(String(raw.item), error); }
     if (!isRecord(expandedIr)) continue;
@@ -391,14 +399,19 @@ export async function lowerIrPlansForSubmit(origin: string, bearer: string, runI
 }
 
 export async function resolvePlanWithRunDir(parsed: unknown, runDirectory: string, givenRun?: Record<string, unknown>, givenLate?: RunLate | null): Promise<{ ok: true; value: Record<string, unknown>; wasIr: boolean } | { ok: false; problems: PlanLoweringProblem[] }> {
-  if (!isPlanIr(parsed)) return { ok: true, value: isRecord(parsed) ? parsed : {}, wasIr: false };
-  const literalProblems = assertNoLoweredLiterals(parsed);
-  if (parsed.handling === 'skipped') return literalProblems.length ? { ok: false, problems: literalProblems } : { ok: true, value: { item: parsed.item, handling: 'skipped', ...(parsed.reason ? { reason: parsed.reason } : {}) }, wasIr: true };
+  const draft = isPlanIr(parsed);
+  if (!isRecord(parsed) || !draft && !hasCompactQuote(parsed)) return { ok: true, value: isRecord(parsed) ? parsed : {}, wasIr: false };
+  if (draft && parsed.handling === 'skipped') {
+    const literalProblems = assertNoLoweredLiterals(parsed);
+    return literalProblems.length ? { ok: false, problems: literalProblems } : { ok: true, value: { item: parsed.item, handling: 'skipped', ...(parsed.reason ? { reason: parsed.reason } : {}) }, wasIr: true };
+  }
   const run = givenRun ?? (JSON.parse(await readFile(join(runDirectory, 'run.json'), 'utf8')) as Record<string, unknown>);
-  const late = givenLate !== undefined ? givenLate : readLateFile(runDirectory, typeof run.run === 'string' ? run.run : undefined);
   let catalog: LockedTree | undefined;
   try { catalog = parseLockedNodes(await readFile(join(runDirectory, 'knowledge', 'nodes.jsonl'), 'utf8'), run); } catch { }
-  const objects = await loadRunLoweringInputs(runDirectory, run), item = (Array.isArray(run.items) ? run.items : []).find((r) => isRecord(r) && r.id === parsed.item) as Record<string, unknown> | undefined;
+  const objects = await loadRunLoweringInputs(runDirectory, run);
+  if (!draft) return { ok: true, value: expandForRun(parsed, run, catalog, objects).value as Record<string, unknown>, wasIr: false };
+  const late = givenLate !== undefined ? givenLate : readLateFile(runDirectory, typeof run.run === 'string' ? run.run : undefined);
+  const item = (Array.isArray(run.items) ? run.items : []).find((r) => isRecord(r) && r.id === parsed.item) as Record<string, unknown> | undefined;
   const lowered = lowerPlanIrRecord(parsed, { run, item, catalog, late, objects });
   return lowered.ok ? { ok: true, value: lowered.value as unknown as Record<string, unknown>, wasIr: true } : lowered;
 }

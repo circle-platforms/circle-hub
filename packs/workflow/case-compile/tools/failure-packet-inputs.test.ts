@@ -83,7 +83,7 @@ test('the packet has the lines of a session that a failed check was given, also 
 });
 
 test('every call of the plan that ran has the second at which it began by the log, in a plan of steps and in one of blocks', async () => {
-  const log = LOG.replace('12:00:00 ####### step3', '12:00:07 ####### step3'), blocks = STEPS.map(({ description, ...rest }, at) => ({ id: `b${at + 1}`, kind: 'STEP', description, call: rest }));
+  const log = LOG.split('\n').map((line, i) => i < 2 ? line : line.replace('12:00:00', '12:00:07')).join('\n'), blocks = STEPS.map(({ description, ...rest }, at) => ({ id: `b${at + 1}`, kind: 'STEP', description, call: rest }));
   for (const data of [{ steps: STEPS, expects: EXPECTS, scripts: SCRIPTS }, { blocks, scripts: SCRIPTS }]) {
     const { text } = await packetOf(planOf(data), { log });
     assert.match(text, /^\S+ {2}0 s {2}dut0\.exec: widget on "w1"$[\s\S]*^\S+ {2}7 s {2}bench\.launch on host1: client\.py/m);

@@ -6,6 +6,7 @@
 //
 // The packet has the runner log and the device sessions of a case whole, for a conclusion is held against them and names its evidence by their lines, and the entry of every command the plan sends.
 // The analyst does not read it: what it is told of the run is made by analyst-task.ts from the same files, and factLines gives it what is computed here.
+import { reversedClock } from './log-clock.ts';
 import { foundIn, printedUnder, type Found, type LooksFor } from './found-count.ts';
 import { misreadChecks } from './host-reply.ts';
 import { LEADING_PROMPT, type LongName } from './generated/skills/failure-attribution/attribution/core.ts';
@@ -146,6 +147,7 @@ const STEP_BEGINS = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)\s+#{3,}\s*step\s*\d+\s*
  * (shown, functions/step-text.ts), which are those of the plan in a workbook of an earlier release.
  */
 export function stepSeconds(logText: string, descriptions: ReadonlyArray<string | undefined>, shown: ReadonlyArray<string | undefined> = []): Map<number, number> {
+  if (reversedClock(logText)) return new Map();
   const words = (text: string): string => text.replace(/\s+/g, ' ').trim(), logged = new Map<string, number[]>(), planned = new Map<string, number[]>(), seconds = new Map<number, number>();
   for (const line of linesOf(logText)) {
     if (CLOSING_LIST.test(line)) break;

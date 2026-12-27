@@ -13,6 +13,7 @@ import { fetchLate, lateSummary, writeNewLateFile } from '../functions/refresh-l
 import { assertEmptySourceOutput } from '../functions/source-materials.ts';
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
 import { CallFailure, englishFact, isRecord, failCall, parseCliOptions } from '../functions/text.ts';
+import { launchOf, ownLaunch } from '../functions/launch.ts';
 import { failureOf, kindLine } from '../functions/failure.ts';
 
 async function saveRunReference(origin: string, bearer: string, run: string, out: string, retry?: RetryControl): Promise<string | undefined> {
@@ -170,6 +171,7 @@ export async function downloadRunToDir(input: { hub: string; bearer: string; run
   if (late) await writeNewLateFile(staged, late);
   let briefs = 0, note: string | undefined;
   try { briefs = (await brief(staged)).briefs; } catch (error) { note = `脚本编写所需的测试用例和手册未保存。原因${error instanceof Error ? error.message : '还没查清'}；其余原始资料已下载，请从原始资料继续脚本编写`; }
+  await ownLaunch();
   await rename(staged, input.out);
   const historyFile = join(input.out, HISTORY_FILE);
   let historyReport: HistoryReport;
@@ -184,7 +186,7 @@ export async function downloadRunToDir(input: { hub: string; bearer: string; run
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, brief: (directory: string) => Promise<{ briefs: number }> = writeBriefs, retry?: RetryControl, history?: HistoryControl): Promise<number> {
   try {
-    const args = parseCliOptions(argv, { hub: true, run: true, out: true, 'history-reuse': false, 'history-fetch': false }, 'download-run.ts --hub <MCP地址> --run <运行编号> --out <新的空目录>') as Record<string, string>;
+    const args = parseCliOptions(launchOf(argv), { hub: true, run: true, out: true, 'history-reuse': false, 'history-fetch': false }, 'download-run.ts --hub <MCP地址> --run <运行编号> --out <新的空目录>') as Record<string, string>;
     if (!RUN_ID.test(args.run)) failCall('invalid_parameters', '--run 不是声明格式的运行编号', '请使用本次用例重组或脚本编写的编号后重试');
     parseHubOrigin(args.hub);
     const out = await downloadRunToDir({ hub: args.hub, bearer: await requireBearerToken(readToken), run: args.run, out: args.out, ...(args['history-reuse'] !== undefined ? { historyReuse: args['history-reuse'] } : {}), ...(args['history-fetch'] !== undefined ? { historyFetch: args['history-fetch'] } : {}) }, brief, retry, history);

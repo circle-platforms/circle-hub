@@ -1,17 +1,19 @@
 import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { testBedProjection } from '../testing/test-bed-projection.ts';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import type { DeviceReadResult } from '../../../../contracts/src/pack.ts';
 import { deviceReadClaims } from '../../../../hub/runs/engine/observations.ts';
+import { localMinute } from '../functions/text.ts';
 import { assertEnglish } from '../testing/english.ts';
 import { main, readClaim } from './device-read.ts';
+import { main as hostRead } from './host-read.ts';
 import { hubTools, NotReady, type CallTool, type ToolAnswer } from './open-compile.ts';
 
 const BOOKING = 'run_0' + 'a'.repeat(25);
@@ -87,6 +89,29 @@ test('a read that cannot be made is said in one line with exit 0: the words of t
     assert.equal(await readFile(out + '.why', 'utf8'), said.why + '\n');
     assert.equal(existsSync(out), false, name);
   }
+});
+
+// The Hub says that a job is at work, and not how long it takes: while one batch of a compile ran for 79 minutes its writers sent 96 reads (2026-12-26).
+test('a read that the Hub does not send while a batch of the compile is out says when that went out, and until about when it runs by what the runs before took, or how long a job may run', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'device-read-out-')), before = process.cwd(), minute = 60_000, now = Date.now(), at = (minutes: number): string => new Date(now + minutes * minute).toISOString(), PLAN = 'run_01planplanplanplanplan00';
+  process.chdir(dir); t.after(() => process.chdir(before));
+  const put = async (name: string, value: unknown): Promise<void> => { await mkdir(dirname(name), { recursive: true }); await writeFile(name, JSON.stringify(value)); };
+  const merged = (name: string, opened: number, items: number) => put(join(name, 'open-merge.json'), { schema: 'open-merge@1', plan_run: PLAN, merge_run: 'run_01mergemergemergemerge0', items, opened_at: at(opened) });
+  const busy: ToolAnswer = { failed: false, text: '合成', envelope: said(null, { sent: false, missing: { fact: 'bed-a/dev0：设备上还有作业没有结束（合成作业），现在不往它发命令', next_action: '合成：等它结束' } }) };
+  const told = async ([on, tool]: readonly ['device' | 'host', typeof main | typeof hostRead], n: number): Promise<string> => {
+    const got = await capture(() => tool(['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', `--${on}`, 'dev0', '--line', 'uname -sr', '--out', `host-reads/${n}.txt`], async () => 'synthetic-token-1234', answering(busy)));
+    const { read, why } = JSON.parse(got.out) as { read: boolean; why: string };
+    assert.equal(read, false, got.errors); assertEnglish(why);
+    return why;
+  }, tools = [['device', main], ['host', hostRead]] as const;
+  await put('pipeline.json', { schema: 'compile-pipeline@1', plan_run: PLAN, plan_dir: 'plan-run', cases: [] });
+  await put('plan-run/sources/profile.json', { job_seconds: 7_200 });
+  await merged('merge-1', -10, 4);
+  for (const [n, tool] of tools.entries()) { const why = await told(tool, n); assert.ok([localMinute(new Date(now - 10 * minute)), '120 minutes'].every((fact) => why.includes(fact)), why); }
+  // That batch is back: four cases ran in 20 minutes, and one had no turn. The ten of the next one take 50.
+  await put('returns-1/index.json', { schema: 'device-returns@1', format: 3, run: 'run_01mergemergemergemerge0', ran: { from: at(-60), to: at(-40) }, jobs: [{ outcome: 'effective', ended: 'done', rows: [...['a', 'b', 'c', 'd'].map((item) => ({ item, verdict: 'pass', log: `${item}/log.txt` })), { item: 'e', verdict: 'none', not_executed: {} }] }] });
+  await merged('merge-1-b2', -10, 10);
+  for (const [n, tool] of tools.entries()) { const why = await told(tool, n); assert.ok([localMinute(new Date(now - 10 * minute)), localMinute(new Date(now + 40 * minute))].every((fact) => why.includes(fact)) && !why.includes('120 minutes'), why); }
 });
 
 test('a call that the Hub does not answer is a read that brought nothing, with what happened to the call', async (t) => {

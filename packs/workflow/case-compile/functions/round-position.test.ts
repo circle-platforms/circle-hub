@@ -433,6 +433,13 @@ test('a multi-batch round advances past a batch that stays not_dispatched after 
   ]);
 });
 
+// A stop of a real compile said that all 173 cases were recomposed. Three of them had stopped before anybody could recompose them, and once they were put aside the same compile said 170.
+test('a case that stopped before it had a record does not count as recomposed, and one that stopped at its writer does', async () => {
+  const none = { stage: 'stopped', attempts: { recompose: 0, write: 0 } }, state = { plan_run: PLAN, plan_dir: 'plan-run', cases: [c(0, { ...none, stop_kind: 'expectation_missing' }), c(1, { ...none, stop_kind: 'record_task_not_made' }), c(2, { stage: 'stopped', stop_kind: 'plan_refused' }), c(3, { ...none, stop_kind: 'task_not_made', record_accepted: true })] } as unknown as Parameters<typeof howFar>[0];
+  world(null);
+  assert.equal((await howFar(state, async () => true)).recomposed, 2);
+});
+
 test('what is left on the devices is asked about where a fact of the run that was not sent is marked as that, or has the words of a Hub of before the mark', async () => {
   const facts: Array<[{ fact: string; next_action: string; residue?: true }, number]> = [[{ fact: 'synthetic fact', next_action: 'synthetic step', residue: true }, 1], [{ fact: '合成：设备上仍留有残留', next_action: '合成' }, 1], [{ fact: '合成：环境被占用', next_action: '合成' }, 0]];
   for (const [fact, checks] of facts) {

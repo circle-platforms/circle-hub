@@ -33,6 +33,8 @@ export interface TextContext {
   packList?: { offset: number; kind?: string; packId?: string };
   /** get_nodes with a reference: the page cursor the caller gave (made by pageCursor for an earlier page). */
   cursor?: string | null;
+  /** The build of this exact root when the caller named its run. */
+  build?: string;
   /** start_run: the validation result that answer.result names (a production run), so that its problems can be listed. */
   production?: ValidationResult | null;
   items?: readonly ItemProjection[];
@@ -310,14 +312,23 @@ function startText(v: StartOut, context: TextContext): string {
   if (v.call_result === 'error' || v.run === undefined) return errorText(v);
   const run = v.run;
   if (v.done !== undefined && v.done.length > 0) return [`Run ${run.run} is done.`, ...v.done.map(sentence)].join('\n');
-  const lines = [`Run ${run.run} is open.${run.build === undefined ? '' : ` It reads build ${run.build}.`}`, ...(v.notices ?? []).map(sentence)];
+  const reading = run.items.length === 0 && run.sources.length > 0;
+  const pending = !!v.feeding_pending?.length;
+  const lines = [reading ? 'The Hub opened the sources.' : `Run ${run.run} is open.`, ...(v.notices ?? []).map(sentence)];
+  if (run.build !== undefined) lines[0] += ` It reads build ${run.build}.`;
   if (context.production !== undefined && context.production !== null) {
     if (v.result !== undefined) lines.push(`The Hub has checked it: ${v.result.reference}. ${countsSentence(v.result.counts)}`.trim());
     lines.push(...resultLines(context.production, run.items), ...context.production.cross_item.map(claimLine));
   } else {
     lines.push(run.items.length === 0 ? 'It has no items.' : `${countOf(run.items.length, 'item')} to check:`, ...run.items.map((item) => `- ${itemName(item, item.id, item.label)}. ${itemSummary(item)}`.trimEnd()));
   }
-  for (const source of run.sources) if (source.coverage?.complete === false) lines.push(`Read only in part: ${source.label === undefined ? '' : `${quoted(source.label)}, `}${source.external ?? source.reference}.${source.coverage.note === undefined ? '' : ` ${sentence(source.coverage.note)}`}`);
+  for (const source of run.sources) {
+    const name = source.label?.trim() ? quoted(source.label) : source.external ?? 'The source';
+    if (source.coverage?.complete === false) lines.push(`${name} was read only in part.${source.coverage.note ? ' ' + sentence(oneLine(source.coverage.note)) : ''}`);
+    else if (reading && source.coverage?.complete && !pending) lines.push(`${name} was read in full.`);
+    else if (reading) lines.push(`${name} was received. The Hub could not confirm a complete read.`);
+  }
+  if (pending) lines.push('The Hub is still processing some of the material.');
   for (const gap of v.source_context?.unavailable ?? []) lines.push(`Not readable, so the run has it not: ${gap.external} (${words(gap.role)}).`);
   for (const change of run.criterion_changes ?? []) {
     const state = change.superseded_by ? 'a newer proposal has taken its place' : change.accepted === true ? 'accepted' : change.accepted === false ? `refused. ${sentence(change.reason ?? '')}` : change.expired ? 'expired without an answer' : 'not decided yet';
@@ -460,7 +471,12 @@ function nodesText(v: NodesOut, context: TextContext): string {
   const nodes = v.nodes ?? [], missed = errorLines(v.warnings ?? []), note = v.coverage?.note ? [sentence(v.coverage.note)] : [];
   if (nodes.length === 0) return [...note, ...missed].join('\n') || 'There is nothing there.';
   // The last page of a read that is not complete says what is left out.
-  return [...nodes.flatMap(nodeLines), ...supplementLines(v.supplements ?? []), ...(v.coverage?.complete === false && !v.next ? note : []), ...missed, ...(v.next ? [MORE] : [])].join('\n');
+  const pending = !!v.feeding_pending?.length || nodes.some(node => node.feeding_complete === false);
+  const complete = v.coverage?.complete === true && !missed.length && !v.next && !context.cursor && !pending;
+  const build = context.build ? ` for build ${context.build}` : '';
+  const summary = complete ? [`The requested entries${build} were read in full.`]
+    : pending || v.coverage?.complete === false ? [`The requested entries${build} were read only in part.`] : [];
+  return [...summary, ...nodes.flatMap(nodeLines), ...supplementLines(v.supplements ?? []), ...(v.coverage?.complete === false && !v.next ? note : []), ...missed, ...(v.next ? [MORE] : [])].join('\n');
 }
 
 function insidePair(text: string, at: number): boolean {
@@ -594,9 +610,10 @@ function withoutShown(value: unknown, shown: string, at: string, left: Set<strin
  * client that gives its model the text blocks gives it both, so a long text that `shown`, the first block, has word for word is not
  * written again here: `texts_above` names the fields it was left out of. The whole answer is in structuredContent.
  */
-export function modelReferencesText(value: Record<string, unknown>, context: TextContext = {}, shown = ''): string {
+export function modelReferencesText(value: Record<string, unknown>, context: TextContext = {}, shown = '', minimal = false): string {
   const left = new Set<string>(), rest = recordsOf(shown === '' ? value : withoutShown(value, shown, '', left));
-  return ANSWER_HEADING + '\n' + JSON.stringify({
+  // Older program clients locate the saved JSON by the final marker. Keep model responses unchanged.
+  return ANSWER_HEADING + (minimal ? '\n供模型引用\n' : '\n') + JSON.stringify({
     ...rest,
     original_cases: context.items?.map(item => ({ id: item.id, autoid: item.fields.autoid ?? item.fields.case_id ?? null, title: item.fields.title ?? null })),
     texts_above: left.size === 0 ? undefined : [...left],

@@ -1,6 +1,7 @@
 // What the answers of start_run and get_nodes say of a version beyond its own tree (15-2, 08-12): that its manual is not there and
 // what he may do about it, and the sources he set for it. Facts come from the knowledge package (manualOf, the supplements of
 // his own knowledge bases); this module only words them, for the model that called the tool.
+import type { RunSummary } from '../../contracts/src/run.ts';
 import type { ManualState } from '../ports.ts';
 import type { Principal } from '../records/api.ts';
 import type { ServerDeps } from './api.ts';
@@ -36,7 +37,7 @@ export function versionNoticeLines(manual: ManualState | null, product: string, 
 export async function versionNotices(
   deps: Pick<ServerDeps, 'knowledge'>,
   principal: Principal,
-  run: { product?: string; root?: string } | undefined,
+  run: Pick<RunSummary, 'product' | 'root' | 'target_basis'> | undefined,
   adminNote: (reason: string) => void,
 ): Promise<string[]> {
   if (run?.product === undefined || run.root === undefined) return [];
@@ -52,7 +53,11 @@ export async function versionNotices(
   } catch (error) {
     adminNote(`the sources of the knowledge bases attached to the locked version could not be listed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000));
   }
-  return versionNoticeLines(manual, run.product, attached);
+  const lines = versionNoticeLines(manual, run.product, attached);
+  if (run.target_basis?.some(({ statement }) => statement.data?.field === 'build' && statement.data.refresh_confirmed === false)) {
+    lines.unshift('The Hub could not confirm whether the manual is up to date. This run uses the material already in the Hub.');
+  }
+  return lines;
 }
 
 /** What his own knowledge bases add to the knowledge of the version a root is the knowledge of, read now; none when nothing is attached. */

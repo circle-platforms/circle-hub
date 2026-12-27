@@ -120,6 +120,11 @@ function read(reference:string,view:QuoteView):Read{
  return Buffer.byteLength(text,'utf8')>MAX_FRAGMENT_BYTES?{refusal:'too_large'}:{text};
 }
 
+export function quoteText(reference: string, view: QuoteView): string | undefined {
+ const fragment = read(reference, view);
+ return 'text' in fragment ? fragment.text : undefined;
+}
+
 export interface EntrySpan {file:string;from:number;to:number}
 function spanOf(tree:LockedTree,node:Row,entry:Row):EntrySpan|null{
  const at=tree.blocks?.().get(String(node.path));

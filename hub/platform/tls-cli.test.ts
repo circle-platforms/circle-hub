@@ -57,6 +57,9 @@ test('tls status, issue and init: a server certificate needs an authority, init 
   const status = await run('tls', 'status');
   assert.equal(status.code, 0);
   assert.match(status.out, /服务器证书：192\.0\.2\.10、hub\.example、localhost、127\.0\.0\.1/);
+  const leaf = new X509Certificate(await readFile(paths.serverCert)).fingerprint256;
+  assert.notEqual(leaf, fingerprint);
+  assert.ok(status.out.includes(leaf) && status.out.includes(fingerprint));
   assert.doesNotMatch(status.out, /没有覆盖/);
 
   const renewed = await run('tls', 'init', '--renew-authority');

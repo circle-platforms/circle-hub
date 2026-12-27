@@ -38,19 +38,19 @@ Start once for the entire selection, which remains one compile. The workflow mer
 workflow({"name":"case-compile:compile-flow","args":{"skill":"<skill directory>","subject":"agile:mindmap:<doc id>"}})
 ```
 
-Only `subject` (or `src:`) is required; the opener derives `booking`, `build`, `product`/`version`, `inventory`/`contract`/`profile` (`model` defaults to current session model), pausing with `needs_decision` only when multiple bookings or products conflict.
+Only `subject` (or `src:`) is required, or `title` of the mind map where the user gave no number; `reply` names the map. The opener derives `booking`, `build`, `product`/`version`, `inventory`/`contract`/`profile` (`model` defaults to current session model), pausing with `needs_decision` only when multiple bookings, products or maps conflict.
 
 Pass `booking_acquired:true` only when this compile created the booking (kept across rework, auto-released on full delivery or empty exit with release noted in reply; user bookings are never auto-released). Optional args: `autoid`/`scope`/`exclude`, `spec`, `keep_booking`, `release_booking`, `model`. Runs in background; read `Result` on completion. Read `tools/restart.md` for a restart or booking release.
 
-Bind the specifications that the user named by path: write `spec.json` (`[{"file":"manual:file:<path>"}]`, up to 3) and pass `spec: "spec.json"`; `"none"` binds none. Without `spec` the workflow looks for them by requirement numbers in the map's title and `scope.md`, even one the user took back or refused, then by title; its `reply` names those it bound. `manual:spec-list` is long; don't read it. A compile that has begun keeps its own; another choice takes a new work directory.
+Bind the specifications that the user named by path: write `spec.json` (`[{"file":"manual:file:<path>"}]`, up to 3) and pass `spec: "spec.json"`; `"none"` binds none. Without `spec` the workflow looks for them by requirement numbers in the map's title and `scope.md`, even one the user took back or refused, then by title; its `reply` names those it bound. `manual:spec-list` is long; don't read it. Others than a begun compile has, or `previous: "anew"`, begin anew in its directory.
 
-Omit `contract`/`inventory`/`profile` normally (derived from booking). A start takes up a newer contract or profile that says something new (`tools/restart.md`). After a document mismatch or an incomplete registration don't start again before an administrator has acted: `detail` of the result has the document or the command for them.
+A start takes up a newer contract or profile that says something new (`tools/restart.md`). After a document mismatch or an incomplete registration don't start again before an administrator has acted: `detail` of the result has the document or the command for them.
 
 The model judges every plan: a program checks its commands against the command tree, and an independent auditor (`case-fidelity`) looks at whether it tests what the author asks for. Leave `judge` out: its one value is `model`. A compile that Plumb or Jev judged goes on with the model. Client expands stdin keys; don't touch keys.
 
 ## 3. Handling results
 
-- `needs_decision`: Present `question` and `options[].label` verbatim without choosing; restart with chosen `booking`/`product` per `pass_back` keeping other args unchanged.
+- `needs_decision`: Present `question` and `options[].label` verbatim without choosing; restart with the chosen option per `pass_back`, other args unchanged.
 - `stopped`: Report `reason` verbatim and keep the recorded results. `reason` is written for the user; `detail` has the words of the tool, the client or the model service, for you and for a maintainer. `next`, here or beside `reply`, says what is left for you to do or what the next launch needs. The user hears `reason` alone, also when asking why it stopped, and none of `kind`, exit codes, run ids or state files such as `pipeline.json`.
 - `done`: Send `reply` verbatim (counts, Excel path, one sentence of root cause per case that did not pass, report path, booking result) without extra tables or per-case repeats; include the `reviewed` notes. Empty `delivery` means that nothing could be delivered, and `reply` says how each case ended; the own words of the tool, the Hub or the model that stopped a case are in `excluded[].said` (with a delivery, also in `stopped` of the case in `delivery.json`).
 

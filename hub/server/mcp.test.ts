@@ -1620,7 +1620,11 @@ describe('the language of an answer', () => {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'start_run', arguments: { pack: 'review', inputs: {} } } }) });
     const program = ((await answer.json()) as { result: ToolCallResult }).result;
     assert.deepEqual(firstError(program), { code: 'SOURCE_ABSENT', ...thrown, english });
-    assert.deepEqual((modelReference(program).errors as unknown[])[0], firstError(program), 'the block beside it is the same answer');
+    // A saved answer read by the earlier workflow must have the legacy marker immediately before the JSON.
+    const block = program.content[1].text!;
+    assert.ok(block.startsWith('Machine-readable answer\n'));
+    assert.deepEqual(JSON.parse(block.split('\n供模型引用\n')[1]!).errors, [firstError(program)]);
+    assert.deepEqual(modelReference(told).errors, [firstError(told)]);
     assert.equal(program.content[0].text, told.content[0].text, 'its text is that of the model');
     await client.close();
   });

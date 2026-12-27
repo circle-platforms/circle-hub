@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 // The documents a verification program reads, as one environment's own copies. The Hub copies each document the program names for the
 // environment it binds (hub/server/assemble/environments.ts writes the copies); what a copy must say that the program's does not is the
 // environment's name, and a document that names devices must name devices the environment has. The runtime profile of the compile
@@ -44,4 +46,17 @@ export function adaptDocuments(documents: Readonly<Record<string, Uint8Array>>, 
     copies[slot] = Buffer.from(JSON.stringify({ ...(profile.bed === environment.name ? profile : rules), ...(typeof profile.bed === 'string' ? { bed: environment.name } : {}) }));
   }
   return { ok: true, documents: copies };
+}
+
+/** A bound environment owns its name and case addresses. Compare the other values independently of JSON formatting. */
+export function sameProgramDocument(original: Uint8Array, copy: Uint8Array): boolean {
+  const shared = (bytes: Uint8Array): unknown => {
+    const value = JSON.parse(Buffer.from(bytes).toString('utf8'));
+    if (value?.schema !== 'runtime-profile@1') return value;
+    const { bed, case_addresses, ...rules } = value;
+    return rules;
+  };
+  if (Buffer.from(original).equals(copy)) return true;
+  try { return isDeepStrictEqual(shared(original), shared(copy)); }
+  catch { return false; }
 }

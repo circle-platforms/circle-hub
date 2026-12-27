@@ -59,16 +59,52 @@ export function expandText(text: string): { text: string; expansions: Expansion[
 
 /** The words of a quote, as a plan has it in the form in which it is sent; empty for any other value. */
 const quotedWords = (value: unknown): string => (isRecord(value) && typeof value.reference === 'string' && typeof value.text === 'string' ? value.text : '');
+// Earlier plans compacted long runs in quotes too. A source can itself contain exactly
+// the same braces, so restore only the spelling confirmed by that quote's own fragment.
+const OLD_LENGTH = /\{\{(?:name|domain):[1-9]\d{1,3}(?:\||\}\})/;
+export function* compactQuoteReferences(value: unknown): Generator<string> {
+  if (isRecord(value) && OLD_LENGTH.test(quotedWords(value))) yield String(value.reference);
+  else if (isRecord(value) || Array.isArray(value)) for (const child of Object.values(value)) yield* compactQuoteReferences(child);
+}
+export const hasCompactQuote = (value: unknown): boolean => !compactQuoteReferences(value).next().done;
+
 /** The value with its placeholders filled. The words of a quote are those of its source, where `{{name}}` can stand for something else, and so is a text beside a quote that stands in it: they stay as they are. */
-export function expandValue(value: unknown): { value: unknown; expansions: Expansion[] } {
+export function expandValue(value: unknown, source?: (reference: string) => string | undefined): { value: unknown; expansions: Expansion[] } {
   const expansions: Expansion[] = [];
-  const walk = (v: unknown, quoted = ''): unknown => {
-    if (typeof v === 'string') { if (quoted.includes(v)) return v; const done = expandText(v); expansions.push(...done.expansions); return done.text; }
-    if (Array.isArray(v)) return v.map((one) => walk(one));
-    if (isRecord(v)) return quotedWords(v) ? v : Object.fromEntries(Object.entries(v).map(([key, inner]) => [key, walk(inner, quotedWords(v.quote))]));
+  const restore = (v: Record<string, unknown>): Record<string, unknown> => {
+    const before = quotedWords(v);
+    if (!source || !OLD_LENGTH.test(before)) return v;
+    const original = source(String(v.reference));
+    if (!original || original.includes(before)) return v;
+    let candidate: ReturnType<typeof expandText>;
+    try { candidate = expandText(before); } catch { return v; }
+    if (!candidate.expansions.every(row => /a{16}/.test(row.literal)) || !alignedAt(original, candidate.text).length) return v;
+    expansions.push(...candidate.expansions);
+    return { ...v, text: candidate.text };
+  };
+  const walk = (v: unknown, path: string, quoted = ''): unknown => {
+    if (typeof v === 'string') {
+      if (quoted.includes(v)) return v;
+      try {
+        const done = expandText(v);
+        expansions.push(...done.expansions);
+        return done.text;
+      } catch (error) {
+        if (!(error instanceof CallFailure) || !path) throw error;
+        throw new CallFailure(error.category, error.fact, error.next_action, { ...error, path });
+      }
+    }
+    if (Array.isArray(v)) return v.map((one, i) => walk(one, `${path}/${i}`));
+    if (isRecord(v)) {
+      if (quotedWords(v)) return restore(v);
+      const quote = isRecord(v.quote) ? restore(v.quote) : v.quote;
+      return Object.fromEntries(Object.entries(v).map(([key, inner]) => [
+        key, key === 'quote' && quotedWords(quote) ? quote : walk(inner, `${path}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, quotedWords(quote)),
+      ]));
+    }
     return v;
   };
-  return { value: walk(value), expansions };
+  return { value: walk(value, ''), expansions };
 }
 
 const eachOnce = (expansions: readonly Expansion[]): Expansion[] => { const seen = new Set<string>(); return expansions.filter((e) => !seen.has(e.placeholder) && seen.add(e.placeholder)); };

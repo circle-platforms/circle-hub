@@ -128,6 +128,17 @@ test('its writer may hand the plan in as it was: it waits for the devices again 
   assert.deepEqual([rounds(at(2)), usedRounds(at(2))], [[undefined, undefined, undefined, undefined], 0]);
 });
 
+test('a second review followed by a changed plan no longer reports using the earlier plan', async () => {
+  const { state, g, back, at, ready, writes, audited } = await world(8, n => n === 2 ? [START, RULE] : []);
+  await back(1, START); await resume(state, g, true);
+  await next(state, '编写 02', g);
+  const earlier = at(2).review!.at(-1)!;
+  await back(3, RULE); await resume(state, g, true);
+  await writes(2, { plan: 'changed', sends: [] }); await next(state, '编写 02', g); await audited(2);
+  assert.equal(JSON.parse(ready(2)).plan, 'changed');
+  assert.ok(!at(2).review?.includes(earlier));
+});
+
 test('a writer may change it: the new plan goes through the checks and the audit, and a workbook that was made ready with the plan before does not go to the devices', async () => {
   const { state, g, back, merged, at, ready, where, audited, writes } = await world(6);
   await merged(1, { merge_run: 'run_m1' }); await collect(state, 'plans-1');

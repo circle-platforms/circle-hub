@@ -127,7 +127,7 @@ export async function acceptedDispatch(records: Pick<RecordsKit, 'store' | 'prin
   const reason = administrative && settled.executor && settled.checks?.some((check) => check.satisfied !== true)
     ? formatReleaseRefusal({ checks: settled.checks, run, executor: settled.executor, callerIsAdmin: true })
     : settled.reason;
-  const facts = missing.length ? missing : [{fact:settled.error_code==='SOURCE_NOT_PERMITTED'?'运行发起账户没有可采用的测试环境使用授权；请检查有效分配及账户状态':settled.error_code==='SOURCE_UNAVAILABLE'?'本次环境权限尚未检查，缺少可读取的检查事实；请恢复权限检查接线或读取能力':administrative ? clip(reason ?? '测试执行前检查没有通过') : '测试执行前的放行条件尚未满足，未取得可采用的派发结果',next_action:'检查本次预订和核验结果；需要管理员处理的，联系管理员检查'}];
+  const facts = missing.length ? missing : [{fact:settled.error_code==='SOURCE_NOT_PERMITTED'?'您的账户没有测试环境的使用权限':settled.error_code==='SOURCE_UNAVAILABLE'?'没能确认您是否有权使用测试环境':administrative ? clip(reason ?? '测试执行前检查没有通过') : '测试执行前的检查没有通过',next_action:'请检查测试环境的预订和检查结果，必要时联系管理员'}];
   const category=invocationCategory(settled);
   const fact=facts.map(row=>row.fact).join('；'),next=[...new Set(facts.map(row=>row.next_action))].join('；');
   return answer([{ ...(administrative && settled.executor ? { executor: settled.executor } : {}), outcome:'not_dispatched', ...(settled.error_code?{error_code:settled.error_code}:{}), missing_facts:facts,next_action:next,text:clip(category?formatCallError(category,fact,next):'测试执行没有发出：'+fact) }]);
@@ -215,7 +215,7 @@ export function runnerNoted(job: Pick<RunJob, 'job' | 'status' | 'ended' | 'boun
   // The id the Hub asks the target about: told only while the answer is missing, where it is what an administrator needs.
   if (administrative && (job.ended === 'unknown' || status.frozen) && status.request_id) parts.push(`请求号 ${status.request_id}`);
   // Before anything is sent the reference holds the pre-dispatch device checks, never results of the cases (decision 116).
-  if (status.result) parts.push(status.outcome === 'not_dispatched'
+  if (status.result && (administrative || status.outcome !== 'not_dispatched')) parts.push(status.outcome === 'not_dispatched'
     ? `测试执行前检查的结论 ${status.result}（逐台设备的版本和接口检查，不是用例在设备上的结果：用例还没有发到设备）`
     : status.device_return ? `设备返回 ${status.device_return}（逐条结论和没有通过的条目的日志、各设备会话原文，一字未改）；结果引用 ${status.result}`
     : `结果引用 ${status.result}（每个派发条目一行，读它看逐条结论；没有通过的条目在 evidence 里列出目标报告的日志和各设备会话，读它们找原因）`);

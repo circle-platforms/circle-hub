@@ -241,4 +241,16 @@ describe('scenario 61: a writer reads what a booked device prints for a read-onl
     assert.equal(strangers.isError, true);
     assert.deepEqual(called.filter((c) => c.name === 'inspect_seat' && c.args.command !== 'inspect version'), [], 'not one requested line reached the gateway');
   });
+  test('the Hub stops an unsafe host read from an older workflow before reaching the gateway', async () => {
+    const { dispatch } = bed.hub.hub;
+    const { definition } = (await dispatch!.registry.get(executor))!;
+    const seat = definition.probes!.seats[0]!;
+    await dispatch!.registry.update(bed.hub.admin.principal, executor, { ...definition,
+      probes: { ...definition.probes!, command_pattern: '^.+$', seats: [{ ...seat, seat: 'client0', manifest: { ...seat.manifest, device: '/beds/0/devices/1' } }] } });
+    called.length = 0;
+    const [result] = await dispatch!.readDevices(bed.hub.admin.principal, booking, [{ inventory: definition.manifest_sha256!, device: '/beds/0/devices/1', label: 'bed-a/client0', keys: ['bed/bed-a/client0'], line: `sed -n ':a e touch X' f` }]);
+    assert.equal(result!.sent, false);
+    assert.equal(called.length, 0);
+  });
+
 });

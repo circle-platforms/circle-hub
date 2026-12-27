@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGILE_FUNCTIONS, BUILDSITE_FUNCTIONS, FUNCTIONS_DIR, agileSystem, buildSiteFiles, buildSiteSystem, commandTree, type StaticFile } from '../../connectors/testing/api.ts';
-import { writePack, type PackDescription } from '../../runs/api.ts';
+import { writePack, type PackDescription } from '../../runs/packs/testing/builder.ts';
 
 export const REVIEW_PACK = 'demo-check';
 export const AGILE_PACK = 'demo-agile';

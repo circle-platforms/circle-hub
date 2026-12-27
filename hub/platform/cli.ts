@@ -211,7 +211,7 @@ const tls: Handler = async (args, context, io) => {
       return NOT_RUNNING;
     }
     const left = daysLeft(server);
-    io.stdout(`服务器证书：${certificateHosts(server).join('、')}；${server.validTo} 到期（还有 ${left} 天）${left <= RENEW_WITHIN_DAYS ? '；快到期了，运行 circle-hub tls issue 重新签发后重启服务' : ''}`);
+    io.stdout(`服务器证书：${certificateHosts(server).join('、')}（SHA-256 指纹 ${server.fingerprint256}），${server.validTo} 到期（还有 ${left} 天）${left <= RENEW_WITHIN_DAYS ? '；快到期了，运行 circle-hub tls issue 重新签发后重启服务' : ''}`);
     const uncovered = certificateNames(settings).filter((name) => !certificateHosts(server).includes(name));
     if (uncovered.length > 0) io.stdout(`注意：服务器证书没有覆盖部署设置里的 ${uncovered.join('、')}；运行 circle-hub tls issue 重新签发`);
     return 0;

@@ -1,9 +1,10 @@
 import { formatClientCallError } from '../functions/client-cli.ts';
-import { recompositionRecordOf } from '../functions/late.ts';
+import { recompositionRecordOf, type RunLate } from '../functions/late.ts';
 import { fetchLate } from '../functions/refresh-late.ts';
 import { SYSEXITS, ExitFailure, clientErrorExitCode } from '../functions/sysexits.ts';
 import { CallFailure, englishCallError, inEnglish, isRecord, parseCliOptions, jsonSyntaxFact } from '../functions/text.ts';
 import { failureOf, kindLine } from '../functions/failure.ts';
+import { launchOf, ownLaunch } from '../functions/launch.ts';
 import { planStateOf } from '../functions/plan-state.ts';
 import { realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -159,7 +160,7 @@ async function runItems(
   bearer: string,
   run: string,
   retry?: RetryControl,
-): Promise<{ held: Map<string, HeldRunItem>; packVersion: string | null }> {
+): Promise<{ held: Map<string, HeldRunItem>; packVersion: string | null; frozen: Record<string, unknown>; late: RunLate | null }> {
   const value: unknown = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${run}/run`, bearer, retry)));
   if (!isRecord(value) || value.schema !== 'run-export@1' || !isRecord(value.run) || value.run.run !== run || !Array.isArray(value.run.items)) throw new CallFailure('invalid_parameters', 'Hub 返回的测试用例不完整或与本次脚本编写不符', "请依据本次错误的位置和说明修正自动化用例或参数，再重试 submit-plans.ts");
   const late = await fetchLate(origin, bearer, run, retry), frozen = value.run;
@@ -169,7 +170,7 @@ async function runItems(
     const recomposition = recompositionRecordOf(item, late);
     return [String(item.id), { label, recomposition, scope: fidelityScope(fields, frozen) }];
   }));
-  return { held, packVersion: parseRunPackVersion(value.run.pack) };
+  return { held, packVersion: parseRunPackVersion(value.run.pack), frozen, late };
 }
 
 export interface SubmitPlansResult {
@@ -196,10 +197,10 @@ export async function submitPlansDir(
   catch { throw new ExitFailure('invalid_parameters', '--hub 不是可用的 HTTP(S) Hub 地址', '检查 Hub 地址并重试；令牌仅从标准输入传入', { path: '--hub', legal_form: '--hub <HTTP(S) Hub 地址>', exitCode: SYSEXITS.EX_USAGE }); }
   const expanded = await expandPlanFiles(input.plans);
   const files = await planItems(input.plans);
-  const { held, packVersion } = await runItems(origin, input.bearer, input.run, retry);
+  const { held, packVersion, frozen, late } = await runItems(origin, input.bearer, input.run, retry);
   const items = files.filter((item) => held.has(String(item.item))), left = files.filter((item) => !held.has(String(item.item)));
   if (!items.length) throw new CallFailure('invalid_parameters', `--plans 目录里没有本次脚本编写的自动化用例，本次共有 ${held.size} 条测试用例；请使用下载的测试用例继续编写`, "请依据本次错误的位置和说明修正自动化用例或参数，再重试 submit-plans.ts");
-  if (items.some(isPlanIr)) await lowerIrPlansForSubmit(origin, input.bearer, input.run, items, retry);
+  await lowerIrPlansForSubmit(origin, input.bearer, input.run, items, frozen, late, retry);
   const fidelityBlocks = localFidelityBlocks(items, held);
   if (fidelityBlocks.length) {
     const detail = fidelityBlocks.map((b) => `- ${b.label}（${b.item}）：${b.problem.message}`).join('\n');
@@ -232,7 +233,9 @@ export const failedHandIn = (error: unknown): string => `${formatClientCallError
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, retry?: RetryControl): Promise<number> {
   try {
-    const parsedArgs = parseCliOptions(argv, { hub: true, run: true, model: true, plans: true, 'timeout-sec': false, 'after-sec': false, returns: false, beside: false }, 'node <skill目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>] [--after-sec <秒>] [--returns <没有发出去时记下答复的回传目录> [--beside <这个运行上一次的回传目录>]]');
+    const parsedArgs = parseCliOptions(launchOf(argv), { hub: true, run: true, model: true, plans: true, 'timeout-sec': false, 'after-sec': false, returns: false, beside: false }, 'node <skill目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>] [--after-sec <秒>] [--returns <没有发出去时记下答复的回传目录> [--beside <这个运行上一次的回传目录>]]');
+    // What a launch hands in that has lost the folder to another would run beside the workbook of that one.
+    await ownLaunch();
     const args = { hub: parsedArgs.hub!, run: parsedArgs.run!, model: parsedArgs.model!, plans: parsedArgs.plans! };
     let timeoutSec: number | undefined;
     if (parsedArgs['timeout-sec'] !== undefined) {

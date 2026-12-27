@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 // Synthetic independent category declarations, formatted through the real Hub text renderer.
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

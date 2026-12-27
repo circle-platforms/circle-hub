@@ -13,7 +13,7 @@ import { asListed, boundOf, externalOf, finderTask, hasNumber, headNumber, isSea
 import { clientErrorExitCode, SYSEXITS } from '../functions/sysexits.ts';
 import { clip, englishCallError, failCall, isRecord, parseCliOptions } from '../functions/text.ts';
 import { replaceFile } from '../functions/whole-file.ts';
-import { hubTools, MAX_SPECS, readSubjectBinding, runOf, sourceUnread, startRunWaiting, type CallTool, type WaitOptions } from './open-compile.ts';
+import { hubTools, MAX_SPECS, readSubjectBinding, runOf, sourceUnread, startRunWaiting, type CallTool, type StartRun, type WaitOptions } from './open-compile.ts';
 
 const USAGE = 'find-specifications.ts --hub <MCP address> --subject <mind map> [--picked <base64 of a JSON list of paths> | --refused <base64 of what the Hub said it cannot read>]';
 const SCOPE_CHARS = 2_000, LIST = 'manual:spec-list:configured';
@@ -21,6 +21,17 @@ const SCOPE_CHARS = 2_000, LIST = 'manual:spec-list:configured';
 const READ_MS = 90_000, WITHIN_MS = 400_000, SILENT_MOST = 2;
 
 type Source = { text: string | null; reference: string } | { absent: true } | { why: string };
+/** Reads one object of another system through the Hub. `unread`: the Hub did not come to read it this time. */
+export async function readObject(call: CallTool, start: StartRun, slot: string, external: string): Promise<{ source: Source; unread: boolean }> {
+  const read = await start({ pack: 'source-read', inputs: { [slot]: { external } } }), unread = sourceUnread(read);
+  const source = Array.isArray(runOf(read)?.sources) ? (runOf(read)!.sources as unknown[]).filter(isRecord).find((one) => one.slot === slot) : undefined;
+  if (read.failed || typeof source?.reference !== 'string') return { source: { why: clip(read.text.replace(/\s+/g, ' '), 300) }, unread };
+  const got = await call('get_nodes', { reference: source.reference }), content = isRecord(got.envelope?.content) ? got.envelope.content : null, text = typeof content?.text === 'string' ? content.text : null;
+  if (got.failed) return { source: { why: clip(got.text.replace(/\s+/g, ' '), 300) }, unread };
+  // An object that is not there is bound as this observation, and the run is no refusal.
+  try { const said: unknown = JSON.parse(text ?? ''); if (isRecord(said) && said.code === 'SOURCE_ABSENT') return { source: { absent: true }, unread }; } catch { /* It is a text of its own. */ }
+  return { source: { text, reference: source.reference }, unread };
+}
 /** Reads objects of other systems through the Hub, one after the other. */
 class Reader {
   /** A call had no answer, was not sent any more, or had the answer that the source could not be read this time. */
@@ -28,23 +39,17 @@ class Reader {
   /** By system: where that of the requirements hangs, the store of the manuals still answers. */
   readonly #silent = new Map<string, number>();
   readonly #read = new Map<string, Source>();
-  readonly #call: CallTool; readonly #start: ReturnType<typeof startRunWaiting>; readonly #since: number; readonly #now: () => number;
+  readonly #call: CallTool; readonly #start: StartRun; readonly #since: number; readonly #now: () => number;
   constructor(call: CallTool, wait: WaitOptions) { this.#now = wait.now ?? Date.now; this.#since = this.#now(); this.#call = call; this.#start = startRunWaiting(call, wait); }
   async source(slot: string, external: string): Promise<Source> {
     const system = external.split(':')[0]!, silent = this.#silent.get(system) ?? 0, before = this.#read.get(external);
     if (before !== undefined) return before;
     if (silent >= SILENT_MOST || this.#now() - this.#since > WITHIN_MS) { this.broken = true; return { why: 'not asked any more' }; }
     try {
-      const read = await this.#start({ pack: 'source-read', inputs: { [slot]: { external } } });
-      const source = Array.isArray(runOf(read)?.sources) ? (runOf(read)!.sources as unknown[]).filter(isRecord).find((one) => one.slot === slot) : undefined;
-      if (sourceUnread(read)) this.broken = true;
-      if (read.failed || typeof source?.reference !== 'string') return { why: clip(read.text.replace(/\s+/g, ' '), 300) };
-      const got = await this.#call('get_nodes', { reference: source.reference }), content = isRecord(got.envelope?.content) ? got.envelope.content : null, text = typeof content?.text === 'string' ? content.text : null;
-      if (got.failed) return { why: clip(got.text.replace(/\s+/g, ' '), 300) };
-      // An object that is not there is bound as this observation, and the run is no refusal.
-      try { const said: unknown = JSON.parse(text ?? ''); if (isRecord(said) && said.code === 'SOURCE_ABSENT') return { absent: true }; } catch { /* It is a text of its own. */ }
-      this.#read.set(external, { text, reference: source.reference });
-      return { text, reference: source.reference };
+      const { source, unread } = await readObject(this.#call, this.#start, slot, external);
+      if (unread) this.broken = true;
+      if ('reference' in source) this.#read.set(external, source);
+      return source;
     } catch (error) { this.#silent.set(system, silent + 1); this.broken = true; return { why: clip(error instanceof Error ? error.message : String(error), 300) }; }
   }
   /** The titles that the system of requirements has under a number: of the story, of the defect, or of both where nobody said which it is. `unread`: it could not be asked for one of them. */

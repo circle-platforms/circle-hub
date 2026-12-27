@@ -183,6 +183,13 @@ test('a removal and an undo by hand are about the thing itself, and not about wh
  for(const undo of ['demo log host a 5 b','demo log host a 5','demo log host a'])assert.deepEqual(refused(['no demo log host a 5 b',cleanup(undo)]),[],undo);
 });
 
+test('one handwritten restoration can take consecutive commands for the same object only', () => {
+ const check=mixed(), restore=cleanup('demo host make h v');
+ const lines=['wipe demo host h',restore];
+ assert.deepEqual(check([...lines,cleanup('demo proto h a')]).gaps,[]);
+ assert.ok(check([...lines,cleanup('demo proto other a')]).gaps.length);
+});
+
 test('an undo by hand goes to the command that has to have one, and else to the one that is most like it',()=>{
  const check=mixed();
  // The plan made the host, so what it takes from it needs no undo, and the setting does; and of a command that the plan repeats, the last one.

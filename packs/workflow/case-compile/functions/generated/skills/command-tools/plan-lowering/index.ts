@@ -15,7 +15,7 @@ export type QuoteLocator = { reference: string; line_range?: [number, number]; s
 /** A writer may keep a long text in a file beside its plan: from names it. The program that reads the plan puts it in; the lowering reads no file and takes the text only. */
 export interface IrHostFile { path: string; content?: string; from?: string }
 export interface IrCall { object: string; method: string; args: string[]; keywords: Record<string, string | number>; file?: IrHostFile }
-export interface ManualCleanupSpec { step_or_block_id: string; call: IrCall; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; reason?: string; rationale?: string }
+export interface ManualCleanupSpec { step_or_block_id: string; input_register?: string; call: IrCall; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; reason?: string; rationale?: string }
 export interface ModelPlanIr {
   schema: 'plan-ir@1'; item: string; handling: string; reason?: string; text?: string; /** For the next writer of the case: nothing of it is lowered. */ unsettled?: string[];
   address_bindings?: Record<string, AddressBindingSpec>; cleanup_mode?: CleanupMode; manual_cleanup_blocks?: ManualCleanupSpec[]; slot_bindings?: Array<{ slot: string; assertions: string[] }>;
@@ -188,6 +188,8 @@ export function specializePlanIrSchema(baseSchema: Record<string, unknown>, prof
     } else if (isRecord(blocks.kind) && Array.isArray(blocks.kind.enum)) {
       blocks.kind.enum = blocks.kind.enum.filter(k => k !== 'SELECT_CELL');
       delete blocks.input_register;
+      const manual = props.manual_cleanup_blocks;
+      if (isRecord(manual) && isRecord(manual.items) && isRecord(manual.items.properties)) delete manual.items.properties.input_register;
     }
     if (ops?.length && isRecord(blocks.op)) blocks.op.enum = ops;
     if (ops?.length && isRecord(blocks.assertions) && isRecord(blocks.assertions.items) && isRecord(blocks.assertions.items.properties) && isRecord(blocks.assertions.items.properties.op)) blocks.assertions.items.properties.op.enum = ops;
@@ -977,7 +979,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
         }
         const needsNone = required !== undefined && targets.length > 0 && targets.every(e => cli.includes(e) && !required.has(e.ptr));
         // The answer to a question of an undo is sent where that undo is.
-        const undo = { object: call.object, method: call.method, line: call.args[0] ?? '', ptr, session }, isAnswer = !!last.get(m.step_or_block_id) && ctx.dialogue?.answers([last.get(m.step_or_block_id)!.call, call]).has(1) === true;
+        const undo = { object: call.object, method: call.method, line: call.args[0] ?? '', input_register: m.input_register, ptr, session }, isAnswer = !!last.get(m.step_or_block_id) && ctx.dialogue?.answers([last.get(m.step_or_block_id)!.call, call]).has(1) === true;
         const asked = isCliCall(call.object, call.method) && ctx.requiredInverses !== undefined && targets.length > 0, foreign = asked && call.object !== targets[0]!.object;
         // The step that it is written for keeps its own undo: one on another device is none of it.
         const goesHere = isAnswer ? last.get(m.step_or_block_id)!.isSent : !foreign && (!needsNone || !isCliCall(call.object, call.method) || isSent(undo));
@@ -991,7 +993,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
         if (!elsewhere) { coveredIds.add(m.step_or_block_id); coveredIds.add(stepId); }
         // One that takes back what the other device was given is sent once, also where the same line stands here for a step of this device.
         if (!isAnswer) { group = i; if (elsewhere) peerRows.set(key, i); else ownRows.add(key); }
-        out.push({ group, id: cleanId, of: targets.length ? entries.indexOf(targets[0]!) : -1, object: call.object, method: call.method, line: call.args[0] ?? '', more: call.args.slice(1), keywords: call.keywords, refs: m.author_step_refs, session, origin: { at: `/manual_cleanup_blocks/${i}` } });
+        out.push({ group, id: cleanId, of: targets.length ? entries.indexOf(targets[0]!) : -1, object: call.object, method: call.method, line: call.args[0] ?? '', more: call.args.slice(1), keywords: call.keywords, refs: m.author_step_refs, input_register: m.input_register, session, origin: { at: `/manual_cleanup_blocks/${i}` } });
       }
       const twice = new Set([...peerRows].flatMap(([key, entry]) => (ownRows.has(key) ? [entry] : [])));
       if (twice.size) out.splice(0, out.length, ...out.filter((row) => row.group === undefined || !twice.has(row.group)));

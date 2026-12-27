@@ -43,7 +43,13 @@
       "%HUB_TOKEN%"
     ],
     "answer": [],
-    "stop-case": []
+    "stop-case": [],
+    "end-previous": [
+      "%HUB_TOKEN%"
+    ],
+    "previous-jobs": [
+      "%HUB_TOKEN%"
+    ]
   },
   "options": [
     {
@@ -479,6 +485,22 @@
       "type": "text"
     },
     {
+      "name": "anew",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "launch",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<launch>",
+      "type": "text"
+    },
+    {
       "name": "after-sec",
       "required": false,
       "kind": "string",
@@ -492,6 +514,14 @@
       "kind": "string",
       "multiple": false,
       "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "wait",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<seconds>",
       "type": "text"
     }
   ]

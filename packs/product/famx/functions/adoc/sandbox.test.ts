@@ -1,3 +1,4 @@
+import '../../../../../hub/testing/own-folder.ts';
 // Host test setup stages only this adapter. The function itself stays inside the unmodified producer sandbox profile.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

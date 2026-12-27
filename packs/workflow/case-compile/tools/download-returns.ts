@@ -24,6 +24,7 @@ import { ExitFailure, SYSEXITS, clientErrorExitCode, failExit, type SysExitCode 
 import { CallFailure, failCall, inEnglish, isRecord, parseCliOptions } from '../functions/text.ts';
 import { failureOf, kindLine } from '../functions/failure.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
+import { launchOf, ownLaunch } from '../functions/launch.ts';
 import { fetchRunInputs } from '../functions/fetch-run.ts';
 import { passShowsNothing } from '../functions/device-runs.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
@@ -350,6 +351,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
     const ends = isRecord(timed) && Array.isArray(timed.jobs) ? timed.jobs.filter(isRecord).flatMap((job) => (typeof job.ended_at === 'string' ? [{ job: job.job, at: job.ended_at }] : [])) : [], to = ends.find((one) => one.job === theRan?.job)?.at;
     const opened = isRecord(record) && isRecord(record.run) && typeof record.run.started_at === 'string' ? record.run.started_at : undefined, from = to === undefined || opened === undefined ? undefined : [opened, ...ends.map(({ at }) => at).filter((at) => at < to)].sort().at(-1);
     outputs.push({ name: 'index.json', bytes: json({ schema: 'device-returns@1', format: RETURNS_FORMAT, run: args.run, jobs: index, ...(from === undefined ? {} : { ran: { from, to } }), withheld, pass_review: passReview }) });
+    await ownLaunch();
     for (const { name } of outputs) await mkdir(join(args.out, name, '..'), { recursive: true, mode: 0o700 });
     for (const { name, bytes } of outputs) await writeFile(join(args.out, name), bytes, { flag: 'wx', mode: 0o600 });
     const ended = jobs.map((job) => job.ended ?? 'running');
@@ -381,7 +383,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, timing: Timing = REAL_TIME, retry?: Omit<RetryControl, 'timing'>): Promise<number> {
   try {
-    const args = parseCliOptions(argv, OPTIONS, 'download-returns.ts --hub <MCP地址> --run <运行编号> --out <新的空目录> [--wait <秒数>] [--beside <这个运行上一次下载的回传目录>]') as Record<string, string>;
+    const args = parseCliOptions(launchOf(argv), OPTIONS, 'download-returns.ts --hub <MCP地址> --run <运行编号> --out <新的空目录> [--wait <秒数>] [--beside <这个运行上一次下载的回传目录>]') as Record<string, string>;
     if (!RUN_ID.test(args.run)) failExit('invalid_parameters', '--run 不是声明格式的运行编号', '使用本次测试执行的编号后重试', { exitCode: SYSEXITS.EX_USAGE });
     const wait = args.wait === undefined ? 0 : Number(args.wait);
     if (args.wait !== undefined && !(/^[1-9][0-9]{0,4}$/.test(args.wait) && wait <= WAIT_MAX_SECONDS)) failExit('invalid_parameters', '--wait 不在允许范围内', `填写 1 到 ${WAIT_MAX_SECONDS} 的整数秒数后重试`, { exitCode: SYSEXITS.EX_USAGE });

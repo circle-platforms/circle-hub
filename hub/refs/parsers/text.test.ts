@@ -1,3 +1,4 @@
+import '../../testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ParseEncodingError, ParseLimitError, textParser } from '../api.ts';

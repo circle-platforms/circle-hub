@@ -35,7 +35,7 @@ import { blockPointer } from '../functions/blocks.ts';
 import { listedEnglish, listed, PLAN_DATA } from '../functions/refusal-form.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
-import { formProblems, isPlanIr, loadRunLoweringInputs as loadRunObjects, lowerPlanIrRecord } from '../functions/plan-ir.ts';
+import { expandForRun, formProblems, isPlanIr, loadRunLoweringInputs as loadRunObjects, lowerPlanIrRecord } from '../functions/plan-ir.ts';
 import { gather, unnamedBeside, wholeBytes, type Gathered } from '../functions/plan-files.ts';
 import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts';
 import { parsedPlanFile } from './submit-plans.ts';
@@ -423,10 +423,10 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
 
   let expanded: { value: unknown; expansions: ReturnType<typeof expandValue>['expansions'] };
   try {
-    expanded = expandValue(parsed);
+    expanded = expandForRun(parsed, run, catalog, objects);
   } catch (error) {
     problems.push({
-      pointer: '/slots/plan',
+      pointer: error instanceof CallFailure && error.path ? error.path : '/slots/plan',
       message: englishFact(error),
     });
     return { ok: false, file, item, handling, kind: null, expansions: [], counts: null, problems };
@@ -935,7 +935,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
         const cfg = frozenConfig(run, objects);
         if (cfg?.valid && catalog !== undefined && isRecord(run)) {
           try {
-            const exp = expandValue(parsed);
+            const exp = expandForRun(parsed, run, catalog, objects);
             let rec: Record<string, unknown> = isRecord(exp.value) ? exp.value : {};
             if (isPlanIr(rec)) {
               const items = Array.isArray(run.items) ? run.items : [];

@@ -504,6 +504,10 @@ export function modelCheckpointsOf(result: unknown, id: string): ModelCheckpoint
   }
   return [...found.values()];
 }
+export function priorRemovalsOf(result: unknown, id: string): string[] {
+  return [...new Set(passedDataOf(result, id).flatMap(({ data }) =>
+    Array.isArray(data.prior_removals) ? data.prior_removals.filter((p): p is string => typeof p === 'string') : []))];
+}
 /** A command that the product gives no undo for, and the one that the plan gives itself. */
 export interface UndoUnchecked { pointer: string; object: string; line: string; undo: string }
 /** The commands of a plan whose undo the plan gives itself (`undos_of_plan` of the check): nobody has checked that it undoes the command. */
@@ -664,6 +668,7 @@ export interface ReportInput {
   absent_only?: Record<string, AbsentOnly[]>;
   /** By case, the commands of its plan whose undo the plan gives itself, which nobody has checked (undosOf). */
   undo_unchecked?: Record<string, UndoUnchecked[]>;
+  prior_removals?: Record<string, string[]>;
   /** By case, what the auditor of its plan wrote for people (auditSaidOf). */
   audit_said?: Record<string, string>;
   /** For a case whose plan went to the devices with what an audit had found against it, for no round was left to put it right (functions/fidelity.ts, isAdvice): that, in the words of the auditor. */
@@ -880,12 +885,14 @@ function failedBeforeLines(input: ReportInput): string[] {
 /** What a reader has to know before relying on the result, one sentence for each thing that is so in this delivery. */
 function trustLines(input: ReportInput): string[] {
   const { rewritten, unmet, all } = toReview(input);
+  const removals = input.assembly.cases.filter(({ autoid }) => input.prior_removals?.[autoid]?.length).map(row => row.autoid);
   return [
     ...(input.judge ? ['自动化用例检查什么、有没有测到作者要测的内容，由模型决定，没有经过人工确认。'] : []),
     ...(input.passAudit?.markers === null && input.assembly.cases.some((outcome) => outcome.history.length) ? ['设备输出里可能有没被发现的执行失败提示：这套测试环境没有登记要检查哪些提示。'] : []),
     ...(rewritten.length ? [`${rewritten.length} 条通过的用例，步骤和作者写的不完全一样：模型改了写法或取值，或者换成了测试环境的地址和账号。`] : []),
     ...(unmet.length ? [`${unmet.length} 条通过的用例，有前提条件没有在测试环境里核实。`] : []),
     ...absentLine(input), ...undoLines(input),
+    ...(removals.length ? [`用例 ${removals.join('、')} 先删除再建立同名配置，删除成功后，环境里原来若有同名的配置，已经没有了。`] : []),
     ...(all.length ? [`请您复核这些用例：${all.join('、')}。`] : []),
     ...laterReadLine(input), ...failedBeforeLines(input),
   ];
@@ -1012,7 +1019,7 @@ export const outputTail = (text: string): string => text.slice(-LOG_TAIL);
 export function caseRecord(input: ReportInput, outcome: CaseOutcome): Record<string, unknown> {
   const { autoid } = outcome, suspected = input.suspected?.[autoid];
   const before = input.failed_before?.[autoid], counted = input.counted?.[autoid], notAgain = input.not_again?.[autoid], advice = input.audit_advice?.[autoid] === undefined ? {} : { audit_advice: input.audit_advice[autoid], ...(input.went_back?.[autoid] === undefined ? {} : { went_back: input.went_back[autoid] }) };
-  const apart = { ...(input.disagreements?.[autoid]?.length ? { disagreements: input.disagreements[autoid] } : {}), ...(input.unsettled?.[autoid]?.length ? { unsettled: input.unsettled[autoid] } : {}), ...(input.absent_only?.[autoid]?.length ? { absent_only: input.absent_only[autoid] } : {}), ...(input.undo_unchecked?.[autoid]?.length ? { undo_unchecked: input.undo_unchecked[autoid] } : {}), ...(input.audit_said?.[autoid] === undefined ? {} : { audit_said: input.audit_said[autoid] }) };
+  const apart = { ...(input.prior_removals?.[autoid]?.length ? { prior_removals: input.prior_removals[autoid] } : {}), ...(input.disagreements?.[autoid]?.length ? { disagreements: input.disagreements[autoid] } : {}), ...(input.unsettled?.[autoid]?.length ? { unsettled: input.unsettled[autoid] } : {}), ...(input.absent_only?.[autoid]?.length ? { absent_only: input.absent_only[autoid] } : {}), ...(input.undo_unchecked?.[autoid]?.length ? { undo_unchecked: input.undo_unchecked[autoid] } : {}), ...(input.audit_said?.[autoid] === undefined ? {} : { audit_said: input.audit_said[autoid] }) };
   if (outcome.status === 'accepted') return { ...apart, ...(suspected?.length ? { suspected_before: suspected } : {}), ...(before ? { failed_before: before } : {}), ...advice };
   const cause = rootCause(input, outcome), steps = input.originals[autoid]?.lines ?? [], log = input.logs[autoid];
   return {

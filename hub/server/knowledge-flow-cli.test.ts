@@ -1,3 +1,4 @@
+import '../testing/own-folder.ts';
 // circle-hub knowledge flows | flow-set (08-12): the administrator sees which knowledge bases members built, who keeps them and who may use
 // them, never what is in them, and decides who may use one. Usage errors are refused before anything is opened.
 import assert from 'node:assert/strict';

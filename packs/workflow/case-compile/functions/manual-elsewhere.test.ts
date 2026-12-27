@@ -45,3 +45,13 @@ test('the rows of a table stand together below its head, in the order of the man
   const lines = elsewhereLines(treeOf({ '/manual/box/A': [row(7, '| A-1 | Y |'), row(5, '| suite | v3 |'), row(8, '| A-2 | Y |')] }), METHOD);
   assert.deepEqual(lines.map((line) => line.replace(/tree:\S+/, 'tree')), ['- pool method, beneath pool cipher: tree and 2 more entries of this place, a line each\n  | suite | v3 |\n  | A-1 | Y |\n  | A-2 | Y |']);
 });
+
+test('the head of a table stands above each row of it, also where the rows speak of different commands and where another table has the same head', () => {
+  const HEAD = '| suite | v3 |', row = (path: string, line: number, statement: string, ...commands: string[]) => entry(path, statement, { fragments: [`src:${'c'.repeat(64)}/text@1/l/${line}`], ...also(statement, ...commands) });
+  const lines = elsewhereLines(treeOf({
+    '/manual/box/A': [row('/manual/box/A', 5, HEAD, 'pool method', 'pool size'), row('/manual/box/A', 7, '| A-1 | Y |', 'pool method'), row('/manual/box/A', 8, '| A-2 | Y |', 'pool size')],
+    '/manual/box/B': [row('/manual/box/B', 25, HEAD, 'pool method'), row('/manual/box/B', 27, '| B-1 | N |', 'pool method')],
+  }), [...METHOD, '/commands/pool/size']).map((line) => line.split('\n').slice(1));
+  assert.deepEqual(lines.map((shown) => [HEAD, '| A-1 | Y |', '| A-2 | Y |', '| B-1 | N |'].filter((text) => shown.some((line) => line.endsWith(text)))), [[HEAD, '| A-1 | Y |', '| A-2 | Y |'], [HEAD, '| B-1 | N |']]);
+  assert.ok(lines[0]!.every((line, n) => line.includes('pool method') === (n < 2) && line.includes('pool size') === (n !== 1)), lines[0]!.join('\n'));
+});

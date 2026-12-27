@@ -1,3 +1,4 @@
+import '../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';

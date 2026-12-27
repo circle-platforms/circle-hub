@@ -41,6 +41,15 @@ test('a run that was never handed in stops counting as a compile when a later on
   assert.equal(await active([root, batch2, other]), 'batch-2', 'a later run of another pack says nothing of it');
 });
 
+test('finishing a later batch does not retire another batch still being written', async () => {
+  const batch = (id: string, at: string, number?: number) => run(id, at, { predecessor: 'root', parameters: number === undefined ? {} : { batch: number } });
+  const rows = [run('root', '1'), batch('earlier', '2', 2), batch('later', '3', 3)];
+  assert.equal(await active(rows, ['later']), 'earlier');
+  for (const replacement of [batch('again', '4', 2), batch('again', '4')]) {
+    assert.equal(await active([...rows, replacement], ['later', 'again']), null);
+  }
+});
+
 test('a check reads the runs that can still be handed in, and none of those whose deadline has passed', async () => {
   const old = Array.from({ length: 450 }, (_, at) => run(`old-${at}`, '1', { submission_due: '2026-12-20T00:00:00.000Z', skills: [{ pack: 'read-skill' }] }));
   const over = run('just-over', '2', { submission_due: '2026-12-22T12:00:00.000Z', skills: [{ pack: 'read-skill' }] }), going = run('going', '3', { skills: [{ pack: 'read-skill' }] }), legacy = run('legacy', '1', { submission_due: undefined });

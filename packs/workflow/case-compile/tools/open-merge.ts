@@ -10,6 +10,7 @@ import { fetchRunToDir } from '../functions/fetch-run.ts';
 import { generateWorkbookFile } from '../functions/generate-workbook.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
+import { launchOf, ownLaunch } from '../functions/launch.ts';
 import { failureOf, failureOfRefusal, kindLine } from '../functions/failure.ts';
 import { answerLine } from '../functions/answer.ts';
 import { answerStatuses, refusedContent, uncheckedWhole, WORKBOOK_CHECK as WORKBOOK } from '../functions/answer-statuses.ts';
@@ -397,7 +398,9 @@ export async function openMerge(call: CallTool, options: { hub: string; open: Re
 export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinLines, connect: (origin: string, bearer: string) => CallTool = hubTools, deps: OpenMergeDeps = {}): Promise<number> {
   let planRun = '';
   try {
-    const args = parseCliOptions(argv, { hub: true, open: true, plans: true, model: true, out: true, batch: false, without: false, 'after-sec': false }, USAGE) as Record<string, string>;
+    const args = parseCliOptions(launchOf(argv), { hub: true, open: true, plans: true, model: true, out: true, batch: false, without: false, 'after-sec': false }, USAGE) as Record<string, string>;
+    // What a launch hands in that has lost the folder to another would run beside the workbook of that one.
+    await ownLaunch();
     const after = Number(args['after-sec'] ?? 0);
     if (!Number.isInteger(after) || after < 0 || after > 300) throw new MergeRefused(`--after-sec 写 0 到 300 的整数秒（看到 ${args['after-sec']!.slice(0, 20)}）`, '改成提交前要等的秒数后重试', [], SYSEXITS.EX_USAGE);
     let batch: number | undefined;

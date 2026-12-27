@@ -54,7 +54,7 @@ export async function main(
     if ('why' in got) {
       // The words of the Hub stand where the output would have been, for the people who run the bed.
       await writeFile(whyFile(target.canonical), got.why + '\n', { mode: 0o600 });
-      process.stdout.write(JSON.stringify({ read: false, why: notReadText(`test host ${host}`, line, got) } satisfies NoHostRead) + '\n');
+      process.stdout.write(JSON.stringify({ read: false, why: await notReadText(`test host ${host}`, line, got) } satisfies NoHostRead) + '\n');
       return SYSEXITS.EX_OK;
     }
     const head = `${headOf(got, `Read-only output of host ${host} for "${line}"`, 'host')}# It shows the tools, ports and services of the host as they are. It does not take the place of a test result.\n`;

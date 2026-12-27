@@ -135,7 +135,8 @@ export const namesOther = (name: string, number: string, kind: Numbered['kind'])
 
 /** The name of a specification as people know it: that of its file. */
 export const titleOf = (path: string): string => basename(path.replaceAll('\\', '/')).replace(/\.[A-Za-z0-9]{1,5}$/, '');
-const letters = (text: string): string => [...text.normalize('NFKC').toLowerCase()].filter((c) => /[\p{L}\p{N}]/u.test(c)).join('');
+/** The letters and digits of a text, in one form. */
+export const letters = (text: string): string => [...text.normalize('NFKC').toLowerCase()].filter((c) => /[\p{L}\p{N}]/u.test(c)).join('');
 /** The length of the longest run of letters that two texts share. */
 function shared(a: string, b: string): number {
   let row = new Array<number>(b.length + 1).fill(0), longest = 0;

@@ -2,6 +2,7 @@
 // show it. A task of 3.41 had up to 208,000 characters: the log and every session line by line, the plan with the prose of its writer, every manual entry of every command it sends, and all earlier
 // plans against each other. Eight analysts took 3 to 29 minutes over it, partly to find out what the material itself had cut. The writer of the next plan had the same run in a sixth of that:
 // what was sent and what came back, step by step. The analyst has it in that form too, with the numbers of the lines a conclusion quotes, and what a look-up answers is named with its file.
+import { reversedClock } from './log-clock.ts';
 import { basename } from 'node:path';
 import { conditionKind, renderPriorDeviceHistoryLines, type CompileBriefV1 } from './authoring-brief.ts';
 import { branchConditionLines, type saidOfLines } from './branch-notes.ts';
@@ -137,10 +138,10 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun, head?: string): { l
   if (packet.not_looked_for) out.push(`- Rejected and refused commands: ${packet.not_looked_for}`);
   const idOf = new Map(packet.excerpts.map((one) => [one.source.file, one.id])), logName = idOf.get(packet.checks.counted_from ?? '') ?? 'log', rowsOf = new Map(Object.entries(sessions).map(([name, { path, text }]) => [name, { id: idOf.get(path) ?? name, rows: sessionRows(text), chars: text.length }]));
   const { under, files } = scriptParts(run, input.texts), logRows = (log ?? '').split(/\r\n|\n|\r/);
-  const times = new Map([...numbers.values()].map(({ step, began }) => [step.at, began]));
+  const times = new Map([...numbers.values()].flatMap(({ step, began }) => began === undefined ? [] : [[step.at, began] as const]));
   if (steps.length) {
     const told = log !== null && allTold(log, steps, failures), before: Array<{ step: RunStep; key: string; reply: string[] }> = [];
-    out.push('', `What was sent and what came back, taken from the files of the run by the program. ${evidence ? 'What a step printed stands here whole, and a step with nothing under it printed nothing, unless a line under it or under the last of several steps says what is not shown or not known; the files add only the echo of the commands, the prompts and what the executor sent of its own' : 'The sessions do not fit this plan: what no line here shows of an output stands in the files named below'}. ${plan!.isBlocks ? 'A step has the id of its block in the plan' : 'A step has the number its writer knows it by; the steps the program added are left out'}.${times.size ? ' The seconds count from the first step that has one.' : ''} What came back stands under the name of its file, each line behind its number there.`);
+    out.push('', `What was sent and what came back, taken from the files of the run by the program. ${evidence ? 'What a step printed stands here whole, and a step with nothing under it printed nothing, unless a line under it or under the last of several steps says what is not shown or not known; the files add only the echo of the commands, the prompts and what the executor sent of its own' : 'The sessions do not fit this plan: what no line here shows of an output stands in the files named below'}. ${plan!.isBlocks ? 'A step has the id of its block in the plan' : 'A step has the number its writer knows it by; the steps the program added are left out'}.${log && reversedClock(log) ? ' The clock in this log is unreliable.' : times.size ? ' The seconds count from the first step that has one.' : ''} What came back stands under the name of its file, each line behind its number there.`);
     let room = REPLIES_CHARS, roomFailed = FAILED_REPLIES_CHARS;
     const stood = new Set<string>();
     /** Writes rows of a file down, as much of them as a reply may take, and takes that from the room there is: what a failed check read has a room of its own. */

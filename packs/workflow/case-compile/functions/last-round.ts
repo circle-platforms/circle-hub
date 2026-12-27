@@ -1,6 +1,7 @@
 // The runs of a case, for the writer of its next plan and for the analysis of its last run (analyst-task.ts). For the writer the last one is given step by step: what was sent, when, and what came back, with the numbers the
 // steps have in the writer's own file. In the drafts of one compile the plan that was sent held up to 26 steps the program had added, and a writer that was told of "step 46"
 // looked for it in a file of 23. Of the runs before that one there is a line each.
+import { reversedClock } from './log-clock.ts';
 import { createHash } from 'node:crypto';
 import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
 import { searchPattern } from './block-runtime.ts';
@@ -77,12 +78,12 @@ const STEP_LINE = /^(\d{4}-\d\d-\d\d) (\d\d):(\d\d):(\d\d)\S* #{3,}\s+step(\d+):
  * The steps by the number the runner gives them, each with the second it began at, counted from the first line of a step in the log. The runner counts the checks too, one of its own for each
  * cell that is taken, and its first step has the number 2. Where it counts in another way, nothing is said rather than what belongs to another step.
  */
-export function numbered(log: string, steps: readonly RunStep[]): Map<number, { step: RunStep; began: number }> {
-  const seen = new Map<number, number>(), found = new Map<number, { step: RunStep; began: number }>();
+export function numbered(log: string, steps: readonly RunStep[]): Map<number, { step: RunStep; began?: number }> {
+  const seen = new Map<number, number>(), found = new Map<number, { step: RunStep; began?: number }>();
   for (const line of log.split('\n')) { const hit = STEP_LINE.exec(line); if (hit && !seen.has(Number(hit[5]))) seen.set(Number(hit[5]), Date.parse(`${hit[1]}T${hit[2]}:${hit[3]}:${hit[4]}Z`) / 1000); }
   let number = 2;
-  const start = Math.min(...seen.values());
-  for (const step of steps) { const at = seen.get(number); if (at !== undefined) found.set(number, { step, began: at - start }); number += 1 + step.checks.length + (step.cell === null ? 0 : 1); }
+  const start = reversedClock(log) ? null : Math.min(...seen.values());
+  for (const step of steps) { const at = seen.get(number); if (at !== undefined) found.set(number, start === null ? { step } : { step, began: at - start }); number += 1 + step.checks.length + (step.cell === null ? 0 : 1); }
   return found.size === seen.size ? found : new Map();
 }
 
@@ -347,8 +348,8 @@ export function lastRoundLines({ record, log, sessions = {}, another = false, si
     if (evidence.passReview) out.push(`- The run counts as failed for this line of ${evidence.passReview.where}: ${clip(oneLine(evidence.passReview.line), 300)}`);
     for (const line of evidence.criteria ?? []) out.push(`- ${line}`);
     if (steps.length) {
-      const times = new Map([...numbers.values()].map(({ step, began }) => [step.at, began])), before: Array<{ step: RunStep; key: string; reply: string[] }> = [];
-      out.push('', `What was sent, and what came back without the echo of the command. ${another ? 'It is not the plan in your file. ' : ''}${plan!.isBlocks ? 'A step has the id of its block' : `A step has the number it has in ${another ? 'the file of the plan that ran' : 'your file'}; the steps that the program added are left out`}.${clockWords(steps, times)}`);
+      const times = new Map([...numbers.values()].flatMap(({ step, began }) => began === undefined ? [] : [[step.at, began] as const])), before: Array<{ step: RunStep; key: string; reply: string[] }> = [];
+      out.push('', `What was sent, and what came back without the echo of the command. ${another ? 'It is not the plan in your file. ' : ''}${plan!.isBlocks ? 'A step has the id of its block' : `A step has the number it has in ${another ? 'the file of the plan that ran' : 'your file'}; the steps that the program added are left out`}.${log && reversedClock(log) ? ' The clock in this log is unreliable.' : clockWords(steps, times)}`);
       const told = log !== null && allTold(log, steps, failures), parts: Array<{ head: string[]; instead: Array<{ said: string; stand: string[] }>; rows: string[] }> = [];
       const undo = steps.filter((step) => step.cleanup), placed = steps.map((step) => excerptOf(step, evidence.stepExcerpts, plan!.isBlocks)), silent: string[] = [];
       const instead = insteadOf({ steps, placed, log: { id: evidence.logFile?.split('/').at(-1) ?? 'the log', text: log ?? '' }, sessions: new Map(Object.entries(sessions).map(([name, text]) => [name, { id: name, rows: sessionRows(text), chars: text.length }])), numbers, failures });

@@ -721,3 +721,11 @@ test('such a passage is found at the node of a command too, one text is printed 
   const [, shown, all] = /beneath other headings \((\d+)\/(\d+) entries\)/.exec(many)!, omitted = /^# Omitted (\d+) entries; --node prints each: (.*)\.$/m.exec(many)!;
   assert.equal(all, '5', 'the same text of a sixth chapter is no further entry'); assert.equal(Number(shown) + Number(omitted[1]), 5); assert.equal(omitted[2]!.split(', ').length, Number(omitted[1]));
 });
+
+test('of two tables with one head each has it above its rows, and of the entries that have no room each chapter is named once, by the first of them', () => {
+  const also = { also_describes: [{ text: '|', commands: ['pool method'] }] }, HEAD = '| suite | v3 |', rows = (from: number, name: string, count: number): Array<[number, string, Record<string, unknown>]> => [[from, HEAD, also], ...Array.from({ length: count }, (_, n): [number, string, Record<string, unknown>] => [from + 2 + n, `| ${name}-${n} | Y |`, also])];
+  const two = lookupParam(smallRun(BOX, { Old: rows(1, 'A', 2), New: rows(21, 'B', 2) }), 'pool method').split('\n').filter((line) => line.startsWith('|'));
+  assert.deepEqual(two, [HEAD, '| A-0 | Y |', '| A-1 | Y |', HEAD, '| B-0 | Y |', '| B-1 | Y |']);
+  const many = lookupParam(smallRun(BOX, { Old: rows(1, 'A', 30), New: rows(61, 'B', 30) }), 'pool method'), omitted = many.split('\n').find((line) => line.startsWith('# Omitted'))!;
+  assert.match(omitted, /^# Omitted 50 entries/); assert.deepEqual(omitted.match(/tree:[^@]*\/(?:Old|New)@/g)!.map((one) => one.slice(-4, -1)), ['Old', 'New']);
+});

@@ -433,7 +433,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     reading.told = true;
     // What the Hub holds is not held up by its own checking: the run goes on with the root there is.
     const held = await heldRoot(productId, target);
-    if (held !== null) return { ok: true, root: held.info, updated: false, searched: [], query };
+    if (held !== null) return { ok: true, root: held.info, updated: false, searched: [], query, reason: `等待 ${versionWaitMs} 毫秒后仍未查完资料来源` };
     if (reading.ended !== null) {
       // It ended while this call looked for a root: the answer is there, nobody is told to wait for it.
       if ('error' in reading.ended.outcome) throw reading.ended.outcome.error;
@@ -558,7 +558,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
         if (seedling !== null) {
           const seeded = await knowledgeSeed({ ...api, __context: refreshCtx }, context.packs, admin, { product: productId, line: seedling.line, build: seedling.build, basis: seedling.basis, dryRun: false });
           if (!seeded.ok) {
-            return { ok: true, root: existing.info, updated: false, searched, query, reason: seeded.reason ?? (seeded.missing.map((gap) => gap.detail).join('；') || undefined) };
+            return { ok: true, root: existing.info, updated: false, searched, query, reason: seeded.reason ?? (seeded.missing.map((gap) => gap.detail).join('；') || '未能更新版本线的资料') };
           }
         } else {
           const buildForProduce = meta?.build ?? buildObj;
@@ -571,7 +571,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
             ...(meta?.directory_skill ? { directorySkill: meta.directory_skill } : {}),
           });
           if (!produced.ok || produced.root === null || produced.composition === null || produced.action === null) {
-            return { ok: true, root: existing.info, updated: false, searched, query, reason: produced.reason ?? undefined };
+            return { ok: true, root: existing.info, updated: false, searched, query, reason: produced.reason ?? '未能更新构建的资料' };
           }
           const artifactsBySha = await loadArtifactsBySha(refreshCtx, produced.sources);
           const originals = originalsFromProduction(refreshCtx, produced.sources, artifactsBySha, tracked.meta);

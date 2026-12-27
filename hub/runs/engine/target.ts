@@ -581,6 +581,16 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
     }
     throw unresolved('/build', message, options, repair !== null ? `${repair}；也可改用下面列出的一个构建` : searched ? '没有该版本的资料（手册、命令树）；可改选下面列出的一个构建，或等待官方手册发布后重试，也可指定研发 Spec 或 SVN 路径继续' : '换下面列出的一个构建；要这个构建的知识，请管理员同步这条产品线（circle-hub knowledge sync）', extra, readingAdminNote(ensuredVersion));
   }
+  // A retained root means the run can start. Only the administrator sees why the check was inconclusive.
+  const causes = ensuredVersion?.root ? [
+    ...(ensuredVersion.reason === undefined ? [] : [ensuredVersion.reason]),
+    ...ensuredVersion.searched.filter(s => s.outcome === 'unavailable').map(s => `${s.location} ${s.detail ?? s.outcome}`),
+  ] : [];
+  if (causes.length) {
+    ctx.log({ traceId, run: null, what: 'start_run', detail: `构建 ${buildName} 未能确认资料是否最新，${causes.join('，')}` });
+  }
+  const unconfirmed = causes.length > 0 && ensuredVersion?.updated !== true;
+  if (unconfirmed) buildText += '，没能确认手册是否最新，本次使用 Hub 已有的资料';
   const ground = treeReference(root.root, '/');
   basis.push(
     basisClaim({
@@ -603,6 +613,7 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
         line: build.line,
         root: root.root,
         composition: root.composition,
+        ...(unconfirmed ? { refresh_confirmed: false } : {}),
         ...(kept ? { root_from_runs: bound } : {}),
         ...(beside !== undefined ? { knowledge_of: { run: beside.run, followed: followedBeside !== undefined } } : {}),
         ...(alternatives.length > 0 ? { alternatives } : {}),

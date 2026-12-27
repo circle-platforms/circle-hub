@@ -101,11 +101,14 @@ async function runIsActive(
   if (actions.some((action) => action.body.component === 'runs@1' && action.body.detail.run_disposition === 'abandon')) return false;
   const successors = await store.find<RunRecord>({ kind: 'run', key: 'runs.predecessor', value: run.body.run, limit: 1 }, tx);
   if (successors.items.length > 0) return false;
-  // Runs opened one after another behind the same run (the batches of a compile, then the plan run that takes the whole of it further) go on
-  // with the last of them. One before it that was never handed in is left behind: nine such runs had to be given up by hand before two publications.
+  // A later sibling can replace its own batch or cover the whole run. Other batches may
+  // finish out of order while this one still needs the published version.
   if (run.body.predecessor !== undefined && run.body.predecessor !== null) {
     const beside = await allPages((cursor) => store.find<RunRecord>({ kind: 'run', key: 'runs.predecessor', value: run.body.predecessor!, limit: 100, cursor }, tx));
-    if (beside.some(({ body }) => body.run !== run.body.run && packIdOf(body) === packIdOf(run.body) && Date.parse(body.started_at) > Date.parse(run.body.started_at))) return false;
+    if (beside.some(({ body }) =>
+      body.run !== run.body.run && packIdOf(body) === packIdOf(run.body) &&
+      (body.parameters?.batch === undefined || body.parameters.batch === run.body.parameters?.batch) &&
+      Date.parse(body.started_at) > Date.parse(run.body.started_at))) return false;
   }
   // A run started under a booking goes on only while that booking stands. Once every lease row of its own lineage is
   // released it cannot reach its test environment again, so it is over, whatever its deadline says: a compile that

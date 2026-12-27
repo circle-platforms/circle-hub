@@ -8,7 +8,7 @@ import {zipSync} from 'fflate';
 import {createTestHub} from '../testing-real.ts';
 import {openConsole,type ConsoleClient} from '../../../tests/acceptance/support/console.ts';
 import {barrier} from '../../testing/member-freeze.ts';
-import {temporaryDirectory,writePack} from '../../runs/api.ts';
+import { temporaryDirectory, writePack } from '../../runs/packs/testing/builder.ts';
 import {wordingProblems} from './testing-wording.ts';
 
 function upload(browser:ConsoleClient,bytes:Buffer,csrf:string){

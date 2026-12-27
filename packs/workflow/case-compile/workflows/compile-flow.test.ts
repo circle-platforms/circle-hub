@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -9,6 +11,8 @@ import { ATTRIBUTION, labelOf } from '../functions/generated/vocabulary.ts';
 import { NOTE_MAX } from '../functions/generated/skills/failure-attribution/attribution/core.ts';
 import { CLOSING, MAX_ROUNDS } from '../functions/delivery.ts';
 import { FAILURE_KINDS, kindLine, type Failure } from '../functions/failure.ts';
+import { LAUNCH_FILE } from '../functions/launch.ts';
+import { RETURNS_FORMAT } from '../functions/returns-format.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { parseRuntimeContract } from '../functions/runtime-contract.ts';
 import { keepUnsent } from '../functions/sending.ts';
@@ -75,6 +79,9 @@ function assertMatchesWorkflowCommands(commands: readonly string[]): void {
 
 /** The first sentence of the last reply where the compile is bound to no specification, as here. A user did not see it at the end of a long reply. */
 const BARE = '这次编译没有带规格书。';
+
+/** A reply without the line on the compile that the launch went on with. */
+const ownReply = ({ reply }: Record<string, unknown>): string => String(reply).split('\n').filter((line) => !line.startsWith('接着上次的编译：')).join('\n');
 
 test('workflow metadata, VM determinism, generated vocabulary labels, and command declaration schema hold', () => {
   assert.ok(SOURCE.startsWith('export const meta = {\n'));
@@ -214,7 +221,7 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
     assert.ok(commandLine(command).includes(`--finished ${quote(label)}`), command);
   }
   assert.equal(at('open-compile.ts'), withStdin(`node ${quote(run('open-compile.ts'))} --hub %HUB_URL% --subject ${quote('agile:mindmap:900001')} --product ${quote('widget')} --build ${quote('Fixture_Build_A')} --booking ${quote(BOOKING)} --booking-acquired yes --out ${quote('open-compile.json')}`, ONE));
-  assert.equal(at('download-returns.ts', 0), withStdin(`node ${quote(run('download-returns.ts'))} --hub %HUB_URL% --run ${quote('run_01mergemergemergemerge01')} --out ${quote('returns-1')} --wait 420`, ONE));
+  assert.equal(at('download-returns.ts', 0).replace(/ --launch \S+/, ''), withStdin(`node ${quote(run('download-returns.ts'))} --hub %HUB_URL% --run ${quote('run_01mergemergemergemerge01')} --out ${quote('returns-1')} --wait 420`, ONE));
   assert.equal(at('download-returns.ts', 0), at('download-returns.ts', 1));
   const analysisBrief = world.commands.find((command) => toolOf(command) === 'task-brief.ts')!;
   assert.equal(word(analysisBrief, '--role'), 'attribution');
@@ -1353,17 +1360,17 @@ test('a batch that the Hub refused for good at its last check gets a new merge r
       assert.equal(await keepUnsent({ sending: 'refused', missing_facts: facts, job, outcome: 'not_dispatched', last_check: true }, { run: at('--run'), returns: at('--returns'), beside: at('--beside') }), true);
       return { code: 0, output: JSON.stringify({ sending: 'refused', missing_facts: facts, job, returns: at('--returns') }) };
     } });
-    let next: unknown, before = 0;
-    for (let launch = 1; launch <= launches && said.at(-1) !== 'done'; launch++) { before = ranTool(w.commands, 'submit-plans.ts'); const one = await w.run(startArgs(args(launch))); said.push(one.kind ?? one.status); next ??= one.next; }
+    let next: unknown = false, before = 0;
+    for (let launch = 1; launch <= launches && said.at(-1) !== 'done'; launch++) { before = ranTool(w.commands, 'submit-plans.ts'); const one = await w.run(startArgs(args(launch))); said.push(one.kind ?? one.status); next ||= String(one.next).includes('without_unsent') && one.next; }
     assertMatchesWorkflowCommands(w.commands);
     return { next, last: ranTool(w.commands, 'submit-plans.ts') - before, said, runs: [...w.merges.keys()].filter(of).length, ran: w.deviceRuns.n, handed: w.commands.filter((command) => toolOf(command) === 'submit-plans.ts').length, stages: readJson('pipeline.json').cases.map((c: { stage: string; excluded?: string }) => c.excluded ?? c.stage) as string[] };
   };
-  assert.deepEqual(await compileOf(2, 1), { next: undefined, last: 2, said: ['done'], runs: 2, ran: 2, handed: 2, stages: ['ready', 'ready'] }, 'the new run is sent, and its batch runs once');
+  assert.deepEqual(await compileOf(2, 1), { next: false, last: 2, said: ['done'], runs: 2, ran: 2, handed: 2, stages: ['ready', 'ready'] }, 'the new run is sent, and its batch runs once');
   const twice = await compileOf(4, 3);
   assert.deepEqual([twice.said, twice.runs, twice.ran, twice.stages], [['not_sent', 'not_sent', 'done'], 4, 2, ['ready', 'ready']]);
   const without = await compileOf(9, 2, (launch) => (launch === 2 ? { without_unsent: true } : {}));
   assert.deepEqual([without.said, without.ran, without.last, without.stages], [['not_sent', 'done'], 1, 0, ['测试执行没有发到设备（合成：预订的心跳中断）', 'ready']]);
-  assert.match(String(without.next), /for that launch alone\. What the Hub has not sent by then is left out with its reason\. The others go on\.$/, 'nothing is handed in again, and no hand-in is promised');
+  assert.match(String(without.next), /for that launch alone\. What the Hub has not sent by then is left out with its reason\. The others go on\./, 'nothing is handed in again, and no hand-in is promised');
 });
 
 // The Hub answers a hand-in after one that nobody read the outcome of by reading that outcome, and names the job before, while it is at a new attempt. Taken for a run that is sent no more, the batch got another run, and both ran on the devices.
@@ -1503,7 +1510,7 @@ test('the user can go on without what the Hub does not send: it is handed in onc
   // Nothing else is there to go on with: it goes on waiting, and the stop offers nothing.
   const all = await launchesOf({ cases: 2 }, { launches: 3, sent: () => false, args: goOn(2) });
   assert.deepEqual([all.said.map((one) => one.kind), all.stages], [['not_sent', 'not_sent', 'not_sent'], ['ready', 'ready']]);
-  assert.ok(all.said.every((one) => !GO_ON.test(String(one.reason)) && one.next === undefined));
+  assert.ok(all.said.every((one) => !GO_ON.test(String(one.reason)) && !String(one.next).includes('without_unsent')));
   // The run of all cases: the batches are delivered as they passed.
   const whole = await launchesOf({ cases: 4, batchSize: 2, whole: (batches) => ({ workbooks: [{ batches, seconds: 1200 }], apart: {} }) }, { launches: 4, sent: (cases) => cases.length < 4, args: goOn(2) });
   assert.match(String(whole.said[0]!.reason), /可以说“不再合在一起执行”，就交付各份分开执行时通过的 Excel，还没有整份通过过的先各自再执行一次。/);
@@ -1881,7 +1888,7 @@ test('a compile that ends with nothing to deliver settles its bookings as a deli
   const again = await world.run(startArgs({ booking: OTHER_BOOKING }));
   assertMatchesWorkflowCommands(world.commands);
   assert.deepEqual([again.status, released], ['done', [OTHER_BOOKING]]);
-  assert.deepEqual(String(again.reply).split('\n').slice(-2), ['编译开始时用的测试环境预订之前已经释放。', '这次启动给的测试环境预订已释放。']);
+  assert.deepEqual(String(again.reply).split('\n').slice(-3, -1), ['编译开始时用的测试环境预订之前已经释放。', '这次启动给的测试环境预订已释放。']);
 
   // A booking the member brought is never released by the flow, and the reply says it stays; keeping it on request is said as asked.
   released.length = 0;
@@ -2023,7 +2030,7 @@ test('a launch asks the Hub whether the inputs of the folder\'s compile are the 
   updated = ['source:evidence', 'pack']; refusing = false; mark = world.commands.length;
   const done = await world.run(startArgs());
   assert.equal(done.status, 'done');
-  assert.deepEqual(shape(world.commands.slice(mark)).slice(0, 5), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts'], 'nothing of the old compile goes to the Hub again');
+  assert.deepEqual(shape(world.commands.slice(mark)).slice(0, 6), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts set-aside', 'pipeline.ts end-previous', 'pipeline.ts position', 'open-compile.ts'], 'nothing of the old compile goes to the Hub again');
   assert.deepEqual([count(mark, 'pipeline.ts inputs'), count(mark, 'open-compile.ts')], [1, 1], 'asked once in a launch, and not about the compile the launch opened');
   assert.ok(world.logs.some((line) => line.startsWith('规格书、编译工作流已更新，从头重新编译；上一次编译的文件都留着。')), world.logs.join('\n'));
   // The old compile is kept whole, including the checkpoint which identifies the unfinished work.
@@ -2056,7 +2063,7 @@ test('what the Hub cannot tell is not taken for changed, and a launch that names
     const mark = world.commands.length;
     assert.equal((await world.run(startArgs())).status, 'done');
     assert.deepEqual(shape(world.commands.slice(mark)).filter((c) => c !== 'pipeline.ts checkpoint'), ['pipeline.ts position', 'pipeline.ts inputs', 'assemble-delivery.ts']);
-    assert.ok(world.logs.some((line) => line.startsWith('这次没能向 Hub 确认资料有没有更新，按原来的资料继续。')), world.logs.join('\n'));
+    assert.ok(world.logs.some((line) => line.includes('这次没能向 Hub 确认资料有没有更新，按原来的资料继续。')), world.logs.join('\n'));
     assert.ok(!existsSync('previous-compile-1'));
   }
 
@@ -2065,7 +2072,7 @@ test('what the Hub cannot tell is not taken for changed, and a launch that names
   assert.equal((await other.run(startArgs())).status, 'done');
   let mark = other.commands.length;
   assert.equal((await other.run(startArgs({ subject: 'agile:mindmap:900002' }))).status, 'done');
-  assert.deepEqual(shape(other.commands.slice(mark)).slice(0, 4), ['pipeline.ts position', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts']);
+  assert.deepEqual(shape(other.commands.slice(mark)).slice(0, 5), ['pipeline.ts position', 'pipeline.ts set-aside', 'pipeline.ts end-previous', 'pipeline.ts position', 'open-compile.ts']);
   assert.ok(other.logs.some((line) => line.startsWith('脑图已更新，从头重新编译')), other.logs.join('\n'));
   assert.equal(word(other.commands.slice(mark).find((c) => toolOf(c) === 'open-compile.ts')!, '--subject'), 'agile:mindmap:900002');
   assert.ok(existsSync('delivery-1') && existsSync(join('previous-compile-1', 'open-compile.json')), 'the delivery of the first compile stays where it was made');
@@ -2079,7 +2086,7 @@ test('what the Hub cannot tell is not taken for changed, and a launch that names
   assert.deepEqual(shape(build.commands.slice(mark)).filter((c) => c !== 'pipeline.ts checkpoint'), ['pipeline.ts position', 'pipeline.ts inputs', 'assemble-delivery.ts'], 'one build under two spellings goes on');
   mark = build.commands.length;
   assert.equal((await build.run(startArgs({ build: 'Fixture_Build_B' }))).status, 'done');
-  assert.deepEqual(shape(build.commands.slice(mark)).slice(0, 4), ['pipeline.ts position', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts']);
+  assert.deepEqual(shape(build.commands.slice(mark)).slice(0, 5), ['pipeline.ts position', 'pipeline.ts set-aside', 'pipeline.ts end-previous', 'pipeline.ts position', 'open-compile.ts']);
   assert.ok(build.logs.some((line) => line.startsWith('构建已更新，从头重新编译')), build.logs.join('\n'));
   assert.equal(word(build.commands.slice(mark).find((c) => toolOf(c) === 'open-compile.ts')!, '--build'), 'Fixture_Build_B');
   assert.equal(readJson('open-compile.json').build, 'Fixture_Build_B');
@@ -2686,9 +2693,9 @@ test('where every case of a compile is out for a conflict the launch delivers wh
   assert.deepEqual([first.status, stages(), w.deviceRuns.n, w.delivered.length, first.reply], ['done', ['excluded', 'excluded'], 2, 1, BARE + '\n合成回复'], String(first.reason));
   // The next launch has nothing to compile either, under this version of the pack or a newer one.
   booking = { run: BOOKING, state: 'released' };
-  assert.deepEqual([(await w.run(startArgs())).reply, w.deviceRuns.n], [BARE + '\n合成回复', 2]);
+  assert.deepEqual([ownReply(await w.run(startArgs())), w.deviceRuns.n], [BARE + '\n合成回复', 2]);
   changed = ['pack'];
-  assert.deepEqual([(await w.run(startArgs())).reply, w.deviceRuns.n, inPipeline(w.commands, 'renew').length], [BARE + '\n合成回复', 2, 1]);
+  assert.deepEqual([ownReply(await w.run(startArgs())), w.deviceRuns.n, inPipeline(w.commands, 'renew').length], [BARE + '\n合成回复', 2, 1]);
   assert.ok(w.logs.some((line) => line.startsWith('没有需要继续编译的用例：2 条用例和手册或规格书不一致，已经放弃。')), w.logs.join('\n'));
   changed = []; booking = undefined;
 
@@ -2696,7 +2703,7 @@ test('where every case of a compile is out for a conflict the launch delivers wh
   decide({ 0: DECISION, 1: '用户决定（设备缺陷）：合成说明。' });
   const mark = w.started.length, done = await w.run(startArgs());
   assertMatchesWorkflowCommands(w.commands);
-  assert.deepEqual([done.status, done.reply, stages(), caseOf(1).excluded, w.started.slice(mark).filter((label) => label.startsWith('编写')).length], ['done', BARE + '\n合成回复', ['ready', 'excluded'], CLOSING.ruled_defect, 1], String(done.reason));
+  assert.deepEqual([done.status, ownReply(done), stages(), caseOf(1).excluded, w.started.slice(mark).filter((label) => label.startsWith('编写')).length], ['done', BARE + '\n合成回复', ['ready', 'excluded'], CLOSING.ruled_defect, 1], String(done.reason));
 
   // The booking cannot be used for it any more: the stop says that, and not that the case still waits for the user.
   let over = false;
@@ -3456,7 +3463,7 @@ test('the last reply says by role how many subagents of the launch handed back n
   const done = await w.run(startArgs()), said = String(done.reply).split('\n');
   assert.deepEqual([done.status, stages(), said.length, said[0]], ['done', ['ready', 'ready', 'ready'], 3, BARE], String(done.reason ?? done.reply));
   assert.equal('\n' + said[2], lostSubagents(['用例重组 1 个', '脚本编写 1 个', '审核 1 个', '失败分析 1 个'], [1, 0, 2]));
-  assert.equal((await w.run(startArgs())).reply, BARE + '\n合成回复', 'a launch counts its own subagents, and this one sent none');
+  assert.equal(ownReply(await w.run(startArgs())), BARE + '\n合成回复', 'a launch counts its own subagents, and this one sent none');
 
   // The first writer leaves a plan and brings no answer, and the checks refuse that plan as they do the one of the second in every round.
   const nothing = await makeWorld({ cases: 1, writerResult: (_label, start) => (start === 1 ? null : { outcome: 'written', reason: '' }), gate: (tool) => (tool === 'check-plan.ts' ? { code: 65, stdout: '{"ok":false}', stderr: '' } : undefined) }), ended = await nothing.run(startArgs());
@@ -3603,7 +3610,7 @@ test('a pack that is published while a plan runs again as it is changes nothing 
 });
 
 // On 2026-12-27 a user began a compile of a mind map with the numbers of two requirements in its title and named no specification. 3.52.0 bound none and did not look for one.
-const SEARCHED = 'specification-search-result@1', ANOTHER = '要用别的规格书，请写出它在手册库里的路径，换一个新的工作目录编译。';
+const SEARCHED = 'specification-search-result@1', ANOTHER = '要用别的规格书，请写出它在手册库里的路径，重新编译。';
 /** What the search tool answers and leaves in the work folder, as the real one does: `task` where somebody has to look at titles. */
 const searched = (more: Record<string, unknown> = {}, task?: string): Out => {
   const search = { done: task === undefined, numbers: [], listed: 1090, found: [] as Array<{ path: string; numbers: string[] }>, ...more } as { numbers: Array<{ number: string }>; found: Array<{ path: string; numbers: string[] }> }, spec = search.found.map(({ path }) => ({ file: externalOf(path) }));
@@ -3670,18 +3677,112 @@ test('what a search for specifications did not come to is said as it is, in the 
   assert.ok(named.commands.every((command) => toolOf(command) !== 'find-specifications.ts'));
 });
 
-test('a specification that the user names when the compile has its runs already is not taken, and he is told so when the launch begins and at the top of the reply; one that names the same again hears nothing', async () => {
-  const LATE = '这次启动点名的规格书没有带：编译创建以后不能换。要用它，请换一个新的工作目录编译。', named = (file: string, path: string) => { writeFileSync(file, JSON.stringify([{ file: path }])); return file; };
-  for (const [first, then, late, unbound] of [
-    ['searched', SECOND.path, true, false], ['searched', FIRST.path, false, false], ['none', SECOND.path, true, true], [SECOND.path, FIRST.path, true, false], [SECOND.path, SECOND.path, false, false],
-  ] as Array<[string, string, boolean, boolean]>) {
-    const w = await makeWorld({ cases: 1, intercept: (tool) => (tool === 'find-specifications.ts' ? searched({ numbers: [NUMBERS[0]], found: [FIRST] }) : undefined) });
-    const begun = await w.run(startArgs({ spec: first === 'searched' ? undefined : first === 'none' ? 'none' : named('spec.json', externalOf(first)) }));
-    assert.ok(!String(begun.reply).includes(LATE), first);
-    const mark = w.logs.length, reply = String((await w.run(startArgs({ spec: named('later.json', 'manual:file:' + then) }))).reply).split('\n'), top = [...(unbound ? [BARE] : []), ...(late ? [LATE] : [])];
-    assert.deepEqual([reply.slice(0, top.length), reply.filter((line) => line === LATE).length, w.logs.slice(mark).filter((line) => line.includes(LATE.slice(0, -1))).length], [top, late ? 1 : 0, late ? 1 : 0], first + ' ' + then);
+// A user names a mind map by its title. Its number stood only in the directory of the platform, which is longer than what a model reads, and the main session had to ask him for it.
+test('of a mind map only the title is known: the one that a program finds under it is compiled and named, and where that is not one the launch ends with those that there are', async () => {
+  const TITLE = '合成网关的 "回环" 用例', map = (n: number, title = TITLE) => ({ subject: `agile:mindmap:90000${n}`, title, folders: ['合成 10.6', '回环'] });
+  const look = async (found: Record<string, unknown>) => {
+    const w = await makeWorld({ cases: 1, intercept: (tool) => (tool === 'find-mind-map.ts' ? { code: 0, output: JSON.stringify({ schema: 'mind-map-search@1', title: TITLE, offered: [], count: 0, ...found }) } : undefined) });
+    return { w, result: await w.run(startArgs({ subject: undefined, title: TITLE })) };
+  };
+  const one = await look({ found: map(1), count: 1 });
+  assert.equal(one.result.status, 'done', String(one.result.reason));
+  assert.deepEqual([Buffer.from(word(one.w.commands[0]!, '--title'), 'base64').toString('utf8'), word(openOf(one.w), '--subject')], [TITLE, 'agile:mindmap:900001']);
+  assert.match(String(one.result.reply), /900001/);
+  assertMatchesWorkflowCommands(one.w.commands);
+  const several = await look({ offered: [map(1), map(2)], count: 2 });
+  assert.deepEqual([several.result.status, (several.result.options as Array<{ subject: string }>).map(({ subject }) => subject), several.w.commands.length], ['needs_decision', ['agile:mindmap:900001', 'agile:mindmap:900002'], 1]);
+  // One with a title like it is named, and nobody is asked to take it.
+  const similar = await look({ offered: [map(3, TITLE + '（重构）')], count: 1, alike: true });
+  assert.deepEqual([similar.result.status, similar.w.commands.some((command) => toolOf(command) === 'open-compile.ts')], ['stopped', false]);
+  assert.match(String(similar.result.reason), /900003/);
+});
+
+// On 2026-12-27 a user stopped a compile because it had no specification, and started it again in the same folder with one. It went on without for 26 minutes, and he had to take another folder.
+/** A folder with a compile of two cases that has written both and stopped before its workbook, until `on`. */
+const halfWay = async (options: Parameters<typeof makeWorld>[0] = {}, first: Record<string, unknown> = {}, prepare = (): void => {}) => {
+  let silent = true;
+  const { intercept, ...rest } = options, w = await makeWorld({ cases: 2, ...rest, intercept: (tool, argv, ...more) => (silent && tool === 'open-merge.ts' ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成' } : intercept?.(tool, argv, ...more)) });
+  prepare();
+  assert.equal((await w.run(startArgs(first))).status, 'stopped');
+  return { w, on: () => { silent = false; } };
+};
+const openedIn = (w: World): number => ranTool(w.commands, 'open-compile.ts'), setAsideIn = (): string[] => readdirSync('.').filter((name) => name.startsWith('previous-compile-')).sort();
+
+test('a user who wants to begin anew, or names other specifications than the compile of the folder has, gets a new compile in the same folder', async () => {
+  const names = (): void => { for (const [name, path] of [['first.json', FIRST.path], ['other.json', SECOND.path]] as const) writeFileSync(name, JSON.stringify([{ file: externalOf(path) }])); };
+  for (const [first, then, bound] of [[{}, { previous: 'anew' }, undefined], [{}, { spec: 'other.json' }, SECOND.path], [{ spec: 'first.json' }, { spec: 'none' }, undefined]] as Array<[Record<string, unknown>, Record<string, unknown>, string | undefined]>) {
+    const { w, on } = await halfWay({}, first, names);
+    on();
+    const done = await w.run(startArgs({ ...first, ...then }));
+    assert.deepEqual([done.status, openedIn(w), setAsideIn(), readJson('open-compile.json').spec], ['done', 2, ['previous-compile-1'], bound === undefined ? undefined : [externalOf(bound)]], JSON.stringify(then) + ' ' + String(done.reason ?? ''));
     assertMatchesWorkflowCommands(w.commands);
   }
+});
+
+test('the arguments that began a compile anew do not put it away when they come back after a stop, and one who wants that once more gets it', async () => {
+  const { w, on } = await halfWay(), args = startArgs({ previous: 'anew' });
+  assert.deepEqual([(await w.run(args)).status, setAsideIn()], ['stopped', ['previous-compile-1']]);
+  const again = await w.run(args), wanted = /previous "(anew run_\w+)"/.exec(String(again.detail))?.[1];
+  assert.deepEqual([again.status, again.kind, setAsideIn(), wanted], ['stopped', 'arguments', ['previous-compile-1'], 'anew ' + readJson('open-compile.json').plan_run], 'what was written stays');
+  assert.deepEqual([(await w.run(startArgs({ previous: wanted }))).status, setAsideIn()], ['stopped', ['previous-compile-1', 'previous-compile-2']]);
+  on();
+  // These were about the compile that is put away.
+  assert.deepEqual([(await w.run(startArgs({ previous: wanted }))).status, openedIn(w), setAsideIn().length], ['done', 3, 2]);
+});
+
+test('what a set-aside that was cut has left is put away before anything is opened, and that compile is whole again in one place', async () => {
+  // Until 3.53.0 the open record and the state went first and the rounds last: the returns that stayed were taken for the first test execution of the new compile.
+  const old = await makeWorld({ cases: 1 });
+  assert.equal((await old.run(startArgs())).status, 'done');
+  for (const name of readdirSync('.')) if (!['scope.md', 'returns-1', 'plans-1'].includes(name)) await rm(name, { recursive: true });
+  const ran = old.deviceRuns.n, after = await old.run(startArgs());
+  assert.deepEqual([after.status, old.deviceRuns.n - ran, existsSync(join('previous-compile-1', 'returns-1'))], ['done', 1, true], String(after.reason ?? ''));
+
+  const kept = 'previous-compiles.json', { w, on } = await halfWay();
+  on();
+  const all = readdirSync('.');
+  assert.equal((await w.run(startArgs({ previous: 'anew' }))).status, 'done');
+  const register = readJson(kept), names = register.compiles[0].names as string[];
+  for (const from of [1, Math.floor(names.length / 2), names.length - 1]) {
+    for (const name of readdirSync('.')) if (!all.includes(name) && name !== 'previous-compile-1') await rm(name, { recursive: true });
+    for (const name of names) await rm(name, { recursive: true, force: true });
+    for (const name of names.slice(from)) if (existsSync(join('previous-compile-1', name))) renameSync(join('previous-compile-1', name), name);
+    writeFileSync(kept, JSON.stringify({ ...register, compiles: [{ ...register.compiles[0], moved: false }] }));
+    const done = await w.run(startArgs());
+    assert.deepEqual([done.status, setAsideIn(), names.filter((name) => !existsSync(join('previous-compile-1', name)))], ['done', ['previous-compile-1'], []], from + ' ' + String(done.reason ?? ''));
+  }
+});
+
+test('a workbook of the compile before that is still on the devices is waited for before the next one is handed in, and an environment that it takes meanwhile costs none of the tries', async () => {
+  let left = 2, refusals = 8;
+  const at: string[] = [], { w, on } = await halfWay({ previousJobs: () => ({ active: left > 0 ? left-- : 0 }), noJob: () => (refusals-- > 0 ? (left = 1, { fact: '合成：测试环境正被另一份测试执行占用' }) : undefined),
+    intercept: (tool, argv) => { const what = tool === 'open-merge.ts' ? 'merge' : argv[0] === 'previous-jobs' ? 'asked' : argv[0] === 'collect' ? 'collected' : undefined; if (what) at.push(what); return undefined; } });
+  on();
+  const done = await w.run(startArgs({ previous: 'anew' }));
+  assert.equal(done.status, 'done', String(done.reason ?? ''));
+  assert.deepEqual([at[0], at.indexOf('asked') < at.lastIndexOf('merge')], ['collected', true], 'only the hand-in waits: ' + at.join(' '));
+});
+
+test('a launch that has lost the folder to another ends at its next command, and writes nothing into the folder any more', async () => {
+  let taken = false;
+  const w: World = await makeWorld({ cases: 2, intercept: async (tool, argv) => {
+    // The user says "begin anew" in another window while a writer of this launch is at work.
+    if (!taken && tool === 'pipeline.ts' && argv[0] === 'next' && argv.includes('--finished')) { taken = true; writeFileSync(LAUNCH_FILE, JSON.stringify({ schema: 'compile-launch@1', launch: 'another' })); cpSync('pipeline.json', 'before.json'); }
+    return undefined;
+  } });
+  const ended = await w.run(startArgs());
+  assert.deepEqual([ended.status, ended.kind, readFileSync('pipeline.json', 'utf8') === readFileSync('before.json', 'utf8')], ['stopped', 'taken_over', true], String(ended.detail ?? ended.reason));
+});
+
+test('what the devices brought for another compile of the folder is not taken for a test execution of this one', async () => {
+  const { w, on } = await halfWay();
+  // The launch before was waiting for the devices when the user began anew, and its command ended after that.
+  assert.equal((await w.run(startArgs({ previous: 'anew' }))).status, 'stopped');
+  on();
+  mkdirSync('returns-1');
+  writeFileSync(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', format: RETURNS_FORMAT, run: 'run_01mergeofthecompilebefore', jobs: [{ job: 'aaaa', plan_run: 'run_01planofthecompilebefore00', ended: 'done', outcome: 'effective', missing_facts: [], rows: [0, 1].map((n) => ({ item: autoidOf(n), verdict: 'pass' })) }] }));
+  const done = await w.run(startArgs());
+  assert.deepEqual([done.status, w.deviceRuns.n], ['done', 1], String(done.reason ?? ''));
 });
 
 // Until 3.53.0 the last line on the screen gave the counts of the last part behind the reply for the whole, and a stop by the user those of the part that was at work.
@@ -3704,7 +3805,7 @@ test('of a compile that an earlier version cut into parts the numbers of one par
   assert.ok(stopped.startsWith('已按您的要求停下编译') && !/共 \d+ 条用例/.test(stopped), stopped);
   silent = false;
   const done = await w.run(startArgs());
-  assert.deepEqual([done.status, done.reply, w.logs.at(-1)], ['done', BARE + '\n合成：全部五条的答复', '交付已完成'], String(done.reason ?? ''));
+  assert.deepEqual([done.status, ownReply(done), w.logs.at(-1)], ['done', BARE + '\n合成：全部五条的答复', '交付已完成'], String(done.reason ?? ''));
 });
 
 test('a specification that was found and that the Hub cannot give when the compile is opened is left out, and the compile is opened without it', async () => {

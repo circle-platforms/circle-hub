@@ -590,7 +590,7 @@ export function diffPlanSnapshots(prev: PriorPlanSnapshot, curr: PriorPlanSnapsh
 
 /** hidden: more than one command reads as this line, because the gateway hides the paths they differ in. */
 type MatchKind = 'exact' | 'redraw' | 'hidden' | 'ambiguous';
-interface SessionLineCandidate { lineIndex: number; kind: MatchKind }
+interface SessionLineCandidate { lineIndex: number; kind: MatchKind; echoEnd?: number }
 const normWs = (text: string): string => text.replace(/\s+/g, ' ').trim();
 const unquoteSimpleTokens = (text: string): string => normWs(text).replace(/"([^"\s]+)"/g, '$1');
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -674,6 +674,23 @@ const endsAs = (command: string, tail: string): boolean => {
 
 /** The first line of a text of which parts further down were left out. The text itself begins behind it, and has its beginning unless a line says otherwise. */
 const PARTS_LEFT_OUT = /^\(\d+ characters are left out below, each place says how many\)/;
+// A wrapped echo can repeat characters at the edge. Consume only complete matching
+// continuations and retain the file row after the echo as the start of the reply.
+function wrappedEchoEnd(lines: readonly string[], at: number, head: string, command: string): number | undefined {
+  if (!head || !command.startsWith(head) || head === command) return undefined;
+  let offset = head.length;
+  for (let n = at + 1; n < lines.length; n++) {
+    if (showsPrompt(lines[n]!)) return undefined;
+    const part = lines[n]!.replace(ANSI_ESCAPE, '').replace(CTRL_CHARS, '');
+    if (!part) return undefined;
+    const start = command.lastIndexOf(part, offset);
+    if (start < 0 || start + part.length <= offset) return undefined;
+    offset = start + part.length;
+    if (offset === command.length) return n;
+  }
+  return undefined;
+}
+
 function findCommandCandidatesInSession(rawLines: readonly string[], command: string, competingCommands: readonly string[] = []): SessionLineCandidate[] {
   const cmdNorm = normWs(command);
   if (!cmdNorm) return [];
@@ -703,6 +720,18 @@ function findCommandCandidatesInSession(rawLines: readonly string[], command: st
     if (normWs(info.body) === cmdNorm || normWs(info.cleaned) === cmdNorm || unquoteSimpleTokens(info.body) === cmdUnq || unquoteSimpleTokens(info.cleaned) === cmdUnq) {
       candidates.push({ lineIndex: i, kind: 'exact' }); continue;
     }
+    if (info.promptMatched || i === opening) {
+      const head = normWs(info.body), end = wrappedEchoEnd(rawLines, i, head, info.body.includes(HIDDEN_PATH) ? hidden : cmdNorm);
+      if (end !== undefined && !peers.includes(head)) {
+        candidates.push({ lineIndex: i, kind: 'redraw', echoEnd: end });
+        continue;
+      }
+      // The shell also redraws the edge in place with backspaces.
+      if (rawLines[i]!.includes('\b') && normWs(sanitizeTerminalExcerptLine(rawLines[i]!).replace(LEADING_PROMPT, '')) === cmdNorm) {
+        candidates.push({ lineIndex: i, kind: 'redraw' });
+        continue;
+      }
+    }
     const tailWords = info.redrawTail.split(/\s+/).filter((w) => w.length >= 2);
     const tailOk = !info.redrawTail || !tailWords.length || (tailWords.length > 1 ? tailWords.slice(1) : tailWords).every((w) => cmdNorm.includes(w));
     if (info.isRedraw && info.promptMatched && info.redrawHead.length >= 16 && cmdNorm.startsWith(info.redrawHead) && tailOk) {
@@ -728,13 +757,13 @@ const NO_HOST = /^[\w.-]*(?:\.\.|\.[#>])/;
  * What a command was answered: its echo and the lines up to the next prompt, which is drawn over where the next command scrolled sideways. Where no prompt is shown from the command on, nothing says where its reply
  * ends, and eighteen lines are taken. alone: the file holds this step alone, and no prompt stands behind it.
  */
-function extractExcerptAt(rawLines: readonly string[], matchIndex: number, withEcho = true, alone = false): { excerpt: string; silent: boolean; rows: [number, number] } {
+function extractExcerptAt(rawLines: readonly string[], matchIndex: number, withEcho = true, alone = false, echoEnd = matchIndex): { excerpt: string; silent: boolean; rows: [number, number] } {
   const isPrompt = (at: number): boolean => { const line = cleanLineForMatch(rawLines[at]!); return LEADING_PROMPT.test(line) && !NO_HOST.test(line) || scrolledTail(rawLines[at]!) !== null; };
-  let next = matchIndex + 1;
+  let next = echoEnd + 1;
   while (next < rawLines.length && !isPrompt(next)) next++;
   const prompts = next < rawLines.length || isPrompt(matchIndex), end = prompts ? next : Math.min(rawLines.length, matchIndex + 18);
-  const reply = rawLines.slice(matchIndex + 1, end).map(sanitizeTerminalExcerptLine).join('\n').trimEnd().replace(/^\n+/, ''), open = prompts && end === rawLines.length;
-  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), open && !alone ? OPEN_END : ''].filter(Boolean).join('\n'), silent: prompts && (!open || alone) && !reply.trim(), rows: [matchIndex + 1, end] };
+  const reply = rawLines.slice(echoEnd + 1, end).map(sanitizeTerminalExcerptLine).join('\n').trimEnd().replace(/^\n+/, ''), open = prompts && end === rawLines.length;
+  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), open && !alone ? OPEN_END : ''].filter(Boolean).join('\n'), silent: prompts && (!open || alone) && !reply.trim(), rows: [echoEnd + 1, end] };
 }
 
 export function findCommandInSession(sessionText: string, command: string, options?: { occurrence?: number; minLine?: number; competingCommands?: readonly string[] }): { found: boolean; ambiguous?: boolean; lineIndex?: number; excerpt?: string } {
@@ -744,7 +773,7 @@ export function findCommandInSession(sessionText: string, command: string, optio
   const cands = findCommandCandidatesInSession(rawLines, cmdTrim, options?.competingCommands).filter((c) => c.lineIndex >= minLine);
   if (occ >= cands.length) return { found: false };
   const chosen = cands[occ]!;
-  return chosen.kind === 'ambiguous' || chosen.kind === 'hidden' ? { found: false, ambiguous: true, lineIndex: chosen.lineIndex } : { found: true, lineIndex: chosen.lineIndex, excerpt: extractExcerptAt(rawLines, chosen.lineIndex).excerpt };
+  return chosen.kind === 'ambiguous' || chosen.kind === 'hidden' ? { found: false, ambiguous: true, lineIndex: chosen.lineIndex } : { found: true, lineIndex: chosen.lineIndex, excerpt: extractExcerptAt(rawLines, chosen.lineIndex, true, false, chosen.echoEnd).excerpt };
 }
 
 /** So long is a command whose echo surely stands on one line, behind a prompt of thirty characters in a terminal of eighty. */
@@ -1072,7 +1101,8 @@ export function extractCaseDeviceEvidence(params: {
    * The sessions that bear the name of the device which an object of the plan is. The two devices of a pair are sent many of the same commands, and by these alone the steps of both were looked for in the session of one of them (2026-12-26). None where the log does not say which device that is,
    * or has the steps of the object on two, and where no session is named so.
    */
-  const sessionsOf = (object = ''): string[] => { const [device, ...others] = new Set([...sent].flatMap(([at, one]) => (steps[at]!.object === object ? [one.device] : []))); return device === undefined || others.length ? [] : sessionNames.filter((name) => new RegExp(`(?<![A-Za-z0-9.])${escapeRegExp(device)}(?![A-Za-z0-9]|\\.\\d)`, 'i').test(name)); };
+  const deviceOf = (object = ''): string | undefined => { const [device, ...others] = new Set([...sent].flatMap(([at, one]) => (steps[at]!.object === object ? [one.device] : []))); return others.length ? undefined : device; };
+  const sessionsOf = (object = ''): string[] => { const device = deviceOf(object); return device === undefined ? [] : sessionNames.filter((name) => new RegExp(`(?<![A-Za-z0-9.])${escapeRegExp(device)}(?![A-Za-z0-9]|\\.\\d)`, 'i').test(name)); };
   for (const [at, row] of planRows.entries()) {
     // Nothing is looked for where the plan leaves no reply to read: a wait, the line that widens the terminal, a part of a file.
     if (!row.commandText || row.commandText === HOST_WIDTH_LINE || row.sends?.part) continue;
@@ -1152,7 +1182,20 @@ export function extractCaseDeviceEvidence(params: {
       const names = (t.host ? [t.host] : [t.methodName, t.objectName]).map(plainName).filter(Boolean);
       return sessionNames.filter((name) => names.includes(plainName(name.replace(/\.[^.]+$/, ''))));
     }), owned = new Set(ownSessions.flat());
-    const sessionsFor = locateTargets.map((t) => { const theirs = sessionsOf(t.objectName); return hostOf(t) || ownSessions[t.slotIdx]!.length > 0 ? ownSessions[t.slotIdx]! : theirs.length ? theirs : sessionNames.filter((name) => t.preferredSession === name || !(t.objectName || t.methodName) || !owned.has(name)); });
+    const loggedDevices = new Set([...logText.matchAll(/(\S+) - sends command in \w+\s*:/g)].map(hit => hit[1]!));
+    const sessionsFor = locateTargets.map((t) => {
+      const own = ownSessions[t.slotIdx]!;
+      if (hostOf(t) || own.length) return own;
+      const theirs = sessionsOf(t.objectName);
+      if (theirs.length) return theirs;
+      // An identical echo from a peer cannot establish what the device named in the log accepted.
+      const device = deviceOf(t.objectName);
+      return sessionNames.filter((name) => {
+        const address = /(?:^|[^0-9.])((?:\d{1,3}\.){3}\d{1,3})(?!\d|\.\d)/.exec(name)?.[1];
+        if (device && address && device !== address && loggedDevices.has(address)) return false;
+        return t.preferredSession === name || !(t.objectName || t.methodName) || !owned.has(name);
+      });
+    });
     const competing = new Map(sessionNames.map((name) => [name, locateTargets.filter((t) => sessionsFor[t.slotIdx]!.includes(name)).map((t) => t.commandText)]));
     const candidatesPerTargetSession = locateTargets.map((t) => new Map(sessionsFor[t.slotIdx]!.map((s) => [s, findCommandCandidatesInSession(sessionRawLines.get(s)!, t.commandText, competing.get(s)!)])));
     const learnedObjectSession = new Map<string, string>(), byObjKey = new Map<string, Map<string, number>>();
@@ -1169,15 +1212,32 @@ export function extractCaseDeviceEvidence(params: {
       if (ranked.length === 1 || (ranked.length > 1 && ranked[0][1] > ranked[1][1])) learnedObjectSession.set(objKey, ranked[0][0]);
     }
 
-    // A command that is sent more than once stands in as many of these files, and its steps take them in the order of the rows.
-    const alike = new Map<string, LocateTarget[]>(), dealt = new Map<number, string>();
+    // A numbered file belongs to one step only. Resolve literal echoes before masking can
+    // make two commands look alike. For repeated commands, pair equal groups in row order.
+    const dealt = new Map<number, string>(), used = new Set<string>(), numbered = new Map<LocateTarget, string[]>();
     for (const t of planned) {
-      const hits = sessionsFor[t.slotIdx]!.filter((name) => candidatesPerTargetSession[t.slotIdx]!.get(name)?.length), key = JSON.stringify(hits);
-      if (hits.length > 1 && hits.every((name) => rowOf(name) !== undefined)) alike.set(key, [...(alike.get(key) ?? []), t]);
+      const hits = sessionsFor[t.slotIdx]!.filter(name => candidatesPerTargetSession[t.slotIdx]!.get(name)?.length);
+      if (hits.length && hits.every(name => rowOf(name) !== undefined)) numbered.set(t, hits.sort((a, b) => rowOf(a)! - rowOf(b)!));
     }
-    for (const [key, steps] of alike) {
-      const hits = (JSON.parse(key) as string[]).sort((a, b) => rowOf(a)! - rowOf(b)!);
-      if (hits.length === steps.length) for (const [at, t] of steps.entries()) dealt.set(t.slotIdx, hits[at]!);
+    for (const literal of [true, false]) {
+      const groups = new Map<string, LocateTarget[]>(), owners = new Map<string, number>();
+      for (const [t, hits] of numbered) {
+        if (dealt.has(t.slotIdx)) continue;
+        const available = hits.filter(name => !used.has(name) && (!literal || candidatesPerTargetSession[t.slotIdx]!.get(name)!.some(hit =>
+          normWs(inspectSessionLine(sessionRawLines.get(name)![hit.lineIndex]!).body) === normWs(t.commandText))));
+        if (!available.length) continue;
+        for (const name of available) owners.set(name, (owners.get(name) ?? 0) + 1);
+        const key = JSON.stringify(available);
+        groups.set(key, [...(groups.get(key) ?? []), t]);
+      }
+      for (const [key, targets] of groups) {
+        const files = JSON.parse(key) as string[];
+        if (files.length !== targets.length || files.some(name => owners.get(name) !== targets.length)) continue;
+        for (const [i, name] of files.entries()) {
+          dealt.set(targets[i]!.slotIdx, name);
+          used.add(name);
+        }
+      }
     }
 
     /**
@@ -1227,8 +1287,8 @@ export function extractCaseDeviceEvidence(params: {
     for (const t of locateTargets) {
       const cMap = candidatesPerTargetSession[t.slotIdx], names = sessionsFor[t.slotIdx]!;
       let chosenSession: string | undefined, ambiguous = false;
-      if (t.preferredSession && sessionNames.includes(t.preferredSession)) chosenSession = t.preferredSession;
-      else if (dealt.has(t.slotIdx)) chosenSession = dealt.get(t.slotIdx);
+      if (numbered.has(t)) { chosenSession = dealt.get(t.slotIdx); ambiguous = !chosenSession; }
+      else if (t.preferredSession && sessionNames.includes(t.preferredSession)) chosenSession = t.preferredSession;
       else {
         const learned = learnedObjectSession.get(callName({ object: t.objectName, method: t.methodName, host: t.host }));
         const sessionsWithHits = names.filter((s) => (cMap.get(s)?.length ?? 0) > 0), affinity = inferSessionCandidates(t.objectName, t.methodName, undefined, names);
@@ -1250,7 +1310,7 @@ export function extractCaseDeviceEvidence(params: {
       const rawLines = sessionRawLines.get(sName)!, session = params.sessionTexts.get(sName)!, isTruncatedLen = sessionCut(session.text, undefined, sName), place = { sessionName: sName, sessionChars: session.text.length };
       // Of a command that was read again the session has every read, one behind the other: the last one is what is shown, and where the others stand is kept.
       const found = (t: LocateTarget, ...lines: number[]): void => {
-        const reads = lines.map((line) => extractExcerptAt(rawLines, line, !t.file, ofOneStep(sName))), { excerpt, silent, rows } = reads.at(-1)!;
+        const reads = lines.map((line) => extractExcerptAt(rawLines, line, !t.file, ofOneStep(sName), candidatesPerTargetSession[t.slotIdx]!.get(sName)?.find(hit => hit.lineIndex === line)?.echoEnd)), { excerpt, silent, rows } = reads.at(-1)!;
         settle(t, { found: true, ...place, excerpt, ...(silent ? { silent } : {}), rows, ...(t.again ? { again: { ...readsOf(t.again), rows: reads.map((one) => one.rows) } } : {}) });
       };
       const sends = (t: LocateTarget): number => t.again?.sends ?? 1;
@@ -1300,12 +1360,33 @@ export function extractCaseDeviceEvidence(params: {
       // What the plan had sent before a step that is seen in the part that came back was sent. As far as the last command of it that is nowhere there, all stands before that part. What a call types that is no command line is not known here, so that nothing of it is seen says nothing,
       // and neither does it of a step behind the last one that is seen: it may not have been sent.
       const own = sTargets.filter((t) => t.label), seen = (t: LocateTarget): boolean => known.has(t) ? known.get(t)?.length !== 0 : (candidatesPerTargetSession[t.slotIdx]!.get(sName)?.length ?? 0) > 0, there = own.findIndex((t) => resolvedExcerpts[t.slotIdx]!.found);
-      const end = there >= 0 ? there : own.findLastIndex(seen), before = own.slice(0, end < 0 ? undefined : end), lost = before.findLastIndex((t) => typed(t) && !seen(t) && (known.has(t) || asSent(t.commandText).length <= ONE_LINE && !ANSWER.test(t.commandText.trim()))), notSeen = (t: LocateTarget, missingNotice: string): void => settle(t, { found: false, ...place, missingNotice });
+      const end = there >= 0 ? there : own.findLastIndex(seen), before = own.slice(0, end < 0 ? undefined : end);
+      // An echo already assigned after the first retained step says nothing about an earlier occurrence.
+      const allocated = new Set(own.slice(there).flatMap(t => {
+        const placed = resolvedExcerpts[t.slotIdx];
+        return placed?.rows ? (placed.again?.rows ?? [placed.rows]).map(([from]) => from - 1) : [];
+      }));
+      const lost = before.findLastIndex(t => {
+        if (!typed(t) || ANSWER.test(t.commandText.trim())) return false;
+        const hits = candidatesPerTargetSession[t.slotIdx]!.get(sName) ?? [];
+        if (there >= 0 && hits.length && hits.every(hit => allocated.has(hit.lineIndex))) return true;
+        return !seen(t) && (known.has(t) || asSent(t.commandText).length <= ONE_LINE);
+      });
+      const notSeen = (t: LocateTarget, missingNotice: string): void => settle(t, { found: false, ...place, missingNotice });
       for (const [at, t] of own.slice(0, there < 0 ? undefined : there).entries()) if (at <= lost) notSeen(t, MISSING_STEP_TRUNCATION_MSG); else if (!seen(t)) notSeen(t, MISSING_STEP_NOT_FOUND_MSG);
       for (const t of before) away.add(t);
       // The part begins with the end of a reply, and whose that is is known where the next command of the plan stands at its first prompt, went through the same call and was sent this once: between other calls the executor sends commands of its own, and before a command that it reads again
       // can stand an earlier read of it.
       const rest = own[lost], next = own[lost + 1];
+      // Only the last command of a multipart file has a reply of interest, but its first
+      // command still delimits the preceding output, even when the file itself succeeded.
+      const following = rest && planRows[rest.at! + 1];
+      if (rest && following?.sends?.part && following.commandText && following.object === rest.objectName &&
+          following.method === rest.methodName && !rest.host && !following.host && rest.undo === false) {
+        const at = rawLines.findIndex(showsPrompt);
+        if (at >= 0 && hidePaths(following.commandText) === hidePaths(inspectSessionLine(rawLines[at]!).body))
+          resolvedExcerpts[rest.slotIdx]!.ending = true;
+      }
       const first = next && resolvedExcerpts[next.slotIdx]!;
       if (rest && next && lost + 1 === there && (first!.again?.rows?.[0] ?? first!.rows!)[0] - 1 === rawLines.findIndex((line) => showsPrompt(line) || scrolledTail(line) !== null) && whole(next) && !rest.host && !next.host && callName({ object: rest.objectName, method: rest.methodName }) === callName({ object: next.objectName, method: next.methodName })
         && rest.undo === next.undo && planRows.slice(rest.at! + 1, next.at).every((row) => !row.commandText)) resolvedExcerpts[rest.slotIdx]!.ending = true;

@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "command-tools",
-  "version": "1.8.4",
+  "version": "1.8.5",
   "kind": "skill",
   "title": "命令工具",
   "description": "按锁定命令树解答命令写法、检查语法与参数取值并推出撤销命令（含引用过滤与未命中如实披露），并供上层工作流内嵌命令检查模块；只读查证，不写命令",
@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/cmd-lookup.ts",
-      "sha256": "75bb1f69dfae9e442283fabc2760890f51c372d311d56c20877eea7357eb6578",
-      "size": 79273
+      "sha256": "01d8322e4fb4d187d36705046553ff28b05dd76a1c7e93d180927b6f5709122c",
+      "size": 80374
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -73,13 +73,13 @@
     },
     {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "26b1e1bd351d4373284cc9521980245ec1aa13fc8ab31e06c793325665e3b9f6",
-      "size": 103567
+      "sha256": "01555144de57d4194918f81040b6a12ebbae1579991da84b6e628ec04f93ce61",
+      "size": 103848
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",
-      "sha256": "34b11be46b60823cd74de33b2f746e4714bca7eec8c88474a74cdd27e32a9381",
-      "size": 18528
+      "sha256": "51ff3da53cc58aad91a8ff2026ccb7b65f1a583a9334f32f0261761d3c4ac76a",
+      "size": 18628
     },
     {
       "path": "skill.json",

@@ -6,15 +6,8 @@ import { join } from 'node:path';
 import { after, before, describe, test, type TestContext } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { sha256Hex } from '../records/api.ts';
-import {
-  DEFAULT_PACK_LIMITS,
-  createPackRegistry,
-  signPack,
-  temporaryDirectory,
-  workflowPack,
-  writePack,
-  type PackRegistry,
-} from '../runs/api.ts';
+import { DEFAULT_PACK_LIMITS, createPackRegistry, type PackRegistry } from '../runs/api.ts';
+import { signPack, temporaryDirectory, workflowPack, writePack } from '../runs/packs/testing/builder.ts';
 import { openTestRecords, type TestRecordsKit } from '../testing/records.ts';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
 import type { ServerDeps } from './api.ts';

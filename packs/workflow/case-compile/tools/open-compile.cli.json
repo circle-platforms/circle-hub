@@ -181,6 +181,14 @@
       "type": "text"
     },
     {
+      "name": "begun-anew",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
       "name": "judge",
       "required": false,
       "kind": "string",
@@ -300,6 +308,11 @@
         },
         {
           "name": "searched",
+          "placeholder": "yes",
+          "optional": true
+        },
+        {
+          "name": "begun-anew",
           "placeholder": "yes",
           "optional": true
         },

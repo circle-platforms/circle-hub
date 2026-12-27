@@ -10,7 +10,7 @@ import { after, before, test } from 'node:test';
 import { TreeRootBody } from '../../../contracts/src/knowledge.ts';
 import { startBuildSiteStub, type StubServer } from '../../connectors/testing/api.ts';
 import { osIsolationAvailable } from '../../rules/api.ts';
-import { writePack } from '../../runs/api.ts';
+import { writePack } from '../../runs/packs/testing/builder.ts';
 import { installHtmlFixture, installXmlFixture } from '../../testing/skills.ts';
 import { startPostgres, type TemporaryPostgres } from '../../testing/postgres.ts';
 import { openTestRecords } from '../../testing/records.ts';

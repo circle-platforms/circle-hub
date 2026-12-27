@@ -112,6 +112,10 @@ export interface Options {
   refuse?: (attempt: number, handIn: { cases: string[]; stage: 'plan' | 'merge'; plans: Record<string, string> }) => { kind: 'plan' | 'merge'; cases: Array<{ item: string; requirement: string; words: string; english?: string }> } | undefined;
   /** Of the cases of one hand-in to the Hub (the plans of a merge, then its workbook), those the Hub gives no judgement of. Kept as tools/open-merge.ts keeps it: asked once more, then in unjudged.json. */
   unjudged?: (handIn: { cases: string[]; stage: 'plan' | 'merge'; n: number }) => string[] | undefined;
+  /** The jobs of the compiles set aside, as the Hub has them now. */
+  previousJobs?: () => { active?: number; lost?: number };
+  /** The runs of these that the Hub does not let go. */
+  previousLeft?: () => Array<{ run: string; reason: string }>;
   /** What the Hub answers when a launch asks whether the inputs of the folder's compile are the same now; by default, that nothing changed. */
   inputs?: (asked: number) => { changed?: string[]; unknown?: string[]; fails?: string } | undefined;
   /** The bookings that are over, by their runs: the Hub opens no plan run of a round under one of them, reads no device for it, and sends no workbook to the devices that was merged under it. */
@@ -292,6 +296,9 @@ export async function makeWorld(options: Options = {}) {
       const stdin = heredoc ? rest.slice(0, rest.indexOf('EOF')).map((l) => (l === '%HUB_TOKEN%' ? SECRETS[0]! : l)) : piped ? SECRETS.filter(() => first!.includes('%HUB_TOKEN%')) : [];
       const overridden = await options.intercept?.(tool, argv, tally(tool + ' ' + (tool === 'pipeline.ts' ? argv[0] : '')));
       if (overridden) return overridden;
+      // The Hub of the bench keeps no runs: what became of those of a compile that was set aside is what the test says.
+      if (tool === 'pipeline.ts' && argv[0] === 'end-previous') return { code: 0, output: JSON.stringify({ schema: 'previous-ended@1', ended: 0, left: options.previousLeft?.() ?? [] }) };
+      if (tool === 'pipeline.ts' && argv[0] === 'previous-jobs') return { code: 0, output: JSON.stringify({ schema: 'previous-jobs@1', active: 0, lost: 0, ...options.previousJobs?.() }) };
       if (tool === 'pipeline.ts' && argv[0] === 'inputs') {
         const said = options.inputs?.(tally('inputs asked')) ?? {};
         if (said.fails !== undefined) return { code: SYSEXITS.EX_UNAVAILABLE, output: said.fails };
@@ -312,7 +319,7 @@ export async function makeWorld(options: Options = {}) {
         opens++;
         const booking = at(argv, '--booking') ?? BOOKING, product = at(argv, '--product') ?? 'widget', build = at(argv, '--build') ?? 'Fixture_Build_A';
         const unread = options.unread?.();
-        await writeJson(out, record({ ...(at(argv, '--spec') ? { spec: (JSON.parse(readFileSync(at(argv, '--spec')!, 'utf8')) as Array<{ file: string }>).map((one) => one.file) } : {}), ...(at(argv, '--searched') ? { specifications_searched: true, subject: at(argv, '--subject') } : {}), builds_unread: unread, product, build, booking, plan_run: planRunOf(opens, digits), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
+        await writeJson(out, record({ ...(at(argv, '--spec') ? { spec: (JSON.parse(readFileSync(at(argv, '--spec')!, 'utf8')) as Array<{ file: string }>).map((one) => one.file) } : {}), ...(at(argv, '--searched') ? { specifications_searched: true, subject: at(argv, '--subject') } : {}), ...(at(argv, '--begun-anew') ? { begun_anew: true } : {}), ...(at(argv, '--install-run') ? { install_run: at(argv, '--install-run') } : {}), builds_unread: unread, product, build, booking, plan_run: planRunOf(opens, digits), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
         const readySignal = JSON.stringify({ schema: 'open-compile-ready@1', recompose_run: RECOMPOSE_RUN, plan_run: planRunOf(opens, digits), cases: count, batches: totalBatches, ...(unread === undefined ? {} : { notes: [hostsUnread(unread)] }) });
         return { code: 0, output: [...(options.openNotes?.() ?? []), '就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRunOf(opens, digits) + '，共 ' + count + ' 条用例。\n' + readFileSync(out, 'utf8') + '\n' + readySignal].join('\n') };
       }

@@ -123,8 +123,9 @@ test('a complete report is read as before', () => {
 
 test('device_down resolves cleanly finished items and names device and the minute, in the Hub\'s own time zone, on unfinished ones', () => {
   const down = { device: 'dut1', since: '2026-11-27T03:47:09.000Z' };
-  // The text gives the minute as the Hub's own clock shows it: the same instant read in the zone this process runs in.
-  const at = new Date(down.since), minute = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  // The Hub knows when it received the report. The remote clock cannot tell it when the outage started.
+  const received = '2026-11-26T22:17:09.000Z';
+  const at = new Date(received), minute = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
   const value = {
     ...report([
       { case_id: ITEMS[0], result: 'PASS', log: closed(ITEMS[0]) },
@@ -133,8 +134,9 @@ test('device_down resolves cleanly finished items and names device and the minut
     ]),
     device_down: down,
   };
-  const parsed = parseDeviceDown(value);
-  assert.deepEqual(parsed, down);
+  const parsed = parseDeviceDown(value, received);
+  assert.deepEqual(parsed, { device: down.device, received });
+  assert.deepEqual(parseDeviceDown({ ...value, device_down: { device: down.device, since: 'clock unavailable' } }, received), parsed);
   const stop = runStop(value, declared(), ITEMS);
   const checks = ITEMS.map(id => reportOutcome(value, declared(), id, stop, parsed).check);
   assert.equal(checks[0].resolved, true);

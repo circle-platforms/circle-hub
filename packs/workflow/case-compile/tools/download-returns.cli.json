@@ -43,6 +43,14 @@
       "multiple": false,
       "placeholder": "<returns dir>",
       "type": "path"
+    },
+    {
+      "name": "launch",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<launch>",
+      "type": "text"
     }
   ],
   "forms": [
@@ -73,6 +81,11 @@
           "name": "beside",
           "placeholder": "<returns dir>",
           "optional": true
+        },
+        {
+          "name": "launch",
+          "placeholder": "<launch>",
+          "optional": true
         }
       ]
     },
@@ -102,6 +115,11 @@
         {
           "name": "beside",
           "placeholder": "<returns dir>",
+          "optional": true
+        },
+        {
+          "name": "launch",
+          "placeholder": "<launch>",
           "optional": true
         }
       ]

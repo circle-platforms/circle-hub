@@ -144,6 +144,7 @@ export async function buildRemoteCliProbes(stagedCaseDir: string, stagedRecompos
     readCaseCompile: {
       // As compile-flow.js runs it, for people.
       'tools/device-read.ts': probe(['--people', 'yes', '--hub', origin + '/mcp', '--booking', PLAN, '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:bed-topology', '--out', join(workRoot, 'device-read.txt')], { status: 0, stdout: JSON.stringify({ read: false, why: 'Hub 答复 400', english: '"show widget name" was not read on device dev0: the Hub answered with the HTTP status 400' }) + '\n', stderr: '' }),
+      'tools/find-mind-map.ts': probe(['--hub', origin + '/mcp', '--title', Buffer.from('合成').toString('base64')], { status: 70, stdout: kindLine({ kind: 'fault', english: 'the Hub answered with the HTTP status 400' }) }).map((row) => ({ ...row, empty: { status: 78 } })),
       // This responder has no list of specifications: the tool says so and stops nothing.
       'tools/find-specifications.ts': probe(['--hub', origin + '/mcp', '--subject', 'agile:mindmap:990001']).map((row) => ({ ...row, empty: { status: 78, stdout: '' } })),
       // The writer of a plan runs this one and is told in English what was not read; the words of the Hub lie in the file beside the output.

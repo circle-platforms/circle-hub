@@ -3,7 +3,8 @@ import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {RecordsKit,Principal} from '../records/api.ts';
-import {temporaryDirectory,writePack,type PackRegistry} from '../runs/api.ts';
+import { type PackRegistry } from '../runs/api.ts';
+import { temporaryDirectory, writePack } from '../runs/packs/testing/builder.ts';
 import {createSkillParserRegistry} from '../refs/api.ts';
 
 /** The version a repository skill pack's pack.json states, so tests follow the current release instead of pinning one. */
