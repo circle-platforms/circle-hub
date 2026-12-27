@@ -8,7 +8,7 @@ import { isRecord } from './text.ts';
 import { replaceFile } from './whole-file.ts';
 
 export const PREVIOUS_FILE = 'previous-compiles.json';
-export interface PreviousBooking { run: string; /** The compile took it itself. */ acquired: boolean; inventory?: string; /** What the devices had when the compile was opened under it. */ build?: string }
+export interface PreviousBooking { run: string; /** The compile took it itself. */ acquired: boolean; /** It was released by then. */ released?: true; inventory?: string; /** What the devices had when the compile was opened under it. */ build?: string }
 export interface PreviousCompile {
   into: string; /** When it was set aside. */ at: string;
   /** What goes there, in this order. Kept before the first of it moves, so that a set-aside that was cut is finished by it. */ names: string[]; moved: boolean;
@@ -25,6 +25,9 @@ export async function previousCompiles(folder = '.'): Promise<PreviousCompile[]>
 }
 export const keepPrevious = (compiles: readonly PreviousCompile[]): Promise<void> => replaceFile(PREVIOUS_FILE, JSON.stringify({ schema: 'previous-compiles@1', compiles }, null, 2) + '\n');
 
+const TIME = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+/** When a run was opened: the first ten characters of its number are the time. NaN where they are none. */
+export const openedAt = (run: string): number => { const digits = [...run.replace(/^run_/, '').slice(0, 10).toUpperCase()].map((one) => TIME.indexOf(one)); return digits.length === 10 && !digits.includes(-1) ? digits.reduce((all, one) => all * 32 + one, 0) : NaN; };
 /** The files of a compile that name its runs, wherever its rounds and parts have them. */
 const NAMING = new Set(['open-compile.json', 'open-compile.batches.json', 'pipeline.json', 'open-merge.json', 'merge-state.json']);
 async function naming(name: string, depth = 3): Promise<string[]> {

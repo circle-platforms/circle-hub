@@ -10,7 +10,7 @@ export const FAILURE_KINDS = ['hub_silent', 'hub_failed', 'hub_denied', 'hub_ref
 export type FailureKind = (typeof FAILURE_KINDS)[number];
 /** With the kind go the facts that people are told: the key that is missing, the devices, the build, the workflow and its versions, what of the mind map the Hub does not take, or what could not be read; of a step the case (`k`, its number in the compile, or `autoid`), and where the records of the launch and the work folder have it (`was`, `now`). `english`: what the
     error says to a model, where it says that; the line that the tool prints for it is Chinese. */
-export interface Failure { kind: FailureKind; english?: string; key?: string; bed?: string; devices?: string[]; builds?: Array<{ device: string; build: string }>; build?: string; workflow?: string; version?: string; needed?: string; what?: string; k?: string; autoid?: string; was?: string; now?: string }
+export interface Failure { kind: FailureKind; english?: string; key?: string; bed?: string; devices?: string[]; builds?: Array<{ device: string; build: string }>; build?: string; workflow?: string; writing_batch?: number; version?: string; needed?: string; what?: string; k?: string; autoid?: string; was?: string; now?: string }
 export const FAILURE_SCHEMA = 'tool-failure@1';
 
 /** Gives an error its kind. */

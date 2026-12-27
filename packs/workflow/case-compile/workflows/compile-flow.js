@@ -192,11 +192,13 @@ const TOLD = {
   hub_silent: () => ['Hub 没有响应', '请检查网络和 Hub 是否在运行'],
   hub_failed: () => ['Hub 出错，没有做完这一步', '请管理员检查 Hub'],
   hub_denied: () => ['Hub 没有接受您的账户的请求', '请检查保存的 Hub 令牌和账户的权限'],
-  hub_refused: () => ['Hub 没有接受这一步的请求', null, MAINTAINER],
+  hub_refused: ({ what, build, version }) => what === 'build' && build
+    ? ['Hub 无法按' + (version ? '版本 ' + version + ' 和' : '') + '构建 ' + build + ' 编译', version ? '请检查构建的名称和版本' : '请检查构建的名称']
+    : ['Hub 没有接受这一步的请求', null, MAINTAINER],
   key_missing: () => ['还没有保存 Hub 令牌', '请输入 /secrets HUB_TOKEN 保存'],
   booking_none: () => ['您还没有预订测试环境', '请先预订一套'],
   booking_over: () => ['测试环境的预订已经到期或者释放', '请重新预订' + (environment ? '测试环境 ' + environment : '一套测试环境')],
-  booking_other: ({ bed, devices }) => ['原来的测试环境预订已经到期或者释放，' + (devices?.length ? '新的预订里没有这次编译用的设备 ' + devices.join('、') : '新的预订是另一套测试环境'), '请重新预订测试环境 ' + bed, undefined, '要换一套测试环境，请用一个新的工作目录重新编译。'],
+  booking_other: ({ bed, devices }) => ['原来的测试环境预订已经到期或者释放，' + (devices?.length ? '新的预订里没有这次编译用的设备 ' + devices.join('、') : '新的预订是另一套测试环境'), '请重新预订测试环境 ' + bed, undefined, '要换一套测试环境，请说“从头编译”。'],
   booking_no_device: ({ bed }) => ['这份预订只占着测试环境' + (bed ? ' ' + bed + ' ' : '') + '的地址，没有设备', '请换一份包含设备的预订'],
   manuals_reading: ({ minutes }) => ['Hub 还没有读完这个构建的手册和命令树，已经等了约 ' + minutes + ' 分钟', LATER],
   workflow_missing: ({ workflow }) => ['您的账户还不能使用 Hub 上的' + (WORKFLOW[workflow] ?? '') + '工作流', '请管理员分配'],
@@ -206,7 +208,9 @@ const TOLD = {
   build_unread: ({ devices }) => ['没能读到设备' + (devices?.length ? ' ' + devices.join('、') + ' ' : '') + '装的是哪个构建', '请检查设备是否在线'],
   build_other: ({ build }) => ['设备现在装的不是构建 ' + build, '请先在这套测试环境上装好这个构建'],
   install_unproven: () => ['没能确认新构建已经装好', '请管理员检查这次装构建的结果'],
-  executor_unset: ({ bed }) => ['测试环境' + (bed ? ' ' + bed + ' ' : '') + '的执行器没有准备好', '请管理员检查执行器的登记'],
+  executor_unset: ({ bed, what }) => what === 'no_executor'
+    ? [(bed ? '测试环境 ' + bed + ' ' : '') + '没有找到能使用全部预订设备的已启用执行器', '请管理员检查执行器是否已启用、登记的设备是否齐全']
+    : ['测试环境' + (bed ? ' ' + bed + ' ' : '') + '的执行器没有准备好', '请管理员检查执行器的登记'],
   executor_differs: () => ['执行器现在用的规则和登记的不一样', '请管理员检查执行器的登记'],
   specification_unreadable: ({ what }) => ['找不到您点名的规格书' + (what ? '（' + String(what).replace(/\.[A-Za-z0-9]{1,5}(?=、|$)/g, '') + '）' : '') + '，或者您的账户不能读取它', '请检查规格书的路径和权限'],
   mind_map_unreadable: () => ['找不到这份测试脑图，或者您的账户不能读取它', '请检查脑图的编号和权限'],
@@ -216,9 +220,10 @@ const TOLD = {
   source_unread: ({ what }) => ['Hub 这次没有读到' + (SOURCE[what] ?? '编译要用的资料'), LATER],
   product_none: () => ['您的账户没有可以编译的产品', '请管理员分配'],
   arguments: () => ['启动参数不对', null, ''],
+  begun_anew: () => ['工作目录里的这次编译本来就是从头编的，还没有编完', null, '再启动一次编译，会接着编；要放下它、再从头编一次，请再说一次“从头编译”。'],
   judge_other: ({ judge }) => ['启动参数里的判断方式“' + judge + '”不能用：编译不再使用 Plumb 和 Jev，自动化用例都由通用大模型审核', null, ''],
   no_scope: () => ['还没有记下这次要编译哪些用例', null, ''],
-  record_unreadable: () => ['工作目录里的编译记录读不出来', null, '请换一个新的工作目录重新编译。'],
+  record_unreadable: () => ['工作目录里的编译记录读不出来', null, '请说“从头编译”。'],
   pack_changed: () => ['编译过程中，本机的用例编译工作流更新了', null],
   taken_over: () => ['另一次启动已经接手这个工作目录里的编译，这一次到此为止', null, ''],
   previous_running: ({ minutes }) => ['上一次编译的测试执行还没有结束，已经等了 ' + minutes + ' 分钟，这一次的还不能送到测试环境', null, '再启动一次编译，会继续等。'],
@@ -278,7 +283,8 @@ function stopOf(kind, { facts = {}, detail = '', label, between = '', rebook = f
   const todo = rebook && !books ? (first ? first + (first === LATER ? '' : '，') : '请') + '重新预订测试环境' : first
   const start = end ?? (todo ? todo + (todo === LATER ? '再' : '，然后再') : '再') + '启动一次编译' + (begun ? '，会从停下的地方继续' : '') + '。'
   const next = rebook ? BOOK_ANEW : kind === 'booking_over' && environment ? BOOK_THE_SAME : NEXT[kind]
-  const stop = new Stop({ status: 'stopped', kind, reason: (begun ? '编译停下了：' : '编译没有开始：') + (begun && label && AT_STEP.has(kind) ? during(label) : '') + what + '。' + between + start + note, detail, ...(next ? { next } : {}), ...more })
+  const step = facts.writing_batch ? '准备第 ' + facts.writing_batch + ' 份用例的脚本编写时，' : begun && label ? during(label) : ''
+  const stop = new Stop({ status: 'stopped', kind, reason: (begun ? '编译停下了：' : '编译没有开始：') + (AT_STEP.has(kind) ? step : '') + what + '。' + between + start + note, detail, ...(next ? { next } : {}), ...more })
   stop.fact = what
   return stop
 }
@@ -722,22 +728,28 @@ const withoutSpecification = (result) => (unbound && typeof result.reply === 'st
  * on without one for 26 minutes, and nothing told him so. When it was last at work is known, and not when it stopped: it can be at work in another window.
  */
 let goingOn
-const goingOnWith = ({ at, far, bound }) => '接着上次的编译：' + (at ? '上次做到 ' + at + '，' : '') + (far ? '共 ' + far.cases + ' 条用例，写好 ' + far.written + ' 条，通过 ' + far.passed + ' 条，' : ctx.part ? '' : '还没有开始编写，') + (bound.length ? '带的规格书是' + bound.map((one) => '《' + one + '》').join('、') : '没有带规格书') + '。要从头编，请说“从头编译”。'
-const withGoingOn = (result) => (goingOn && typeof result.reply === 'string' ? { ...result, reply: result.reply + '\n' + goingOn } : result)
+const howItStood = ({ at, far, bound }) => (at ? '上次做到 ' + at + '，' : '') + (far ? '共 ' + far.cases + ' 条用例，写好 ' + far.written + ' 条，通过 ' + far.passed + ' 条，' + (far.out ? '不再编译 ' + far.out + ' 条，' : '') : ctx.part ? '' : '还没有开始编写，') + (bound.length ? '带的规格书是' + bound.map((one) => '《' + one + '》').join('、') : '没有带规格书') + '。'
+const TO_BEGIN_ANEW = '要从头编，请说“从头编译”。'
+// The numbers are those of the beginning of this launch, and the reply has its own beside them.
+const withGoingOn = (result) => (goingOn && typeof result.reply === 'string' ? { ...result, reply: result.reply + '\n这次启动时是接着上次的编译做的，当时' + goingOn + TO_BEGIN_ANEW } : result)
 const withSpecifications = (result) => { const said = specificationsSaid(); return said.length && typeof result.reply === 'string' ? { ...result, reply: result.reply + '\n' + said.join('\n') } : result }
 /** Whether a compile that was set aside may still have a workbook on the devices. */
-let previousAtWork = false
+let previousAtWork = false, previousLost = false
 /**
  * Waits until no workbook of a compile that was set aside runs any more, and hands in nothing for it: the Hub sends no second one meanwhile. A job whose outcome it does not know, and one that it cannot be asked about, is not waited for:
  * what the Hub says to the next workbook counts then. `before`: what waits for it. Whether one was at work.
  */
-async function previousOver(before, halted = () => false) {
-  for (let slice = 1; previousAtWork && slice <= PREVIOUS_SLICES; slice++) {
-    const waited = (slice - 1) * WAIT_SLICE / 60, ran = await sh(nodeCmd('pipeline.ts') + ' previous-jobs ' + HUB + ' --wait ' + WAIT_SLICE + mine() + ' ' + ONE(), '正在等上一次编译的测试执行结束，然后' + before + (waited ? '，已等 ' + waited + ' 分钟' : '')), value = lastJson(ran.output)
+async function previousOver(before, halted = () => false, place = 'device') {
+  // The first look does not wait: where nothing is at work nobody is told of a wait.
+  for (let slice = 0; previousAtWork && slice <= PREVIOUS_SLICES; slice++) {
+    const waited = (slice - 1) * WAIT_SLICE / 60, words = '正在等上一次编译的测试执行结束，然后' + before + (waited > 0 ? '，已等 ' + waited + ' 分钟' : '')
+    if (slice) now(place, words)
+    const ran = await sh(nodeCmd('pipeline.ts') + ' previous-jobs ' + HUB + (slice ? ' --wait ' + WAIT_SLICE : '') + mine() + ' ' + ONE(), slice ? words : '正在查上一次编译的测试执行有没有结束'), value = lastJson(ran.output)
     if (ran.code !== EX.OK || value?.schema !== 'previous-jobs@1' || !value.active) {
-      if (value?.lost) over('上一次编译有测试执行的结果不明，请管理员在 Hub 上处理；处理以前，这套测试环境不能再执行测试', 'device')
+      previousLost = Boolean(value?.lost)
+      if (previousLost) over('上一次编译有测试执行的结果不明，请管理员在 Hub 上处理；处理以前，这套测试环境不能再执行测试', place)
       previousAtWork = false
-      return slice > 1 || Boolean(value?.waited)
+      return slice > 0
     }
     if (halted()) return true
   }
@@ -747,8 +759,7 @@ async function previousOver(before, halted = () => false) {
 /** Ends the runs that the compiles set aside have open at the Hub: as long as they count as under way there, nobody can publish the packs they use. What cannot be ended keeps no compile from going on. */
 async function endPrevious() {
   const ran = await sh(nodeCmd('pipeline.ts') + ' end-previous ' + HUB + mine() + ' ' + ONE(), '正在结束上一次编译留在 Hub 上的运行'), value = lastJson(ran.output), left = value?.left?.length ?? 0
-  if (ran.code !== EX.OK || value?.schema !== 'previous-ended@1') over('没能结束上一次编译留在 Hub 上的运行，编译继续；这些运行一天以内还算在编，期间不能发布新版本的工作流', 'step')
-  else if (left) over('上一次编译还有 ' + left + ' 次运行没有结束，下次启动时再结束；没有结束的一天以内还算在编，期间不能发布新版本的工作流', 'step')
+  if (ran.code !== EX.OK || value?.schema !== 'previous-ended@1' || left) over('上一次编译在 Hub 上还没有完全结束，下次启动时再处理，不影响这次编译', 'step')
 }
 
 async function openCompile() {
@@ -762,13 +773,13 @@ async function openCompile() {
   const tailOpt = () => ctx.part ? [] : flags([['version', ctx.version], ['autoid', ctx.autoid], ['scope', ctx.scope], ['exclude', ctx.exclude], ['spec', ctx.spec], ['contract', ctx.contract], ['inventory', ctx.inventory], ['profile', ctx.profile]])
   const words = () => [
     HUB, '--subject ' + q(ctx.subject), ...headOpt,
-    ...(!ctx.part && ctx.bookingAcquired ? ['--booking-acquired yes'] : []), '--out ' + q(ctx.open), ...(searched ? ['--searched yes'] : []), ...(root.anew || begunAnew ? ['--begun-anew yes'] : []), ...tailOpt(),
+    ...(!ctx.part && ctx.bookingAcquired ? ['--booking-acquired yes'] : []), '--out ' + q(ctx.open), ...(searched ? ['--searched yes'] : []), ...(root.anew || begunAnew ? ['--begun-anew yes'] : []), ...tailOpt(), ...(launch === undefined ? [] : [mine().trim()]),
     ...(ctx.part ? ['--schedule ' + q(root.open), ...launchBooking(undefined)] : []),
   ]
   const open = () => opening(nodeCmd('open-compile.ts') + ' ' + words().join(' ') + ' ' + ONE(), '正在创建运行')
   let ran = await open()
   // While a workbook runs on the devices nobody can read them, and the Hub does not say which rules the executor has.
-  if (previousAtWork && ran.code !== EX.OK && ['build_unread', 'executor_unset'].includes(failureIn(ran.output)?.kind)) { await previousOver('创建这一次的运行'); previousAtWork = true; ran = await open() }
+  if (previousAtWork && ran.code !== EX.OK && ['build_unread', 'executor_unset'].includes(failureIn(ran.output)?.kind)) { await previousOver('创建这一次的运行', undefined, 'step'); previousAtWork = true; now('step', DOING.open_compile?.() ?? '正在创建运行'); ran = await open() }
   // A specification that the search found, and that the Hub cannot give after all, is left out: the user has not named it, and there is nothing in it for him to put right.
   for (let refused = failureIn(ran.output); searched && ctx.spec !== undefined && ran.code !== EX.OK && refused?.kind === 'specification_unreadable'; refused = failureIn(ran.output)) {
     const left = await askSpecifications(' --refused ' + base64(String(refused.what ?? '')), '正在去掉读不出来的规格书')
@@ -815,7 +826,7 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
   now('device', s.merge.in_progress ? '正在继续提交' + bookOf(s) : merging(s))
   for (let step = 1, after = 0, next = s.merge.in_progress ? 'submit_merge' : ''; step <= MERGE_STEPS_MAX; step++) {
     // Everything before the hand-in needs no device. A launch that ends meanwhile hands in nothing.
-    if (next === 'start_merge_run' || next === 'submit_merge') { await previousOver('提交' + bookOf(s), g.halted); if (g.halted?.()) return { cases: [] } }
+    if (next === 'start_merge_run' || next === 'submit_merge') { if (await previousOver('提交' + bookOf(s), g.halted)) now('device', merging(s, next)); if (g.halted?.()) return { cases: [] } }
     const name = '正在合成' + excelOf(s) + '（第 ' + step + ' 步）', ran = await sh(mergeCommand(s, plansDir, outDir, batchNo, after), name), op = await whole(ran, name), line = firstLine(ran.output)
     after = 0
     if (ran.code === EX.OK) {
@@ -1415,11 +1426,12 @@ async function compile() {
       if (first && g.pos.previous?.open) await endPrevious()
       if (first && (g.pos.opened.exists || ctx.part)) {
         const delivered = Boolean(ctx.part?.final || Object.keys(g.cp.idempotency).some((k) => k.startsWith(idemKey('compile', 'deliver', '')))), record = g.pos.opened.record
-        // The same arguments are used for the launch after a stop, so the word alone does not set aside a compile that was itself begun anew and is not over. With the plan run it is about that compile, and about no other.
-        if (root.anew && root.anewOf === undefined && record?.begun_anew === true && !delivered) throw stopOf('arguments', { detail: 'The compile of this work directory was itself begun with previous "anew", and is not over. Without previous the launch goes on with it. With previous "anew ' + record.plan_run + '" it is set aside and compiled from the beginning.' })
-        if (root.anew && (root.anewOf === undefined || root.anewOf === record?.plan_run)) { g.changed = []; g.anew = true; return { event: 'inputs_changed' } }
+        if (g.pos.opened.specifications_refused) throw stopOf('arguments', { detail: g.pos.opened.specifications_refused })
         // A compile keeps the specifications that it was opened with: one that is to have others is another compile.
-        if (g.pos.opened.other_specifications) { g.changed = [{ what: 'evidence' }]; g.anew = true; return { event: 'inputs_changed' } }
+        if (g.pos.opened.other_specifications) { g.changed = [{ what: 'evidence' }]; return { event: 'inputs_changed' } }
+        // The same arguments are used for the launch after a stop, so the word alone does not set aside a compile that was itself begun anew and is not over. With the plan run it is about that compile, and about no other.
+        if (root.anew && root.anewOf === undefined && record?.begun_anew === true && !delivered) throw stopOf('begun_anew', { detail: 'The compile of this work directory was begun with previous "anew", and is not over. Without previous the launch goes on with it. With previous "anew ' + record.plan_run + '" it is set aside and compiled from the beginning.' })
+        if (root.anew && (root.anewOf === undefined || root.anewOf === record?.plan_run)) { g.changed = []; g.anew = true; return { event: 'inputs_changed' } }
         if (g.pos.opened.specifications_unread) over('这次启动点名规格书的文件读不出来，规格书还用原来的', 'step')
         // Every launch asks, a compile that waits for the devices too (decision 236): one left waiting when its pack was replaced went on with the old round at each launch and could not compile again.
         // A launch that names another mind map, or another build, than the folder's compile was opened for asks for that compile: the Hub is not asked. So does one that
@@ -1437,8 +1449,8 @@ async function compile() {
         g.changed = asked.changed
         const kept = Boolean(g.pos.state) && asked.changed.every((c) => c.what === 'pack' && c.run === g.pos.state.plan_run || !ctx.part && (c.what === 'pack' || c.what === 'knowledge'))
         if (asked.changed.length && !kept) return { event: 'inputs_changed' }
-        goingOn = goingOnWith(g.pos.last ?? { bound: [] })
-        over(goingOn, 'step')
+        goingOn = howItStood(g.pos.last ?? { bound: [] })
+        over('接着上次的编译：' + goingOn + TO_BEGIN_ANEW, 'step')
         if (asked.changed.length) return { event: 'pack_changed' }
         // Nobody can read the devices while a workbook of this compile runs on them. It is waited for, and the Hub reads the build again before it sends the next one.
         const atWork = round && (round.merge.run ?? round.merge.started) && !round.returns.done
@@ -1466,7 +1478,7 @@ async function compile() {
       previousAtWork = true
       await endPrevious()
       goingOn = undefined; compileRun = undefined
-      over((g.pos.opened.other_specifications ? '这次点名的规格书和上次的不同，从头编译' : g.changed.length ? changedWords(g) + '已更新，从头重新编译' : g.anew ? '按您的要求从头编译' : '上一次的编译没有收完，已经收好，从头编译') + '；上一次编译的文件都留着', 'step')
+      over((g.pos.opened.other_specifications ? (ctx.noSpec ? '这次不带规格书，和上次不同，从头编译' : '这次点名的规格书和上次的不同，从头编译') : g.changed.length ? changedWords(g) + '已更新，从头重新编译' : g.anew ? '按您的要求从头编译' : '上一次的编译没有收完，已经收好，从头编译') + '；上一次编译的文件都留着', 'step')
       begun = false; unbound = false; specifications = undefined
       ctx = root; g.cp = emptyCheckpoint(); g.dirty = false; g.lastMark = ''; g.booking = null; g.newer = []
       return { event: 'next' }
@@ -1699,6 +1711,8 @@ async function compile() {
           catch (error) { if (noAnswer(error)) { g.cp.unanswered[run] = s.returns.dir; await saveCheckpoint(g.cp).catch(() => {}) } throw error }
           return { event: 'next' }
         }
+        // The Hub keeps the environment for one whose outcome it does not know until an administrator has settled it. No wait and no other hand-in ends that.
+        if (previousLost && s.returns.occupied) throw stopOf('outcome_unknown', { detail: 'A test execution of the compile that was set aside holds the test environment, and the Hub does not know what came of it. An administrator settles it on the Hub.' })
       }
       if (!HANDED_IN.has(run) && tries < UNSENT_TRIES && resubmittable(s) && !s.returns.no_more) {
         waitsToResubmit(s, tries + 1)
@@ -1798,7 +1812,7 @@ async function compile() {
 const unexpected = (error) => stopOf('fault', { detail: 'The workflow threw: ' + clip(String(error?.message ?? error), 800) })
 /** Why a launch stopped is kept in the work folder too (compile-stops.jsonl), for whoever is given the folder. A client that runs no command cannot write it. The answer says how far the compile is, and people are told both. */
 async function noted(result) {
-  if (result.status !== 'stopped' || !root || result.kind === 'not_run') return result
+  if (result.status !== 'stopped' || !root || result.kind === 'not_run' || result.kind === 'taken_over') return result
   try {
     const { far } = await pipeline('checkpoint --state ' + q(root.state) + ' --stopped ' + base64(JSON.stringify({ step: atStep, kind: result.kind, reason: result.reason, detail: result.detail })), '正在保存停下的原因')
     // The files of the first part of a compile that an earlier version cut into parts say nothing of the others.

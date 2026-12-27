@@ -26,7 +26,7 @@ export async function beginLaunch(folder = '.'): Promise<string> {
 /** Fails where another launch has the folder now. Asked directly before something is written. */
 export async function ownLaunch(launch = own): Promise<void> {
   if (launch === undefined) return;
-  const kept: unknown = await readFile(LAUNCH_FILE, 'utf8').then(JSON.parse, () => null);
+  const kept: unknown = await readFile(LAUNCH_FILE, 'utf8').then(JSON.parse).catch(() => null);
   if (isRecord(kept) && typeof kept.launch === 'string' && kept.launch !== launch) throw new ExitFailure('occupied', '另一次启动已经接手这个工作目录里的编译，这一次没有再写任何文件', '看另一次启动的进度', { exitCode: SYSEXITS.EX_DATAERR, failure: { kind: 'taken_over', english: 'Another launch of the workflow has this work directory now.' } });
 }
 export const launchNow = (): string | undefined => own;

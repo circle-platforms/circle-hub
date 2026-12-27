@@ -11,11 +11,11 @@ export const MOST_OFFERED = 10;
 export interface ListedMap { subject: string; title: string; folders: string[] }
 export interface TitleSearch {
   schema: 'mind-map-search@1'; title: string;
-  /** The one that has the title, where the directory was read whole and no other has it. */
+  /** The one that has the title, where no other that was read has it. */
   found?: ListedMap;
   /** Where that is not so: those that have the title, or, where none has it, those with similar ones (`alike`), the closest first. `count`: how many there are in all. */
   offered: ListedMap[]; count: number; alike?: true;
-  /** The Hub could not read all of the directory: another one can have the title. */
+  /** The Hub could not read all of the directory. */
   partly?: true;
 }
 const ID = /^[0-9A-Za-z_-]{1,64}$/;

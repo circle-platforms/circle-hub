@@ -15,6 +15,7 @@ export const LOCAL_ACCEPTANCE_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-flow-republish-delivered.test.ts': 70,
   'tests/story/step-12-flow-passed-stay.test.ts': 64,
   'tests/story/step-12-flow-analysis-width.test.ts': 61,
+  'tests/story/step-12-flow-anew.test.ts': 60,
   'tests/story/step-12-flow-new-booking.test.ts': 52,
   'tests/story/step-12-flow-rework.test.ts': 49,
   'tests/story/step-12-flow-no-retry.test.ts': 45,

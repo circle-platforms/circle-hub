@@ -8,7 +8,8 @@ import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.t
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
 import { clip, englishCallError, failCall, inEnglish, isRecord, localMinute, parseCliOptions } from '../functions/text.ts';
 import { failureOf, kindLine } from '../functions/failure.ts';
-import { whyFile } from '../functions/device-read-lines.ts';
+import { whyFile, wordsProblem } from '../functions/device-read-lines.ts';
+import { commandTokens } from '../functions/generated/skills/command-tools/command-check/grammar.ts';
 import { batchOut, type StateView } from '../functions/round-position.ts';
 import { hubTools, NotReady, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
 
@@ -33,13 +34,15 @@ export interface NoDeviceRead { read: false; why: string; english?: string }
 export interface ReadOutput { output: string; truncated: boolean; observed: string | null }
 /** Why there is no output: `why` in the words of the Hub, for the people who run the bed, and `english` for a model. What only the Hub can say stands in it as a quotation. `unsent`: the Hub sent nothing to the device. */
 export interface NotRead { why: string; english: string; unsent?: true }
+/** A Hub from before 2026-12-28 refuses a line with another backslash in quotes, and its sentence on that names every other way in which a line can fail. A later one takes the line, as the check here does. */
+const olderWords = (line: string, { why }: NotRead): boolean => why.includes('不是一串完整的词') && wordsProblem(line) === null && commandTokens(line) === null;
 const quoted = (words: string): string => JSON.stringify(clip(words, 200));
 /**
  * What a model is told of a read that brought no output: what was asked, and why it was not read. Where the Hub did not send it while a batch of the compile in the working directory is out, that is told with its times by the files of the compile, and not by the words of the Hub. A time that is past already is left out: this batch takes longer
  * than those before it.
  */
 export async function notReadText(on: string, line: string, missed: NotRead): Promise<string> {
-  const why = `"${line}" was not read on ${on}: ${missed.english}`, state: unknown = missed.unsent ? await readFile('pipeline.json', 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null) : null;
+  const why = `"${line}" was not read on ${on}: ${missed.english}${olderWords(line, missed) ? '. In quotes this Hub takes a backslash only before the quote or another backslash' : ''}`, state: unknown = missed.unsent ? await readFile('pipeline.json', 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null) : null;
   const out = isRecord(state) && state.schema === 'compile-pipeline@1' ? await batchOut(state as unknown as StateView).catch(() => null) : null, now = Date.now();
   if (out === null) return why;
   const at = (time: number): string => localMinute(new Date(time)), minutes = (time: number): string => { const n = Math.round(time / 60_000); return `${n} ${n === 1 ? 'minute' : 'minutes'}`; };

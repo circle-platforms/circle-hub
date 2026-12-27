@@ -11,6 +11,7 @@ import { refusedContent } from '../functions/answer-statuses.ts';
 import { DEFAULT_TIMING, requireBearerToken, type RetryTiming } from '../functions/hub-retry.ts';
 import { createFile } from '../functions/whole-file.ts';
 import { previousCompiles } from '../functions/previous-compiles.ts';
+import { launchOf, ownLaunch } from '../functions/launch.ts';
 import { parseHubOrigin } from '../functions/client-cli.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, failCall, formatCallError, isRecord, isScopeFile, localMinute, parseCliOptions } from '../functions/text.ts';
@@ -117,7 +118,7 @@ export function parseSpecBindings(text: string): SpecBinding[] {
 }
 export interface CompileBatch { batch: number; total: number; count: number; cases: string[] }
 interface InstallReceipt { run: string; job: string; build: string }
-export interface Opened { installation?: InstallReceipt; booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; /** Whether the batches are the ones the Hub's record of the plan run names (the record was read). */ batchesRead: boolean; /** What the Hub says of the devices of the booking that it did not read, none of them under test. */ unread?: string }
+export interface Opened { installation?: InstallReceipt; booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; /** Whether the batches are the ones the Hub's record of the plan run names (the record was read). */ batchesRead: boolean; manualUnconfirmed?: true; /** What the Hub says of the devices of the booking that it did not read, none of them under test. */ unread?: string }
 export function hubTools(origin: string, bearer: string, timeoutMs = CALL_TIMEOUT_MS): CallTool {
   return async (name, args) => {
     let reply: Response, body: string;
@@ -292,7 +293,7 @@ function bookingDocuments(value: unknown, options: Partial<OpenOptions>, booking
     };
   }
   const unset: Failure = { kind: 'executor_unset', ...(environments.length ? { bed: environments.join('、') } : {}) };
-  if (!Array.isArray(value) || !value.length) throw ofKind(unset, new BookingRefusal('temporarily_unavailable', '没有找到覆盖本次预订资源的启用执行器', '请确认预订仍有效，并请管理员检查执行器登记'));
+  if (!Array.isArray(value) || !value.length) throw ofKind({ ...unset, what: 'no_executor' }, new BookingRefusal('temporarily_unavailable', '没有找到覆盖本次预订资源的启用执行器', '请确认预订仍有效，并请管理员检查执行器登记'));
   if (value.length !== 1) throw ofKind(unset, new BookingRefusal('temporarily_unavailable', '覆盖本次预订的执行器声明了不同的文档', '请管理员检查这些登记后再开编译'));
   const row = value[0], labels = { contract: '执行器规则', inventory: '设备清单', profile: '测试环境配置' };
   // A member's model cannot register the documents of an executor: the refusal names the environment and says who does what where, in the words of the command the administrator runs.
@@ -536,7 +537,7 @@ async function checkTargetBuild(call: CallTool, options: Partial<OpenOptions>, b
   if (known !== undefined && sameBuild(known, build)) return {};
   if (!isRecord(fresh?.devices)) {
     if (Array.isArray(listed.envelope?.booking_documents) && !listed.envelope.booking_documents.length) {
-      throw ofKind({ kind: 'executor_unset' }, new BookingRefusal('temporarily_unavailable', '没有覆盖本次预订的已启用用例执行器，未取得设备构建读数', '等管理员登记执行器'));
+      throw ofKind({ kind: 'executor_unset', what: 'no_executor', ...(held?.beds.size ? { bed: [...held.beds].join('、') } : {}) }, new BookingRefusal('temporarily_unavailable', '没有覆盖本次预订的已启用用例执行器，未取得设备构建读数', '等管理员登记执行器'));
     }
     throw ofKind({ kind: 'build_unread', devices: [...held?.devices ?? []] }, new BookingRefusal('temporarily_unavailable', '无法确认预订设备当前的构建', '请检查预订和设备读取通道'));
   }
@@ -764,6 +765,14 @@ async function planPredecessor(options: OpenOptions, booking: string, readRun?: 
   }
   return previous;
 }
+/** The Hub may lock a usable manual without confirming the refresh. Only this notice is about its freshness. */
+function manualUnconfirmed(answer: ToolAnswer): boolean {
+  const basis = runOf(answer)?.target_basis;
+  if (Array.isArray(basis) && basis.some(row => row?.statement?.data?.field === 'build' && row.statement.data.refresh_confirmed === false)) return true;
+  const notices = answer.envelope?.notices;
+  return Array.isArray(notices) && notices.some(line => typeof line === 'string' && line.startsWith('The Hub could not confirm whether the manual is up to date.'));
+}
+
 export async function openCompile(call: CallTool, options: OpenOptions, skillsRoot: string, readRun?: ReadRun, wait?: WaitOptions): Promise<Opened> {
   const context = await resolveCompileContext(call, options, skillsRoot, readRun);
   const { booking, build, version, documents, undecided } = context;
@@ -772,11 +781,18 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   // Not known yet when the tool could not tell the line: the first run the Hub opens names it, and the later calls use that.
   let product = context.product;
   const top = () => compact({ product, build, version });
+  const refusal = (answer: ToolAnswer): Failure => {
+    const errors = answer.envelope?.errors, failure = failureOfRefusal(errors);
+    if (failure.kind === 'hub_refused' && Array.isArray(errors) && errors.some(e => isRecord(e) && e.code === 'REFERENCE_UNRESOLVED' && e.path === '/build')) {
+      return { ...failure, what: 'build', build, ...(version ? { version } : {}) };
+    }
+    return failure;
+  };
   // Every scope reads the same bytes the cut of the selection read. The launch's subject remains the name in the open record.
   const runSubject = options.later?.source ?? options.source ?? options.subject;
   const recomposeParameters = options.autoid !== undefined ? { scope: { words: `单条测试用例 ${options.autoid}`, cases: [options.autoid] } } : (options.scope ? { scope: options.scope } : {});
   const parameters = compact({ autoid: options.autoid, scope: options.scope });
-  let recomposeRun: Record<string, unknown>, recomposeRecord: string;
+  let recomposeRun: Record<string, unknown>, recomposeRecord: string, unconfirmed = false;
   if (options.reuse && options.spec?.length) throw new NotReady('--spec 只在开新的用例重组时绑定；沿用已有重组（--recompose-run）时不写 --spec', SYSEXITS.EX_USAGE);
   // The record of one that is gone on with says which specifications it is bound to.
   if (options.reuse) { recomposeRun = { ...await readRun?.(options.reuse.run), run: options.reuse.run }; recomposeRecord = options.reuse.record; }
@@ -785,8 +801,9 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
     const recompose = await startRun({ pack: 'recompose', ...top(), ...(options.later ? { knowledge_of: options.later.knowledgeOf } : {}), inputs: { subject: subjectInput(runSubject), ...(evidence.length ? { evidence: evidence.map((file) => ({ external: file })) } : {}) }, ...(Object.keys(recomposeParameters).length ? { parameters: recomposeParameters } : {}) });
     if (product === undefined && lineUnsettled(recompose)) throw productDecision(undecided ?? []);
     const opened = runOf(recompose);
-    if (recompose.failed || !opened || typeof recompose.envelope?.record !== 'string') throw ofKind(refusedSpecification(failureOfRefusal(recompose.envelope?.errors), recompose.envelope?.errors, evidence), new NotReady(`用例重组运行开不起来：${refusalWords(recompose)}`, SYSEXITS.EX_DATAERR));
+    if (recompose.failed || !opened || typeof recompose.envelope?.record !== 'string') throw ofKind(refusedSpecification(refusal(recompose), recompose.envelope?.errors, evidence), new NotReady(`用例重组运行开不起来：${refusalWords(recompose)}`, SYSEXITS.EX_DATAERR));
     recomposeRun = opened; recomposeRecord = recompose.envelope.record;
+    unconfirmed = manualUnconfirmed(recompose);
     product ??= str(opened.product);
   }
   // A run that goes on with plans is bound to the specifications of the plan run before it, whose bytes these quote. The recomposition run that is opened for the run of all cases reads the files of the store anew, and is that of every later run: one that was
@@ -805,7 +822,7 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   const plan = await startRun(options.whole !== undefined ? { ...planArgs, client_key: keyOf('whole', { args: planArgs, after: options.whole }) } : options.previousPlan !== undefined ? { ...planArgs, client_key: keyOf('reopen', planArgs) } : planArgs);
   if (product === undefined && lineUnsettled(plan)) throw productDecision(undecided ?? []);
   const planRun = runOf(plan);
-  if (plan.failed || !planRun) throw ofKind(failureOfRefusal(plan.envelope?.errors), new NotReady(`${refusalWords(plan)}${options.reuse ? '' : `。已开的用例重组运行 ${String(recomposeRun.run)} 没有用到，不影响下一次`}`, SYSEXITS.EX_DATAERR, refusedContent(plan.envelope) ? 'turned_down' : undefined));
+  if (plan.failed || !planRun) throw ofKind(refusal(plan), new NotReady(`${refusalWords(plan)}${options.reuse ? '' : `。已开的用例重组运行 ${String(recomposeRun.run)} 没有用到，不影响下一次`}`, SYSEXITS.EX_DATAERR, refusedContent(plan.envelope) ? 'turned_down' : undefined));
   product ??= str(planRun.product);
   if (product === undefined) throw new NotReady('Hub 开出的运行没有写明产品线，这次编译不能继续；请带上 --product 写明产品后重试', SYSEXITS.EX_DATAERR);
   const planItems = Array.isArray(planRun.items) ? planRun.items : [];
@@ -823,7 +840,7 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   const batches: CompileBatch[] = Array.isArray(planGroup?.batches)
     ? (planGroup.batches as CompileBatch[])
     : [{ batch: 1, total: 1, count: itemCount, cases: planItems.map((item) => (isRecord(item) && isRecord(item.fields) && typeof item.fields.autoid === 'string' ? item.fields.autoid : '')).filter(Boolean) }];
-  return { booking, product, build, ...(context.installation ? { installation: context.installation } : {}), ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches, batchesRead: frozen !== null, ...(context.unread === undefined ? {} : { unread: context.unread }) };
+  return { booking, product, build, ...(context.installation ? { installation: context.installation } : {}), ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches, batchesRead: frozen !== null, ...(unconfirmed || manualUnconfirmed(plan) ? { manualUnconfirmed: true as const } : {}), ...(context.unread === undefined ? {} : { unread: context.unread }) };
 }
 
 function scopeFrom(path: string | undefined): OpenOptions['scope'] {
@@ -864,6 +881,7 @@ export async function openCompileToFile(input: { hub: string; bearer: string; ju
   const bookingAcquired = Boolean(input.bookingAcquired) && (input.booking === undefined || opened.booking === input.booking);
   const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, install_run: opened.installation?.run, install_job: opened.installation?.job, booking_acquired: bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file) ?? (input.later?.spec.length ? input.later.spec : opts.evidence), specifications_searched: input.searched || undefined, begun_anew: input.begunAnew || undefined, judge: 'model', source: input.later?.source ?? input.source, scope_offset: input.later?.offset || undefined, builds_unread: opened.unread, selection: input.selection });
   if (input.later !== undefined) await mkdir(dirname(resolve(input.out)), { recursive: true, mode: 0o700 });
+  await ownLaunch();
   await createFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n');
   // The record is written first and the index second: a launch killed between the two is told from a plain compile by the record's selection (readSchedule builds the index again from it).
   if (input.selection !== undefined) await saveSchedule(initialSchedule(record, input.selection));
@@ -1146,7 +1164,7 @@ async function scheduledOpenOf(input: Parameters<typeof scheduledOpen>[0], read:
 
 export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinByPosition, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), readRun?: ReadRun, wait?: WaitOptions): Promise<number> {
   let args: Record<string, string>;
-  try { args = parseCliOptions(argv, { hub: true, judge: false, subject: true, product: false, build: false, booking: false, 'install-run': false, 'booking-acquired': false, 'booking-fallback': false, out: true, schedule: false, version: false, autoid: false, scope: false, exclude: false, contract: false, inventory: false, profile: false, 'recompose-run': false, 'recompose-record': false, 'previous-plan': false, spec: false, searched: false, 'begun-anew': false }, USAGE) as Record<string, string>; }
+  try { args = parseCliOptions(launchOf(argv), { hub: true, judge: false, subject: true, product: false, build: false, booking: false, 'install-run': false, 'booking-acquired': false, 'booking-fallback': false, out: true, schedule: false, version: false, autoid: false, scope: false, exclude: false, contract: false, inventory: false, profile: false, 'recompose-run': false, 'recompose-record': false, 'previous-plan': false, spec: false, searched: false, 'begun-anew': false }, USAGE) as Record<string, string>; }
   catch (error) { process.stdout.write(`无法编译：创建运行工具的参数不对（${error instanceof Error ? error.message : String(error)}）；写法：${USAGE}\n${kindLine(failureOf(error))}`); return SYSEXITS.EX_USAGE; }
   try {
     if (args['booking-acquired'] !== undefined && args['booking-acquired'] !== 'yes') throw new NotReady('--booking-acquired 只能写 yes：这次编译自己预订了测试环境才写，沿用用户已有的预订就不写这个选项', SYSEXITS.EX_USAGE);
@@ -1165,7 +1183,9 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     const scopeWords = scheduled?.plan === undefined ? '' : `；这是第 ${scheduled.plan.number} 个编译范围，共 ${scheduled.plan.total} 个，所选 ${scheduled.plan.cases} 条测试用例`;
     // The cut of the selection is kept in the record and the index; what is printed is the record of this scope.
     const { selection: _cut, ...shown } = record;
-    const readySignal = { schema: 'open-compile-ready@1', recompose_run: opened.recomposeRun, plan_run: opened.planRun, cases: opened.items, batches: opened.batches.length, ...(scheduled?.plan === undefined ? {} : { part: { number: scheduled.plan.number, total: scheduled.plan.total } }), ...(opened.unread === undefined ? {} : { notes: [hostsUnread(opened.unread)] }) };
+    const notes = opened.unread === undefined ? [] : [hostsUnread(opened.unread)];
+    if (opened.manualUnconfirmed) notes.push('没能确认手册是不是最新。');
+    const readySignal = { schema: 'open-compile-ready@1', recompose_run: opened.recomposeRun, plan_run: opened.planRun, cases: opened.items, batches: opened.batches.length, ...(scheduled?.plan === undefined ? {} : { part: { number: scheduled.plan.number, total: scheduled.plan.total } }), ...(notes.length ? { notes } : {}) };
     process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例，同时最多派 ${agentsAtOnce()} 个子代理${batchWords}${scopeWords}\n${JSON.stringify(shown)}\n${JSON.stringify(readySignal)}\n`);
     return SYSEXITS.EX_OK;
   } catch (error) {

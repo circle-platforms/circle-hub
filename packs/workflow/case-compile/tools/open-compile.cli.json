@@ -195,6 +195,14 @@
       "multiple": false,
       "placeholder": "model",
       "type": "text"
+    },
+    {
+      "name": "launch",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<launch>",
+      "type": "text"
     }
   ],
   "forms": [
@@ -319,6 +327,11 @@
         {
           "name": "judge",
           "placeholder": "model",
+          "optional": true
+        },
+        {
+          "name": "launch",
+          "placeholder": "<launch>",
           "optional": true
         }
       ]

@@ -69,7 +69,7 @@ test('a new booking of another environment, or of other devices, stops the launc
     other = { ...facts } as typeof other;
     const stopped = await w.run(again());
     assertStopped(stopped, 'booking_other', 'Synthetic: other devices.');
-    assert.equal(withoutHowFar(stopped), `编译停下了：原来的测试环境预订已经到期或者释放，${said}。请重新预订测试环境 bed-a，然后再启动一次编译，会从停下的地方继续。要换一套测试环境，请用一个新的工作目录重新编译。`);
+    assert.equal(withoutHowFar(stopped), `编译停下了：原来的测试环境预订已经到期或者释放，${said}。请重新预订测试环境 bed-a，然后再启动一次编译，会从停下的地方继续。要换一套测试环境，请说“从头编译”。`);
     assert.deepEqual(files(), before);
   }
   assert.equal((await w.run(again(THIRD))).status, 'done');

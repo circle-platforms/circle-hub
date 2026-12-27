@@ -42,7 +42,7 @@ Only `subject` (or `src:`) is required, or `title` of the mind map where the use
 
 Pass `booking_acquired:true` only when this compile created the booking (kept across rework, auto-released on full delivery or empty exit with release noted in reply; user bookings are never auto-released). Optional args: `autoid`/`scope`/`exclude`, `spec`, `keep_booking`, `release_booking`, `model`. Runs in background; read `Result` on completion. Read `tools/restart.md` for a restart or booking release.
 
-Bind the specifications that the user named by path: write `spec.json` (`[{"file":"manual:file:<path>"}]`, up to 3) and pass `spec: "spec.json"`; `"none"` binds none. Without `spec` the workflow looks for them by requirement numbers in the map's title and `scope.md`, even one the user took back or refused, then by title; its `reply` names those it bound. `manual:spec-list` is long; don't read it. Others than a begun compile has, or `previous: "anew"`, begin anew in its directory.
+Bind the specifications that the user named by path: write `spec.json` (`[{"file":"manual:file:<path>"}]`, up to 3) and pass `spec: "spec.json"`; `"none"` binds none. Without `spec` the workflow looks for them by requirement numbers in the map's title and `scope.md`, even one the user took back or refused, then by title; its `reply` names those it bound. `manual:spec-list` is long; don't read it. A user who wants to begin anew: `previous: "anew"`. Other specifications do so too.
 
 A start takes up a newer contract or profile that says something new (`tools/restart.md`). After a document mismatch or an incomplete registration don't start again before an administrator has acted: `detail` of the result has the document or the command for them.
 

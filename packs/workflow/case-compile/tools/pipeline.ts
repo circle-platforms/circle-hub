@@ -51,7 +51,7 @@ import { resolveCwdRoots, resolveInsideCwd } from './workspace-path.ts';
 import { failureOf, kindLine, ofKind, type Failure } from '../functions/failure.ts';
 import { unreadOf } from '../functions/install-readiness.ts';
 import { envelopeOf } from '../functions/envelope.ts';
-import { DEFAULT_DOCS, givenBookingOf, hostsUnread, hubTools, NotReady, openCompileToFile, openedBooking, OpenWait, refusalWords, releaseBooking, newerDocumentsOf, roundBookingOf, startRunKeyed, type CallTool, type GivenBooking, type NewerDocument, type Settled } from './open-compile.ts';
+import { DEFAULT_DOCS, givenBookingOf, hostsUnread, hubTools, NotReady, openCompileToFile, openedBooking, OpenWait, parseSpecBindings, refusalWords, releaseBooking, newerDocumentsOf, roundBookingOf, startRunKeyed, type CallTool, type GivenBooking, type NewerDocument, type Settled } from './open-compile.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, withPrevious, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
@@ -78,7 +78,7 @@ import { leftOpen, openFor, witnessesOf } from '../functions/open-settings.ts';
 import { runsShown } from '../functions/analyst-task.ts';
 import { pathOfExternal, SEARCH_DIRECTORY, titleOf } from '../functions/specification-search.ts';
 import { beginLaunch, launchOf, ownLaunch } from '../functions/launch.ts';
-import { keepPrevious, moveAside, previousCompiles, runsOfCompile, type PreviousCompile } from '../functions/previous-compiles.ts';
+import { keepPrevious, moveAside, openedAt, previousCompiles, runsOfCompile, type PreviousCompile } from '../functions/previous-compiles.ts';
 import { faultNote, faultSaid, keepFault, PLAN_FAULT_DIRECTORY, PLAN_FAULT_READER, PLAN_FAULT_SCHEMA, type PlanFault } from '../functions/plan-fault.ts';
 import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, BOOKING_PREFIX, boundSpecifications, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, handInCut, itemFileIn, howFar, inRun, judgedPlanRun, lastCollection, latestReturns, mergedBatches, mergesNotRun, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, plansWaiting, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges, type HowFar } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, INDEX, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
@@ -2150,9 +2150,10 @@ function stillReading(run: ToolRun): StillReading | null {
   try { said = JSON.parse(run.stdout.trim().split(/\r?\n/).pop() ?? 'null'); } catch { return null; }
   return isRecord(said) && said.schema === 'open-compile-wait@1' ? new StillReading(said) : null;
 }
-function stepFailure(what: string, run: ToolRun): CallFailure {
+function stepFailure(what: string, run: ToolRun, writingBatch?: number): CallFailure {
+  const reason: Failure = run.failure ?? (unavailable(run) ? { kind: 'hub_failed' } : { kind: 'fault' });
   const code = (run.code >= 64 ? run.code : SYSEXITS.EX_DATAERR) as SysExitCode;
-  const failure = new ExitFailure(code === SYSEXITS.EX_UNAVAILABLE ? 'temporarily_unavailable' : code === SYSEXITS.EX_NOPERM || code === SYSEXITS.EX_CONFIG ? 'permission_denied' : code === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', `${what}：${words(run) || '没有输出'}`, '按错误信息处理后重试', { exitCode: code, failure: run.failure ?? (unavailable(run) ? { kind: 'hub_failed' } : { kind: 'fault' }) });
+  const failure = new ExitFailure(code === SYSEXITS.EX_UNAVAILABLE ? 'temporarily_unavailable' : code === SYSEXITS.EX_NOPERM || code === SYSEXITS.EX_CONFIG ? 'permission_denied' : code === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', `${what}：${words(run) || '没有输出'}`, '按错误信息处理后重试', { exitCode: code, failure: writingBatch === undefined ? reason : { ...reason, writing_batch: writingBatch } });
   return run.turned_down ? Object.assign(failure, { turned_down: true as const }) : failure;
 }
 
@@ -2207,11 +2208,11 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
     await writeBatchRuns(openFile, opening);
     for (const batch of wider) {
       const own = await g.run('case-compile', 'open-batch.ts', ['--hub', g.hub, '--open', openFile, '--batch', String(batch)], `${g.token}\n`);
-      if (own.code !== 0) throw stepFailure(`${what} ${target} 的第 ${batch} 份没有开成`, own);
+      if (own.code !== 0) throw stepFailure(`${what} ${target} 的第 ${batch} 份没有开成`, own, batch);
     }
     for (const [batch, runs] of wider.length ? readBatchRuns(openFile) : batches) {
       const taken = await g.run('case-compile', 'refresh-late.ts', ['--hub', g.hub, '--run', target, '--dir', planDir, '--from', runs.late_run], `${g.token}\n`);
-      if (taken.code !== 0) throw stepFailure(`${what} ${target} 取不到第 ${batch} 份重组后的用例`, taken);
+      if (taken.code !== 0) throw stepFailure(`${what} ${target} 取不到第 ${batch} 份重组后的用例`, taken, batch);
     }
   }
   return { target, planDir, openFile, ...(booking ? { booking } : {}) };
@@ -4165,6 +4166,9 @@ export async function setAside(input: { state: string; open: string; recomposeDi
     while (existsSync(`${SET_ASIDE_PREFIX}${n}`) || kept.some(({ into }) => into === `${SET_ASIDE_PREFIX}${n}`)) n++;
     one = { into: `${SET_ASIDE_PREFIX}${n}`, at: new Date().toISOString(), names, moved: false, ...(input.anew ? { anew: true as const } : {}), ...(await runsOfCompile([input.open, batchRunsPath(input.open), input.state], names.filter((name) => name === SCOPES || roundName(name)))) };
     kept.push(one);
+    // What this compile has released it can have taken from the one before.
+    const checkpoint = await readJson(join(dirname(input.state), CHECKPOINT_FILE)).catch(() => null), released = isRecord(checkpoint) && Array.isArray(checkpoint.released_bookings) ? checkpoint.released_bookings : [];
+    for (const booking of kept.flatMap((compile) => compile.bookings)) if (released.includes(booking.run)) booking.released = true;
     await keepPrevious(kept);
   }
   await mkdir(one.into, { recursive: true });
@@ -4204,9 +4208,12 @@ async function previousNow(root: { state: string; open: string; recomposeDir: st
   const jobs = kept.some((one) => one.moved && !one.jobs_over && one.plan_runs.length + one.merge_runs.length);
   return cut || last?.anew || open || jobs ? { ...(cut ? { cut: true as const } : {}), ...(last?.anew ? { anew: true as const } : {}), ...(open ? { open } : {}), ...(jobs ? { jobs: true as const } : {}) } : undefined;
 }
-/** A run counts as under way at the Hub for a day at most, and keeps the packs it uses from being published until then. */
+/** A run counts as under way at the Hub for a day from its opening at most, and keeps the packs it uses from being published until then. One that was opened under a booking is over with that; a recomposition run stands under none. */
 const RUN_COUNTS_MS = 24 * 3_600_000;
-const runsOpen = (one: PreviousCompile, at = Date.now()): string[] => (at - Date.parse(one.at) > RUN_COUNTS_MS ? [] : [...one.recompose_runs, ...one.plan_runs, ...one.merge_runs].filter((run) => !one.ended?.includes(run)));
+const runsOpen = (one: PreviousCompile, at = Date.now()): string[] => {
+  const held = !one.bookings.length || one.bookings.some(({ released }) => !released);
+  return [...one.recompose_runs, ...(held ? [...one.plan_runs, ...one.merge_runs] : [])].filter((run) => !one.ended?.includes(run) && !(at - (openedAt(run) || Date.parse(one.at)) > RUN_COUNTS_MS));
+};
 /**
  * Ends the runs of the compiles that were set aside. A member can end no run at the Hub, and one that has a successor is over there: so a run of test-bed that only gives the facts of the environment is opened behind each.
  * No run of the new compile can stand there: its records and plans would be held against those of the old one. A run whose workbook is on the devices is left for the next launch, and so is one that the Hub did not let go.
@@ -4215,8 +4222,8 @@ export async function endPrevious(input: { hub: string; token: string }, deps: {
   const origin = parseHubOrigin(input.hub), kept = await previousCompiles(), left: Array<{ run: string; reason: string }> = [], start = startRunKeyed(deps.call ?? hubTools(origin, input.token, 60_000));
   let ended = 0;
   for (const one of kept) {
-    const busy = new Set((await jobsOfRuns({ origin, token: input.token }, new Set(one.merge_runs), new Set(), deps.retry)).active.map(({ run }) => run));
-    for (const run of runsOpen(one)) {
+    const open = runsOpen(one), busy = new Set((await jobsOfRuns({ origin, token: input.token }, new Set(one.merge_runs.filter((run) => open.includes(run))), new Set(), deps.retry)).active.map(({ run }) => run));
+    for (const run of open) {
       if (busy.has(run)) { left.push({ run, reason: 'its workbook is on the devices' }); continue; }
       try {
         const followed = parseSuccessors(JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${encodeURIComponent(run)}/successors`, input.token, deps.retry))), run);
@@ -4638,6 +4645,7 @@ export interface ScheduleView { number: number; total: number; state: string; op
 type LaunchPosition = Awaited<ReturnType<typeof position>> & { schedule?: ScheduleView; launch?: { subject: string; build: string; booking: string; install_run?: string } };
 /** The number of a batch as a command line has it. */
 /** Whether an option that is only ever yes was given. */
+const isJson = (text: string): boolean => { try { JSON.parse(text); return true; } catch { return false; } };
 function onlyYes(given: Readonly<Record<string, string | undefined>>, name: string): boolean {
   const value = given[name];
   if (value !== undefined && value !== 'yes') throw new CallFailure('invalid_parameters', `--${name} 收到 ${value.slice(0, 40)}，只能写 yes`, `写 --${name} yes，或不写这个选项`);
@@ -4845,6 +4853,9 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       const launch = a.last === undefined ? undefined : await beginLaunch(dirname(a.state!));
       await ownLaunch();
       const at = await positionOf({ state: a.state!, open: a.open!, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run', ...(a.batch === undefined ? {} : { batch: batchNumber(a.batch) }), ...(a['handed-in'] === undefined ? {} : { handedIn: splitCsv(a['handed-in']) }), ...(a['opened-anew'] === undefined ? {} : { openedAnew: splitCsv(a['opened-anew']) }), ...(onlyYes(a, 'without-unsent') ? { withoutUnsent: true } : {}) }, { scope: a.scope, autoid: a.autoid, exclude: a.exclude, spec: a.spec });
+      // The open tool refuses such a file too, and by then the compile of the folder would be put away.
+      const listed = onlyYes(a, 'last') && at.opened.exists && a.spec !== undefined && a.spec !== 'none' ? await readFile(a.spec, 'utf8').catch(() => null) : null;
+      if (listed !== null && isJson(listed)) try { parseSpecBindings(listed); } catch (error) { at.opened.specifications_refused = error instanceof Error ? error.message : String(error); }
       const previous = await previousNow({ state: a.state!, open: a.open!, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run' });
       const last = onlyYes(a, 'last') && at.opened.exists ? await lastCompile({ state: at.schedule?.state ?? a.state!, open: at.schedule?.open ?? a.open! }) : undefined;
       process.stdout.write(await answerLine({ ...at, ...(last ? { last } : {}), ...(launch ? { launch_number: launch } : {}), ...(previous ? { previous } : {}) }, 'position') + '\n');
@@ -4857,6 +4868,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     }
     if (command === 'set-aside') {
       const a = parseCliOptions(rest, { state: true, open: true, 'recompose-run': false, 'plan-run': false, anew: false }, 'pipeline.ts set-aside --state <文件> --open <open-compile 文件> [--recompose-run <目录>] [--plan-run <目录>] [--anew yes]') as Record<string, string>;
+      await ownLaunch();
       process.stdout.write(JSON.stringify(await setAside({ state: a.state, open: a.open, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run', ...(onlyYes(a, 'anew') ? { anew: true } : {}) })) + '\n');
       return SYSEXITS.EX_OK;
     }
@@ -4864,6 +4876,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       const a = parseCliOptions(rest, (command === 'previous-jobs' ? { hub: true, wait: false } : { hub: true }) as Record<string, boolean>, command === 'end-previous' ? 'pipeline.ts end-previous --hub <MCP地址>' : 'pipeline.ts previous-jobs --hub <MCP地址> [--wait <秒数>]') as Record<string, string | undefined>;
       if (a.wait !== undefined && !/^[1-9][0-9]{0,2}$/.test(a.wait)) throw new CallFailure('invalid_parameters', `--wait 收到 ${a.wait.slice(0, 40)}`, '写 1 到 999 的秒数');
       const token = hubToken((await readStdin())[0]);
+      await ownLaunch();
       process.stdout.write(JSON.stringify(command === 'end-previous' ? await endPrevious({ hub: a.hub!, token }) : await previousJobs({ hub: a.hub!, token, ...(a.wait === undefined ? {} : { waitMs: Number(a.wait) * 1000 }) })) + '\n');
       return SYSEXITS.EX_OK;
     }

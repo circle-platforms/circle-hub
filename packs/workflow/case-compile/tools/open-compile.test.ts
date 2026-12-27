@@ -870,3 +870,45 @@ test('open-compile --booking-fallback yes falls back to the active booking when 
   assert.equal(badFlag.code, 64);
   assert.match(badFlag.out, /--booking-fallback 只能写 yes，收到 no/);
 });
+
+async function whyNotOpened(connect: ReturnType<typeof hub>['connect']) {
+  const { root, at } = await setup(), before = process.cwd();
+  const result = await run(argv(at('open.json'), ['--version', '3.2']), connect, root);
+  assert.notEqual(result.code, 0);
+  const { makeWorld, startArgs } = await import('../testing/flow-bench.ts');
+  try {
+    const w = await makeWorld({ cases: 1, intercept: tool => tool === 'open-compile.ts' ? { code: result.code, output: result.out } : undefined });
+    return await w.run(startArgs({ booking_acquired: false }));
+  } finally { process.chdir(before); }
+}
+
+test('an unresolved build tells the user which build and version the Hub could not match', async () => {
+  const refused = said({ call_result: 'error', errors: [{ code: 'REFERENCE_UNRESOLVED', path: '/build', message: 'internal detail' }] }, true);
+  const reply = await whyNotOpened(hub({ list_task_packs: packs(), 'start_run:recompose': refused }).connect);
+  assert.equal(reply.kind, 'hub_refused');
+  const reason = String(reply.reason);
+  assert.ok(reason.includes('Fixture_Build_A') && reason.includes('3.2'), reason);
+  assert.doesNotMatch(reason, /internal detail|\/build/);
+});
+
+test('a booking without an enabled executor identifies what is missing from the environment', async () => {
+  const reply = await whyNotOpened(hub({ list_task_packs: packs(undefined, undefined, []) }).connect);
+  assert.equal(reply.kind, 'executor_unset');
+  const unregistered = await whyNotOpened(hub({ list_task_packs: packs(undefined, undefined, [{ inputs: {}, manifest: BED_DOCS.inventory }]) }).connect);
+  assert.equal(unregistered.kind, 'executor_unset');
+  assert.notEqual(reply.reason, unregistered.reason);
+});
+
+test('opening a compile reports an unconfirmed manual once from either run and ignores unrelated notices', async () => {
+  const { root, at } = await setup();
+  const notice = 'The Hub could not confirm whether the manual is up to date. This run uses the material already in the Hub.';
+  const withNotice = (answer: ToolAnswer, warn: boolean) => said({ ...answer.envelope, notices: ['Other material', ...(warn ? [notice] : [])] });
+  for (const flags of [0, 1, 2, 3]) {
+    const h = hub({ list_task_packs: packs(), 'start_run:recompose': withNotice(RECOMPOSED, !!(flags & 1)), 'start_run:case-compile': withNotice(PLANNED, !!(flags & 2)) });
+    const result = await run(argv(at('open-' + flags + '.json')), h.connect, root);
+    assert.equal(result.code, 0, result.out);
+    const notes = JSON.parse(result.out.trim().split('\n').at(-1)!).notes ?? [];
+    assert.equal(notes.length, flags ? 1 : 0);
+    if (flags) assert.match(notes[0], /手册.*最新/);
+  }
+});

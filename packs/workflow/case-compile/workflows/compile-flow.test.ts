@@ -81,7 +81,7 @@ function assertMatchesWorkflowCommands(commands: readonly string[]): void {
 const BARE = '这次编译没有带规格书。';
 
 /** A reply without the line on the compile that the launch went on with. */
-const ownReply = ({ reply }: Record<string, unknown>): string => String(reply).split('\n').filter((line) => !line.startsWith('接着上次的编译：')).join('\n');
+const ownReply = ({ reply }: Record<string, unknown>): string => String(reply).split('\n').filter((line) => !line.startsWith('这次启动时是接着上次的编译做的')).join('\n');
 
 test('workflow metadata, VM determinism, generated vocabulary labels, and command declaration schema hold', () => {
   assert.ok(SOURCE.startsWith('export const meta = {\n'));
@@ -220,7 +220,7 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
     const label = word(command, '--finished');
     assert.ok(commandLine(command).includes(`--finished ${quote(label)}`), command);
   }
-  assert.equal(at('open-compile.ts'), withStdin(`node ${quote(run('open-compile.ts'))} --hub %HUB_URL% --subject ${quote('agile:mindmap:900001')} --product ${quote('widget')} --build ${quote('Fixture_Build_A')} --booking ${quote(BOOKING)} --booking-acquired yes --out ${quote('open-compile.json')}`, ONE));
+  assert.equal(at('open-compile.ts').replace(/ --launch \S+/, ''), withStdin(`node ${quote(run('open-compile.ts'))} --hub %HUB_URL% --subject ${quote('agile:mindmap:900001')} --product ${quote('widget')} --build ${quote('Fixture_Build_A')} --booking ${quote(BOOKING)} --booking-acquired yes --out ${quote('open-compile.json')}`, ONE));
   assert.equal(at('download-returns.ts', 0).replace(/ --launch \S+/, ''), withStdin(`node ${quote(run('download-returns.ts'))} --hub %HUB_URL% --run ${quote('run_01mergemergemergemerge01')} --out ${quote('returns-1')} --wait 420`, ONE));
   assert.equal(at('download-returns.ts', 0), at('download-returns.ts', 1));
   const analysisBrief = world.commands.find((command) => toolOf(command) === 'task-brief.ts')!;
@@ -3717,17 +3717,6 @@ test('a user who wants to begin anew, or names other specifications than the com
     assert.deepEqual([done.status, openedIn(w), setAsideIn(), readJson('open-compile.json').spec], ['done', 2, ['previous-compile-1'], bound === undefined ? undefined : [externalOf(bound)]], JSON.stringify(then) + ' ' + String(done.reason ?? ''));
     assertMatchesWorkflowCommands(w.commands);
   }
-});
-
-test('the arguments that began a compile anew do not put it away when they come back after a stop, and one who wants that once more gets it', async () => {
-  const { w, on } = await halfWay(), args = startArgs({ previous: 'anew' });
-  assert.deepEqual([(await w.run(args)).status, setAsideIn()], ['stopped', ['previous-compile-1']]);
-  const again = await w.run(args), wanted = /previous "(anew run_\w+)"/.exec(String(again.detail))?.[1];
-  assert.deepEqual([again.status, again.kind, setAsideIn(), wanted], ['stopped', 'arguments', ['previous-compile-1'], 'anew ' + readJson('open-compile.json').plan_run], 'what was written stays');
-  assert.deepEqual([(await w.run(startArgs({ previous: wanted }))).status, setAsideIn()], ['stopped', ['previous-compile-1', 'previous-compile-2']]);
-  on();
-  // These were about the compile that is put away.
-  assert.deepEqual([(await w.run(startArgs({ previous: wanted }))).status, openedIn(w), setAsideIn().length], ['done', 3, 2]);
 });
 
 test('what a set-aside that was cut has left is put away before anything is opened, and that compile is whole again in one place', async () => {

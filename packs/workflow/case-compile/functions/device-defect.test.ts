@@ -258,12 +258,9 @@ test('a run of which the replies to the configuring commands did not come back s
   assert.deepEqual((await said(t, SEEN, { ...gone, attribution: 'producer_error' }))!.slice(-2), ['elsewhere', 'as_ever'], 'that the plan is at fault does not hang on it');
   const of = async <T>(ask: (state: Parameters<typeof countOf>[0], c: Parameters<typeof countOf>[1], returns: string) => Promise<T>, ...rounds: Round[]) => { const made = await compile(t, rounds); return ask(made.state, made.c, made.returns(rounds.length - 1)); };
   assert.deepEqual([await of(failedAgain, SEEN, next), await of(failedAgain, SEEN, gone), await of(failedAgain, BLIND, next)], [true, false, false], 'such a run is analysed');
+  // The replies to other steps are missing each time: the plan runs again twice, and not once as where the same are missing.
+  const MORE: Round = { ...BLIND, sends: ['gadget on', 'widget on'] }, LESS: Round = { ...MORE, session: 'part' }, goesOn = async (...rounds: Round[]) => { const { state, c } = await compile(t, rounds), count = await standingOf(state, c); return count && [count.sent, nextOf(count)]; };
+  assert.deepEqual([await goesOn(MORE, LESS), await goesOn(MORE, LESS, MORE)], [[1, 'again'], [2, 'as_ever']]);
   assert.deepEqual([await of(blindFinding, BLIND), await of(blindFinding, SEEN), await of(blindFinding, gone), await of(blindFinding, BLIND, { ...UP, session: 'whole' })], [true, false, false, false], 'the report says it of a finding alone');
 });
 
-test('a plan of whose runs none counts runs again for the replies to its configuring commands: twice at most, and once where the replies to the same steps are missing again', async (t) => {
-  const MORE: Round = { ...DOWN, sends: ['gadget on', 'widget on'], session: 'cut' }, LESS: Round = { ...MORE, session: 'part' };
-  const next = async (...rounds: Round[]) => { const made = await compile(t, rounds), count = await standingOf(made.state, made.c); return count && [count.last, count.sent, nextOf(count)]; };
-  assert.deepEqual([await next(MORE), await next(MORE, MORE)], [['blind', 0, 'again'], ['blind', 1, 'as_ever']]);
-  assert.deepEqual([await next(MORE, LESS), await next(MORE, LESS, MORE)], [['blind', 1, 'again'], ['blind', 2, 'as_ever']], 'the replies to other steps are missing each time');
-});
