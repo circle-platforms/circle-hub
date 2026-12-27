@@ -147,6 +147,8 @@ export async function buildRemoteCliProbes(stagedCaseDir: string, stagedRecompos
       'tools/find-mind-map.ts': probe(['--hub', origin + '/mcp', '--title', Buffer.from('合成').toString('base64')], { status: 70, stdout: kindLine({ kind: 'fault', english: 'the Hub answered with the HTTP status 400' }) }).map((row) => ({ ...row, empty: { status: 78 } })),
       // This responder has no list of specifications: the tool says so and stops nothing.
       'tools/find-specifications.ts': probe(['--hub', origin + '/mcp', '--subject', 'agile:mindmap:990001']).map((row) => ({ ...row, empty: { status: 78, stdout: '' } })),
+      // This responder says nothing of the test environment, as an earlier Hub: the launch goes on without a line.
+      'tools/update-environment.ts': probe(['--hub', origin + '/mcp', '--booking', PLAN], { status: 0, stdout: JSON.stringify({ schema: 'environment-update@1' }) + '\n', stderr: '' }).map((row) => ({ ...row, empty: NO_TOKEN })),
       // The writer of a plan runs this one and is told in English what was not read; the words of the Hub lie in the file beside the output.
       'tools/host-read.ts': probe(['--hub', origin + '/mcp', '--booking', PLAN, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'host-reads/probe.txt'], { status: 0, stdout: JSON.stringify({ read: false, why: '"uname -sr" was not read on test host client0: the Hub answered with the HTTP status 400' }) + '\n', stderr: '' }).map((row) => ({ ...row, empty: { status: 78, stdout: '' } })),
     },

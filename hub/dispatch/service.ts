@@ -9,11 +9,13 @@ import * as deviceOperations from './devices.ts';
 import * as baselineOperations from './baselines.ts';
 import { environmentOf, runBound } from './precheck-context.ts';
 import { identityDocument, recordIdentity, type DocumentIdentityReading } from './document-identity.ts';
+import { ComponentState, type BookingComponent, type LastInstall } from './component-state.ts';
+import { documentRefusal, settleDocument, type NamedDocuments } from './document-patch.ts';
 import { parseDeviceDown, withReportedOutageStart, reportOutcome, runStop, type DeviceDown, type RunStop } from './report-outcome.ts';
 import { REPORT_READ_ATTEMPTS, REPORT_READ_WINDOW_MS, reportPending, reportReadDelay, trustedStatus } from './report-read.ts';
 import { releaseDigest, releaseField, releaseFailure, type ReleaseCheck } from './release-diagnostics.ts';
 import { formatReleaseRefusal } from './refusal-text.ts';
-import { parseReference } from '../refs/api.ts';
+import { parseDocId, parseReference } from '../refs/api.ts';
 import { BOOKING_NEXT, readConditionFact, type DispatchMissingFact } from './reasons.ts';
 import type { AdminLogEntry } from '../runs/api.ts';
 import { RETRY_RULES } from './retry-policy.ts';
@@ -67,6 +69,8 @@ export interface DispatchOptions {
   redactor?:Redactor;
   knowledge?: BuildKnowledge;
   records: RecordsKit; leases: Pick<LeaseService, 'holderSnapshot' | 'withMutationLock'> & Partial<Pick<LeaseService, 'registrations'>>; runs: VerificationPort;
+  /** Where a job's result changes a named document (`result.document`), the Hub registers it through these. */
+  documents?: NamedDocuments;
   workflows: Pick<WorkflowStore, 'byDigest'>; close?: () => Promise<void>; now?: () => Date; sleep?: (ms: number) => Promise<void>;
   /** Test seam: called before a later round is opened. Production leaves it unset. */
   beforeRound?: (round: number) => Promise<void>;
@@ -309,8 +313,13 @@ export class DispatchService {
     return Promise.all(jobs.map(job=>this.status(by,job)));
   }
   /** Trusted lease boundary: unresolved effects block local release even after a terminal observation. */
-  async activeLeaseJobs(keys: readonly string[]): Promise<Array<{key:string;job:string}>> {
+  async activeLeaseJobs(keys: readonly string[]): Promise<Array<{key:string;job:string;updates?:true}>> {
     if (!keys.length) return [];
+    // A job whose result changes a document of the Hub updates the environment itself (`result.document`).
+    const updating = new Map<string, Promise<boolean>>(), row = async (key: string, job: string, { executor }: JobBinding): Promise<{ key: string; job: string; updates?: true }> => {
+      if (!updating.has(executor)) updating.set(executor, this.registry.readSource(executor).then((found) => found?.source.result.document !== undefined));
+      return { key, job, ...(await updating.get(executor) ? { updates: true as const } : {}) };
+    };
     const keysSet=new Set(keys);
     if (this.journal.targets === Journal.prototype.targets) {
       const followed = await activeReservationCandidates(this.options.records.store, { openTries: 2, openWaitMs: 20 });
@@ -332,28 +341,28 @@ export class DispatchService {
           .sort();
         if (candidateJobs.length === 0) return [];
         const histories = await this.journal.histories(candidateJobs);
-        const rows: Array<{ key: string; job: string }> = [];
+        const rows: Array<{ key: string; job: string; updates?: true }> = [];
         for (const job of candidateJobs) {
           const history = histories.get(job) ?? [];
           const reservation = history.find((e) => e.body.detail.phase === 'reservation');
           const binding = reservation?.body.detail.binding as JobBinding | undefined;
           if (!binding) throw new Error('作业缺少资源登记，请管理员恢复作业登记后核验');
           if (reservation?.body.detail.read_only === true || (isDone(history) && !isFrozen(history))) continue;
-          for (const key of binding.resources) if (keysSet.has(key)) rows.push({ key, job });
+          for (const key of binding.resources) if (keysSet.has(key)) rows.push(await row(key, job, binding));
         }
         return rows.sort((a, b) => a.key.localeCompare(b.key) || a.job.localeCompare(b.job));
       }
     }
     const events=await this.journal.targets(keys);
     const jobs=[...new Set(events.map(e=>String(e.body.detail.job)))].sort(),histories=await this.journal.histories(jobs);
-    const rows:Array<{key:string;job:string}>=[];
+    const rows:Array<{key:string;job:string;updates?:true}>=[];
     for(const job of jobs){
       const history=histories.get(job)??[];
       const reservation=history.find(e=>e.body.detail.phase==='reservation');
       const binding=reservation?.body.detail.binding as JobBinding|undefined;
       if(!binding)throw new Error('作业缺少资源登记，请管理员恢复作业登记后核验');
       if(reservation?.body.detail.read_only===true || isDone(history) && !isFrozen(history))continue;
-      for(const key of binding.resources)if(keysSet.has(key))rows.push({key,job});
+      for(const key of binding.resources)if(keysSet.has(key))rows.push(await row(key,job,binding));
     }
     return rows.sort((a,b)=>a.key.localeCompare(b.key)||a.job.localeCompare(b.job));
   }
@@ -1581,7 +1590,8 @@ export class DispatchService {
     const eligible: RegisteredExecutor[] = [];
     for (const entry of await this.registry.probed()) {
       const d = entry.definition;
-      if (!d.resources.length || !d.resources.every(key => grants.has(key)) ||
+      // The executor that installs components reads the devices of its environment too, beside the one that this is about.
+      if (d.precheck_context.component || !d.resources.length || !d.resources.every(key => grants.has(key)) ||
           !booking.sources.some(s => s.reference === 'src:' + d.manifest_sha256) ||
           !await canUseEnvironment(this.options.records, by, entry.id)) continue;
       eligible.push(entry);
@@ -1656,6 +1666,54 @@ export class DispatchService {
     } catch (error) {
       log(error instanceof Error ? error.name : 'identity unavailable');
       return unknown;
+    }
+  }
+
+  /**
+   * What the target of a booked environment says of its own runner, asked through the enabled executor that installs one there. No lease is taken, so the target answers while an execution is at work as well. Null where no such
+   * executor covers the booking, or where the target reports no runner.
+   */
+  async bookingComponent(by: Principal, booking: RunRecord): Promise<BookingComponent | null> {
+    const log = (detail: string) => this.options.adminLog?.({ traceId: null, run: booking.run, what: 'booking component', detail: this.redactor.maskText(detail).slice(0, 1000) });
+    const covering = async (workflow: string | null) => { const found = await this.registry.bookingExecutors(by, booking, workflow, this.options.leases, this.now(), log); return Array.isArray(found) ? found.filter(row => row.documents.manifest !== null) : []; };
+    const all = await this.registry.bookingExecutors(by, booking, null, this.options.leases, this.now(), log);
+    if (!Array.isArray(all)) return null;
+    const found = all.filter(row => row.documents.manifest !== null && row.executor.definition.precheck_context.component);
+    if (found.length !== 1) {
+      // One that is there and cannot be used is told: an environment that nobody compares falls behind unnoticed.
+      const held = new Set((booking.leases ?? []).flatMap(grant => grant.op === undefined || grant.op === 'acquire' ? grant.keys : [])), covers = (await this.registry.bindings()).filter(row => row.enabled && row.resources.length > 0 && row.resources.every(key => held.has(key)));
+      const installers: typeof covers = [];
+      for (const row of covers) if ((await this.registry.readSource(row.id))?.source.precheck_context.component) installers.push(row);
+      if (!installers.length) return null;
+      const unread = found.length ? '这套测试环境登记了不止一份安装组件的执行器' : '这套测试环境安装组件的执行器用不了：登记的设备清单和这次预订的不是同一版，或者登记不完整';
+      log(unread);
+      return { environment: installers[0]!.target, manifest: '', documents: {}, request: '', state: null, registered: null, last: null, unread };
+    }
+    const { executor, documents } = found[0]!, d = executor.definition, declared = d.precheck_context.component!, { slot } = declared.rule;
+    const refused = await documentRefusal(this.registry, d, slot, (await covering(declared.rule.workflow)).map(row => row.executor.definition));
+    const original = await this.options.records.objects.get(parseDocId(documents.inputs[slot]!)?.sha256 ?? '');
+    let registered: string | null = null;
+    try { const value = original && at(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(original)), declared.rule.expected); if (typeof value === 'string') registered = value; } catch { /* A rule that cannot be read states no digest. */ }
+    const ended = (await this.options.records.store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.phase', values: ['document'] })).filter(event => event.body.detail.target === d.target).at(-1);
+    const last: LastInstall | null = ended ? { state: String(ended.body.detail.state), at: ended.created_at, run_started_at: String(ended.body.detail.run_started_at) } : null;
+    const job = (await this.activeLeaseJobs(d.resources))[0]?.job;
+    const working = job === undefined ? null : await this.journal.binding(job), own = working?.user === by.id;
+    const busy = working && { own, run: own ? working.input?.run ?? working.run ?? null : null, update: working.executor === executor.id, lost: isFrozen(await this.journal.events(working.job)) };
+    const seen = { environment: d.target, manifest: documents.manifest!, documents: documents.inputs, request: d.proof.slot, state: null, registered, last, ...(refused ? { refused } : {}), ...(busy ? { busy } : {}) };
+    // An installation at work restarts the target.
+    if (busy?.update && !busy.lost) return seen;
+    try {
+      await this.assertNoSecrets(d);
+      await this.options.records.objects.put(canonicalBytes(d), 'application/json');
+      const binding = { ...deviceOperations.probeBinding(by, executor), run: booking.run };
+      const reply = await deviceOperations.withLease(this.deviceContext(), binding, d, client => this.read(binding, client, 'precheck', this.context(binding)));
+      const reported = at(reply.value, declared.observed);
+      if (reported === undefined || reported === null) return null;
+      const state = ComponentState.safeParse(reported);
+      return state.success ? { ...seen, state: state.data } : { ...seen, unread: '执行器报告的组件信息不合约定的格式' };
+    } catch (error) {
+      log(error instanceof Error ? error.name : 'component unavailable');
+      return { ...seen, unread: 'Hub 没有读到执行器报告的组件信息' };
     }
   }
 
@@ -1909,6 +1967,10 @@ export class DispatchService {
     if (bed) for (const row of projected) row.limits = [...(reusedRows.has(row.item) ? (row.limits ?? []).filter(l => !bed.limits.includes(l)) : row.limits), ...bed.limits];
     if (options?.round !== undefined) await this.noteObservedRound(by,binding,d,options.round,projected,complete,pending,!!options.execution);
     if (options?.seal === false&&!pending) return this.status(by, binding.job);
+    // Before the job counts as ended: whoever sees the end then reads the new document. A later reading of a finished job is no new result.
+    const settled = !options?.execution && complete && ownership && !!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id
+      ? await settleDocument({records:this.options.records,registry:this.registry,documents:this.options.documents,log:detail=>this.options.adminLog?.({traceId:null,run:input.run,what:'document of '+binding.job,detail})},by,d,{job:binding.job,run:input.run},response.value) : null;
+    if (settled) await this.journal.append(binding,'document','read_back','completed',{target:d.target,state:settled.state,registered:settled.registered,...(settled.missing?{not_registered:settled.missing.fact}:{}),run_started_at:(await this.options.runs.getRun(by,input.run))?.run.started_at??null},[response.source]);
     const roundList = this.roundList(await this.journal.events(binding.job));
     const vocabularyLimits=[...DISPATCH_QUALIFICATIONS,...(input.judgments?.length?['conditional_on_judgment' as const]:[])].map(mark=>labelOf('qualifier_mark',mark));
     const artifact = await this.options.records.artifacts.ingest({ bytes: canonicalBytes({ job: binding.job, sha256: input.sha256, rows: storedProjectionRows(projected, input.judgments),...(pending?{report_pending:true}:{}), ...(roundList.length ? { rounds: roundList } : {}), ownership:ownershipObservation, side_effects:sideEffects, executor_declarations: { provenance: 'declared', definition_sha256: digestOfValue(d), operation_definition_sha256:binding.executor_digest, limitations: d.limitations }, lease_drift:options?.execution?(options.execution.drift??null):drift,lease_interrupted:options?.execution?(options.execution.lease_interrupted??null):leaseInterrupted, qualifier_marks:[...DISPATCH_QUALIFICATIONS,...(input.judgments?.length?['conditional_on_judgment' as const]:[])],limits:[...vocabularyLimits, ...(bed?.limits ?? [])],...(bed?{bed_state:bed}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}) }), mediaType: 'application/json',
@@ -1921,7 +1983,8 @@ export class DispatchService {
       fact: withReportedOutageStart(response.value, `Hub 在 ${toolLocalMinute(deviceDown.received)} 收到设备 ${deviceDown.device} 不可用的报告；未完成条目（${unresolved.map(row => row.item).join('、')}）没有结果，已完成条目照常保留`),
       next_action: `Hub 在 ${toolLocalMinute(deviceDown.received)} 收到设备 ${deviceDown.device} 不可用的报告；待设备恢复后只对未完成条目（${unresolved.map(row => row.item).join('、')}）重开测试执行，不要重跑已完成条目`,
     }] : [];
-    await this.journal.append(binding, 'complete', 'read_back', 'completed', { done: true, outcome: 'effective',...(pending?{report_pending:true,missing_fact:'原请求已执行结束，判定仍缺事实：'+[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:row.missing_facts.join('、')))].join('；'),next_action:unresolved.find(row=>'next_action'in row)?.next_action??`circle-hub job resume ${binding.job}；只读补齐报告，不重新提交`}:{}),...(!pending&&unresolved.length?{missing_fact:[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:'动态完整性事实尚不齐全；见 missing_facts'))].join('；'),next_action:[...new Set(unresolved.map(row=>row.next_action))].join('；'),...(deviceMemberFacts.length?{device_down:deviceDown,member_missing_facts:deviceMemberFacts}:{})}:{} ) });
+    const unregistered = settled?.missing ? [settled.missing] : [];
+    await this.journal.append(binding, 'complete', 'read_back', 'completed', { done: true, outcome: 'effective',...(pending?{report_pending:true,missing_fact:'原请求已执行结束，判定仍缺事实：'+[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:row.missing_facts.join('、')))].join('；'),next_action:unresolved.find(row=>'next_action'in row)?.next_action??`circle-hub job resume ${binding.job}；只读补齐报告，不重新提交`}:{}),...(!pending&&(unresolved.length||unregistered.length)?{missing_fact:[...new Set([...unresolved.map(row=>'missing_fact' in row?row.missing_fact:'动态完整性事实尚不齐全；见 missing_facts'),...unregistered.map(one=>one.fact)])].join('；'),next_action:[...new Set([...unresolved,...unregistered].map(row=>row.next_action))].join('；'),...(deviceMemberFacts.length?{device_down:deviceDown}:{}),...(deviceMemberFacts.length||unregistered.length?{member_missing_facts:[...deviceMemberFacts,...unregistered]}:{})}:{} ) });
     return this.status(by, binding.job);
   }
 

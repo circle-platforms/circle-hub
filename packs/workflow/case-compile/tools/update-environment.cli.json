@@ -1,0 +1,106 @@
+{
+  "schema": "tool-cli@2",
+  "stdin": [
+    "%HUB_TOKEN%"
+  ],
+  "options": [
+    {
+      "name": "hub",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "%HUB_URL%",
+      "type": "hub"
+    },
+    {
+      "name": "booking",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<test-bed booking id>",
+      "type": "run"
+    },
+    {
+      "name": "round-booking",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<booking id of the round>",
+      "type": "run"
+    },
+    {
+      "name": "begins",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "updated",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<part>=<run id>,...",
+      "type": "text"
+    },
+    {
+      "name": "wait",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "420",
+      "type": "int"
+    },
+    {
+      "name": "launch",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<launch>",
+      "type": "text"
+    }
+  ],
+  "forms": [
+    {
+      "positional": null,
+      "pairs": [
+        {
+          "name": "hub",
+          "placeholder": "%HUB_URL%",
+          "optional": false
+        },
+        {
+          "name": "booking",
+          "placeholder": "<test-bed booking id>",
+          "optional": true
+        },
+        {
+          "name": "round-booking",
+          "placeholder": "<booking id of the round>",
+          "optional": true
+        },
+        {
+          "name": "begins",
+          "placeholder": "yes",
+          "optional": true
+        },
+        {
+          "name": "updated",
+          "placeholder": "<part>=<run id>,...",
+          "optional": true
+        },
+        {
+          "name": "wait",
+          "placeholder": "420",
+          "optional": true
+        },
+        {
+          "name": "launch",
+          "placeholder": "<launch>",
+          "optional": true
+        }
+      ]
+    }
+  ]
+}

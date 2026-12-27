@@ -1138,6 +1138,28 @@ test('the writer is taught the command lookup: its task file prints the command 
   }
 });
 
+test('an auditor is given what was read of the device for the commands that the plan sends, whose columns are told nowhere else', async () => {
+  // Two auditors in turn sent back a plan that looked for a number in front of "RW  Local": neither knew on which side of the row it stands.
+  const root = await mkdtemp(join(tmpdir(), 'cc-task-brief-reads-'));
+  try {
+    const packDir = realpathSync(await stage(join(root, 'skill')));
+    await mkdir(join(root, 'work'));
+    const workDir = realpathSync(join(root, 'work'));
+    for (const dir of ['audit', 'device-reads']) await mkdir(join(workDir, dir));
+    await writeFile(join(workDir, 'scope.md'), '只做 101 一条用例。', 'utf8');
+    await writeFile(join(workDir, 'audit', '01.abcd1234.brief.json'), JSON.stringify({ author_steps: [{ n: 'a1', text: 'show gadget' }], blocks: [{ id: 'look', commandText: 'show widget link' }, { id: 'one', commandText: 'show widget log "w1"' }] }), 'utf8');
+    const read = (line: string, output: string): string => `# Output of device seat0 for "${line}" (read 2026-01-02T03:04:05.678Z). The device reports it itself; local actions on it are not ruled out\n# It shows only the form and layout of the output. It is not the basis of an expected result value.\n${output}`;
+    const table = read('show widget link', 'Client      HS  CC  RW  Local\n-----------------------------\n'), log = read('show widget log', Array.from({ length: 300 }, (_, i) => `row ${i}\n`).join(''));
+    for (const [name, text] of [['show-widget-link.txt', table], ['show-widget-log.txt', log], ['show-widget.txt', read('show widget', 'too short a name\n')], ['show-gadget.txt', read('show gadget', 'the words of the author\n')], ['show-widget-on.txt.why', 'not read'], ['cleanup-seat0-show-widget-link.txt', read('show widget link', 'left by a case\n')]] as const) await writeFile(join(workDir, 'device-reads', name), text, 'utf8');
+    const task = await buildTaskBrief({ caseRef: 'case-101', cwd: workDir, packRoot: packDir, role: 'fidelity', briefPath: 'audit/01.abcd1234.brief.json', outPath: 'audit/01.abcd1234.verdict.json', deviceReadsDir: 'device-reads' });
+    assert.ok(task.includes(`\n\`\`\`\n${table}\`\`\`\n`), task);
+    assert.match(task, /for "show widget log" [\s\S]*\nrow 0\n[\s\S]*\nrow (\d+)\n\(\d+ more lines\)\n```/);
+    for (const other of ['too short a name', 'the words of the author', 'not read', 'left by a case']) assert.ok(!task.includes(other), other);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('what the rules of the executor say that it does by itself stands word for word in the tasks of the writer, the auditor and the analyst, and is all that it adds to them', async () => {
   const root = await mkdtemp(join(tmpdir(), 'cc-task-brief-facts-'));
   try {

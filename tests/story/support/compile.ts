@@ -11,12 +11,13 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import CASE_COMPILE_PACK from '../../../packs/workflow/case-compile/pack.json' with { type: 'json' };
+import COMPONENT_INSTALL_PACK from '../../../packs/workflow/component-install/pack.json' with { type: 'json' };
 import type { StartRunOutput, SubmitResultOutput } from '../../../contracts/src/tools.ts';
 import type { z } from 'zod';
 import { ExecutorDefinition } from '../../../hub/dispatch/api.ts';
@@ -29,14 +30,16 @@ import { osIsolationAvailable } from '../../../hub/rules/api.ts';
 import type { TestUser } from '../../../hub/server/testing-real.ts';
 import { IDENTITY, PACK_DIR, stage } from '../../../packs/workflow/case-compile/pack-files.ts';
 import { followWorkflow } from '../../../hub/server/publication-follow.ts';
+import { installLocalTools } from '../../../hub/server/cli-local-tools.ts';
 import { stageRecompose } from '../../../packs/workflow/case-compile/testing/stage-recompose.ts';
 import { entry } from '../../../packs/workflow/case-compile/testing/runtime.ts';
 import { signTypedRuntime } from '../../../packs/workflow/case-compile/testing/typed-fixtures.ts';
 import { templateDocument } from '../../../packs/workflow/case-compile/testing/template.ts';
+import { INSTALL_END, StandInComponent, declareOriginal, type Kit } from './component.ts';
 import { attachRecompositionFields } from '../../../packs/workflow/case-compile/testing/recompose-hub-helper.ts';
 import { recordFor } from '../../../packs/workflow/case-compile/recompose/tools/submit-records.ts';
 import { compileGrammar, commandIdentity } from '../../../packs/workflow/case-compile/functions/generated/skills/command-tools/command-check/grammar.ts';
-import { contractCanonical, runtimeDigest, stripAdditions } from '../../../packs/workflow/case-compile/functions/runtime-contract.ts';
+import { runtimeDigest } from '../../../packs/workflow/case-compile/functions/runtime-contract.ts';
 import type { PlanStep } from '../../../packs/workflow/case-compile/functions/slots.ts';
 import { CONTRACT_DOC as BASE_CONTRACT, MANIFEST_DOC as BASE_MANIFEST, PROFILE_DOC as BASE_PROFILE, goodData } from '../../../packs/workflow/case-compile/functions/test-support.ts';
 import { productSite, twoNameProduct, type ProductPack, type ProductSite } from '../../acceptance/support/env.ts';
@@ -60,12 +63,7 @@ const inspectEntry = {
   typed_authority: { source: BASE_CONTRACT.effects.effect_0.source, parameters: { query: { type: 'text', role: 'device_cli' } }, effects: ['effect_0'] },
 };
 const CONTRACT_DOC = { ...structuredClone(BASE_CONTRACT), entries: [...structuredClone(BASE_CONTRACT.entries), inspectEntry] };
-{
-  const recovered = stripAdditions(CONTRACT_DOC)!;
-  recovered.contract_sha256 = runtimeDigest(recovered);
-  CONTRACT_DOC.original = { contract_sha256: String(recovered.contract_sha256), sha256: sha256Hex(Buffer.from(contractCanonical(recovered))) };
-  CONTRACT_DOC.contract_sha256 = runtimeDigest(CONTRACT_DOC);
-}
+declareOriginal(CONTRACT_DOC);
 /** The inventory of the one synthetic bed: two load balancers (the dispatch targets), a router, a client, a server, a console. */
 export const MANIFEST_DOC = { ...BASE_MANIFEST, beds: BASE_MANIFEST.beds.map((bed) => ({ ...bed, devices: bed.devices.map((device) => ({ ...device, interfaces: [...device.ipv4, ...device.ipv6] })) })) };
 /** What the environment of this world declares to run on its device before the first case of every workbook: it is cleaned, and the clean state is kept. */
@@ -207,7 +205,9 @@ export interface Gateway {
   behaviour: Behaviour;
   submissions: Submission[];
   /** Counts of the lifecycle calls the Hub made to the gateway. */
-  calls: { open: number; close: number; send: number; status: number; result: number; seat: number; clean: number };
+  calls: { open: number; close: number; send: number; status: number; result: number; seat: number; clean: number; component: number };
+  /** What runs the workbooks here, and what was installed on it. It stays as it is from one test to the next, as on a real environment. */
+  component: StandInComponent;
   reset(): void;
 }
 
@@ -215,18 +215,19 @@ interface Played extends Gateway {
   handle(name: string, args: Record<string, unknown>, response: { destroy(): void }): unknown;
 }
 
-function playGateway(manifest = MANIFEST_DOC, deviceCount = manifest.beds[0].devices.length): Played {
-  let running = false;
+function playGateway(registered: Record<string, any>, manifest = MANIFEST_DOC, deviceCount = manifest.beds[0].devices.length): Played {
+  let running = false, away = 0;
   const gateway: Played = {
     behaviour: normalBehaviour(),
     submissions: [],
-    calls: { open: 0, close: 0, send: 0, status: 0, result: 0, seat: 0, clean: 0 },
+    calls: { open: 0, close: 0, send: 0, status: 0, result: 0, seat: 0, clean: 0, component: 0 },
+    component: new StandInComponent(registered),
     reset() {
       gateway.behaviour = normalBehaviour();
     },
     handle(name, args, response) {
       const b = gateway.behaviour;
-      if (b.down) { response.destroy(); return {}; }
+      if (b.down || away > 0) { away = Math.max(0, away - 1); response.destroy(); return {}; }
       const latest = gateway.submissions.at(-1);
       // A request to clean (by the tool's name or by the command it carries) clears the leftovers of a seat that can be cleaned.
       if (/clean|clear|reset|purge/i.test(name) || /^(?:clean|clear|reset|no)\b/i.test(String(args.command ?? ''))) {
@@ -236,11 +237,13 @@ function playGateway(manifest = MANIFEST_DOC, deviceCount = manifest.beds[0].dev
       }
       // While a workbook runs its job has the lease, as at the real gateway: nobody else gets one, and the devices answer nobody else.
       if (running && !b.working) running = false;
+      // What only the machine of the gateway is asked for needs no lease and is answered during a run too.
+      if (name === 'inspect_slot' && args.component_only === true) { gateway.calls.component++; return { ok: true, component: gateway.component.report() }; }
       if (running && (name === 'open_slot' || name === 'inspect_seat')) return { ok: false, error: 'bed busy: a run is in progress' };
       if (name === 'open_slot') { gateway.calls.open++; return { ok: true, ticket: 'synthetic-ticket', token: 'synthetic-fence', ttl: 60000 }; }
       if (name === 'touch_slot') return { ok: true, ticket: 'synthetic-ticket', token: 'synthetic-fence', ttl: 60000 };
       if (name === 'close_slot') { gateway.calls.close++; return { ok: true }; }
-      if (name === 'inspect_slot') return { build: 'Rel_FAMX_10_6_1_57', seats: deviceCount, reachable: true };
+      if (name === 'inspect_slot') return { ok: true, build: 'Rel_FAMX_10_6_1_57', seats: deviceCount, reachable: true, component: gateway.component.report() };
       if (name === 'inspect_seat') {
         gateway.calls.seat++;
         const seat = Number(args.seat);
@@ -260,12 +263,25 @@ function playGateway(manifest = MANIFEST_DOC, deviceCount = manifest.beds[0].dev
       if (name === 'send_blob') {
         gateway.calls.send++;
         const payload = Buffer.from(String(args.blob), 'base64');
+        if (!gateway.component.takes(payload)) return { request: String(args.request), ok: false, error: 'the workbook was made for another rule than that of the component' };
         const sent: Submission = { request: String(args.request), key: 'synthetic-remote-' + (gateway.submissions.length + 1), digest: sha256Hex(payload), ids: args.ids as string[], payload };
         gateway.submissions.push(sent);
         running = b.working;
         if (b.loseReceipt) { response.destroy(); return {}; }
         return { request: sent.request, ok: true, key: sent.key, digest: sent.digest, ids: sent.ids };
       }
+      if (name === 'install_component') {
+        const made = gateway.component.install(Buffer.from(String(args.blob), 'base64')), request = String(args.request);
+        if ('refused' in made) return { request, ok: false, stage: made.refused, reached_device: false, error: made.refused };
+        const key = 'synthetic-install-' + String(gateway.component.installations.length), ids = (made.answer.rows as Array<{ id: string }>).map((row) => row.id);
+        Object.assign(made.answer, { request, key, digest: made.digest, ids });
+        // The gateway starts anew with a component: the next two calls get no answer.
+        if (ids[0] === 'component') away = 2;
+        return { request, ok: true, key, digest: made.digest, ids };
+      }
+      const installed = gateway.component.installations.find(({ answer }) => answer.key === args.key);
+      if (installed !== undefined && name === 'inspect_blob') return gateway.component.working ? { state: 'working' } : { state: 'ended', exit: (installed.answer.rows as Array<{ outcome: string }>)[0]!.outcome === 'good' ? 0 : 1 };
+      if (installed !== undefined && name === 'read_blob') return installed.answer;
       if (name === 'inspect_blob') { gateway.calls.status++; return b.working ? { state: 'working' } : { state: 'ended', exit: 0 }; }
       if (name === 'read_blob') {
         gateway.calls.result++;
@@ -574,8 +590,19 @@ export interface CompileBed {
    * reads it: the build has another knowledge root from now on, and its command catalog has the members it had. Gives the root before and after.
    */
   newerReference(): Promise<{ before: string; after: string }>;
-  /** The compile workflow is published again in a newer version (the same files under the next version number) and the member installs it: from now on a run of it locks another pack. */
-  newerPack(): Promise<void>;
+  /**
+   * The compile workflow is published again in a newer version (the same files under the next version number) and the member installs it: from now on a run of it locks another pack.
+   * `installed` false: his client is connected all the while. The Hub tells it nothing, so his machine keeps the version before. Gives the version that is published.
+   */
+  newerPack(options?: { installed?: boolean }): Promise<string>;
+  /**
+   * An administrator puts a package in use at the Hub (component.ts makes them). The first time he also registers the executor that installs one. Nothing on the environment changes, nor the registered rule.
+   */
+  newerKit(kit: Kit): Promise<Kit>;
+  /** The rule of the executor as it is registered now. */
+  registeredRule(): Promise<Record<string, any>>;
+  /** What the client of the member does to install a pack that the Hub publishes: it fetches the files from the Hub, checks them against the digest and puts them in the place of the ones before. */
+  installPack(ref: string, digest: string): Promise<void>;
   /** The access level of one command gets another name in the command tree and the sync reads it: another root, and a command that is not the one it was. */
   newerAccess(): Promise<{ before: string; after: string }>;
   /** What the Hub answers of a run when a client asks whether a run opened now would seal the same inputs (/run-export/<run>/inputs). */
@@ -704,9 +731,11 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
   }
   files[treeKey] = { ...files[treeKey], body: Buffer.from(xml.replace('</scope>', () => inverse + '</scope>'), 'latin1') };
   const compilePack = await stage(join(staged, 'case-compile'));
+  // The member's machine has every pack of the Hub that has tools or roles, side by side.
+  for (const name of ['command-tools', 'mindmap-format', 'case-fidelity', 'failure-attribution']) await cp(join(PACK_DIR, '..', '..', 'skill', name), join(staged, name), { recursive: true });
   if (options.batch !== undefined) await batchSize(compilePack, options.batch, true);
   const world = await openWorld({
-    repositoryPacks: ['famx', 'build-site', 'test-bed', 'source-read', 'manual-store'],
+    repositoryPacks: ['famx', 'build-site', 'test-bed', 'source-read', 'manual-store', 'component-install'],
     packs: [compilePack, await stageRecompose('recompose', join(staged, 'recompose'))],
     buildSite: files,
     stubs: true,
@@ -817,15 +846,16 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
 
     const member = await world.person('synthetic-member-a');
     const other = await world.person('synthetic-member-b');
-    for (const person of [member, other]) for (const pack of ['test-bed', 'recompose', 'case-compile', 'source-read']) await hub.assignPack(person.principal, pack);
+    for (const person of [member, other]) for (const pack of ['test-bed', 'recompose', 'case-compile', 'source-read', 'component-install']) await hub.assignPack(person.principal, pack);
 
     // The gateway: the loopback executor the Hub dispatches to.
-    const gateway = playGateway(manifest, profileDoc.device_count);
+    const gateway = playGateway(contractDoc, manifest, profileDoc.device_count);
     if (options.mixedVersionProbes) {
       // Every probed helper answers, but its echo has no product build.
       gateway.behaviour.versionBySeat = Object.fromEntries(devices.flatMap((device, index) => device.type === 'load-balancer' || device.type === 'console' ? [] : [[index, null]]));
     }
-    const listenAsGateway = () => startEndpoint([...definition('x').allowed_tools, 'inspect_seat'], (name, args, response) => gateway.handle(name, args, response));
+    // The key that installs a component is another than the one that sends workbooks, and neither sees the tool of the other.
+    const listenAsGateway = () => startEndpoint((key) => [...definition('x').allowed_tools, 'inspect_seat', 'install_component'].filter((tool) => tool !== (key === 'synthetic-install-key' ? 'send_blob' : 'install_component')), (name, args, response) => gateway.handle(name, args, response));
     endpoint = await listenAsGateway();
     const certification = await hub.records.artifacts.ingest({
       bytes: Buffer.from('synthetic ownership certification of the story bed'),
@@ -879,6 +909,23 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
     const configured = withDocuments.success ? withDocuments.data : ExecutorDefinition.parse(described);
     const registered = await addSyntheticExecutor(hub.records, hub.hub.dispatch!.registry, admin.principal, configured, 'synthetic-dispatch-key');
     for (const person of [member, other]) await hub.records.authorizations.assignResource(admin.principal, registered.id, person.user.id);
+    /** The executor that installs a component on the environment: a key of its own at the same gateway, and an answer that brings the rule of the new component along. */
+    const installer = {
+      ...described,
+      max_bytes: 8388608,
+      allowed_tools: [...raw.allowed_tools.filter((tool) => tool !== 'send_blob'), 'inspect_seat', 'install_component'],
+      input_documents: { contract: 'runner-contract' },
+      // A refusal that says at which stage is one, and leaves nothing open.
+      receipt: { ...raw.receipt, stage: '/stage', reached_device: '/reached_device', stages: Object.fromEntries(['kit_malformed', 'signature_invalid', 'digest_mismatch', 'family_other', 'restart_unset', 'lease', 'bed_busy', 'staging'].map((stage) => [stage, 'target_rejected'])) },
+      premises: { ...described.premises, request_journal: { version: '1', evidence: ['src:' + certification.body.sha256] } },
+      precheck_context: { component: { observed: '/component', rule: { workflow: 'case-compile', slot: 'contract', expected: '/original/contract_sha256' } } },
+      conditions: [{ pointer: '/component/schema', equals: 'component-state@1' }],
+      calls: { ...raw.calls, precheck: { tool: 'inspect_slot', arguments: { component_only: true } }, submit: { ...raw.calls.submit, tool: 'install_component' } },
+      result: { ...raw.result, request_id: '/request', ownership: { pointer: '/ownership', value: 'component_journal', reason: '/ownership_reason' }, log: '/log', log_stale: '/stale', closing_marker: INSTALL_END,
+        document: { slot: 'contract', state: '/component/state', states: ['installed', 'already'], base: '/component/rule/base_contract_sha256', patch: '/component/rule/patch', digest: '/component/rule/contract_sha256', member: 'contract_sha256' } },
+      proof: { ...raw.proof, package: 'component-install', requirement: 'install', slot: 'request', items: '/items', warrant_id: 'component-install.install@' + COMPONENT_INSTALL_PACK.version },
+    };
+    let installs: string | undefined;
     if (options.mixedVersionProbes) {
       // A different executor registers the helpers' read probes. It is not the
       // case-compile executor, and the passive console has no command seat at all.
@@ -1204,7 +1251,7 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
         assert.equal(reply.status, 200, 'the inputs of ' + run + ': ' + reply.body.slice(0, 300));
         return JSON.parse(reply.body) as Awaited<ReturnType<CompileBed['inputsNow']>>;
       },
-      async newerPack() {
+      async newerPack({ installed = true } = {}) {
         packs += 1;
         // The pack as its next version, made the way a release makes it: one edit of the version and pack-files.ts --write. It is done in a copy of
         // the pack's directory that has the repository beside it, because the generator of the typed samples reads the Hub's parsers.
@@ -1219,7 +1266,8 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
         const tool = join(copy, 'pack-files.ts'), source = await readFile(tool, 'utf8'), stated = "version: '" + IDENTITY.version + "'";
         const [major, minor, patch] = IDENTITY.version.split('.').map(Number);
         assert.ok(source.includes(stated), 'pack-files.ts states the version of the pack');
-        await writeFile(tool, source.replace(stated, () => "version: '" + [major, minor, patch! + packs].join('.') + "'"));
+        const version = [major, minor, patch! + packs].join('.');
+        await writeFile(tool, source.replace(stated, () => "version: '" + version + "'"));
         await mkdir(directory);
         for (const argv of [['--write'], ['--stage', directory]]) execFileSync(process.execPath, [tool, ...argv], { stdio: 'pipe' });
         // as `circle-hub pack publish` does (decision 204): the test environments follow the version just published
@@ -1227,7 +1275,23 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
         assert.ok(opened !== null, 'the version just published can be opened');
         await followWorkflow(hub.hub.dispatch!.registry, opened, admin.principal);
         // the member installs the version the Hub publishes now, as the start tool asks of whoever has an older one
-        await cp(directory, compilePack, { recursive: true });
+        if (installed) await cp(directory, compilePack, { recursive: true });
+        return version;
+      },
+      async newerKit(kit) {
+        if (installs === undefined) {
+          installs = (await addSyntheticExecutor(hub.records, hub.hub.dispatch!.registry, admin.principal, ExecutorDefinition.parse(installer), 'synthetic-install-key')).id;
+          for (const person of [member, other]) await hub.records.authorizations.assignResource(admin.principal, installs, person.user.id);
+        }
+        await hub.hub.docs.put(admin.principal, kit.document, kit.file, { fileName: 'kit.json' });
+        return kit;
+      },
+      async registeredRule() { return JSON.parse(Buffer.from((await hub.records.objects.get((await hub.hub.docs.show('runner-contract'))!.sha256))!).toString('utf8')); },
+      async installPack(ref, digest) {
+        const into = await mkdtemp(join(staged, 'install-')), place = join(staged, ref.split('@')[0]!);
+        await installLocalTools(ref, digest, into, new URL(hub.mcpUrl), member.token);
+        await rm(place, { recursive: true, force: true });
+        await rename(join(into, ref), place);
       },
       async newerKnowledge() {
         const before = await rootNow();

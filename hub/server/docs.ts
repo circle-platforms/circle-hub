@@ -12,22 +12,24 @@ import { docPointerName, documentRevisions, parseDocId } from '../refs/api.ts';
 import { RunId } from '../../contracts/src/common.ts';
 import type { RunRecord } from '../../contracts/src/run.ts';
 import type { ExternalRead, ExternalReadContext, ExternalReaderPort, WorkflowStore } from '../ports.ts';
-import { suggestNames } from '../runs/api.ts';
+import { compareVersions, suggestNames } from '../runs/api.ts';
 import {
   RECORD_SCHEMAS,
   sha256Hex,
   type ActionBody,
   type ArtifactOrigin,
+  type IngestInput,
   type Principal,
   type RecordsKit,
   type SourceArtifact,
 } from '../records/api.ts';
+import { MAX_KIT_BYTES, isKitDocument, readKit } from './kits.ts';
 
 /** Name of a named document (the CLI's `doc put <name>` and the last segment of its external id). */
 export const DOC_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 /** The external object type a workflow's input slot declares to bind a named document (`accepts: ["doc:doc"]`). */
 export const DOC_EXTERNAL_TYPE = 'doc:doc';
-/** Largest file `doc put` stores. */
+/** Largest file `doc put` stores; a kit (kits.ts) may have MAX_KIT_BYTES. */
 export const MAX_DOC_BYTES = 2 * 1024 * 1024;
 /** component@version of this module's pointer moves and read manifests. */
 const COMPONENT = 'server.docs@1';
@@ -60,25 +62,53 @@ export interface DocInfo {
 }
 
 export interface DocPutResult extends DocInfo {
-  /** Pointer version after the move (1 for the first revision). Unchanged when the bytes were already current. */
+  /** Pointer version after the move (1 for the first revision). Unchanged when the bytes were already current, except for a kit. */
   version: number;
-  /** False when the same bytes were already the current revision (no move, no new revision). */
+  /** False when the same bytes were already the current revision (no new revision, and no move; a kit is put in use anew). */
   created: boolean;
   /** Credential scan findings of the stored bytes: above 0 they are held back until an admin accepts them. */
   findings: number;
   previous?: string;
 }
 
+export interface DocPutOptions {
+  fileName?: string;
+  mediaType?: string;
+  note?: string;
+  /** Replaces this revision and no other: where the document has another one by now, nothing is stored. */
+  expected?: string;
+}
+
+/** A copy of a document, or a file made of one, that is stored for the run that reads it. */
+export interface HandOver {
+  /** The external id without a revision, and the revision of the document that was read. */
+  id: string;
+  document: string;
+  revision: string;
+  artifact: SourceArtifact;
+  inputs: string[];
+  visibility: IngestInput['visibility'];
+  run: string | null;
+  startedAt: string;
+  /** What a projection and a person read of it, and what the record of the read says beside the document and its revision. */
+  meta: Record<string, unknown>;
+  detail: Record<string, unknown>;
+}
+
 export interface Docs {
-  put(admin: Principal, name: string, bytes: Uint8Array, options?: { fileName?: string; mediaType?: string; note?: string }): Promise<DocPutResult>;
+  put(admin: Principal, name: string, bytes: Uint8Array, options?: DocPutOptions): Promise<DocPutResult>;
   list(): Promise<DocInfo[]>;
   show(name: string): Promise<DocInfo | null>;
   reader: ExternalReaderPort;
+  /** Ends a read of the Hub's own: stores the facts about the copy and the record of the read, and answers with both. */
+  handOver(read: HandOver): Promise<ExternalRead>;
 }
 
 export interface DocsDeps {
   records: RecordsKit;
   workflows: WorkflowStore;
+  /** The version of a pack that is in use, null when there is none: a kit is not put in use before what it needs is published. */
+  publishedVersion: (pack: string) => Promise<string | null>;
   now?: () => Date;
   /**
    * Why this account may not read this named document though a run of his could: a document that belongs to somebody's environment is
@@ -123,17 +153,32 @@ export function createDocs(deps: DocsDeps): Docs {
   const { records } = deps;
   const now = deps.now ?? (() => new Date());
 
-  async function put(admin: Principal, name: string, bytes: Uint8Array, options: { fileName?: string; mediaType?: string; note?: string } = {}): Promise<DocPutResult> {
+  /** A kit goes in use everywhere at once, so what is wrong with it is told to the administrator who puts it there and not to the next run. */
+  async function checkKit(name: string, bytes: Uint8Array): Promise<void> {
+    const reading = readKit(name, bytes);
+    if (!reading.ok) throw new DocsError(reading.reason, reading.english);
+    for (const [pack, needed] of Object.entries(reading.kit.needs)) {
+      const published = await deps.publishedVersion(pack);
+      if (published === null || compareVersions(published, needed) < 0) throw new DocsError(`安装包 ${name} 需要 ${pack} ${needed}，没有保存；Hub 上现在的版本：${published ?? '无'}`, `The kit ${name} needs ${pack} ${needed} and was not saved. The version on the Hub now: ${published ?? 'none'}`, `先发布 ${pack} ${needed}，再放这个安装包`);
+    }
+  }
+
+  async function put(admin: Principal, name: string, bytes: Uint8Array, options: DocPutOptions = {}): Promise<DocPutResult> {
     if (!isAdmin(admin)) throw new DocsError(`没有叫 ${name.slice(0, 80)} 的命名文档`, `There is no named document ${name.slice(0, 80)}`);
     if (!DOC_NAME.test(name)) throw new DocsError(`命名文档的名字要写成小写字母开头的字母、数字或连字符，1 到 64 个字符：${name.slice(0, 80)}`, `The name of a document starts with a lower-case letter and has lower-case letters, digits and hyphens, 1 to 64 characters: ${name.slice(0, 80)}`);
     if (!(bytes instanceof Uint8Array)) throw new TypeError('bytes must be a Uint8Array');
-    if (bytes.byteLength > MAX_DOC_BYTES) throw new DocsError(`文件有 ${bytes.byteLength} 字节，超过命名文档的上限 ${MAX_DOC_BYTES} 字节（2 MiB），没有保存`, `The file has ${bytes.byteLength} bytes, more than the ${MAX_DOC_BYTES} bytes (2 MiB) of a named document, and was not saved`);
+    const kit = isKitDocument(name);
+    if (kit && bytes.byteLength > MAX_KIT_BYTES) throw new DocsError(`文件有 ${bytes.byteLength} 字节，超过安装包的上限 ${MAX_KIT_BYTES} 字节，没有保存`, `The file has ${bytes.byteLength} bytes, more than the ${MAX_KIT_BYTES} bytes of a kit, and was not saved`);
+    if (!kit && bytes.byteLength > MAX_DOC_BYTES) throw new DocsError(`文件有 ${bytes.byteLength} 字节，超过命名文档的上限 ${MAX_DOC_BYTES} 字节（2 MiB），没有保存`, `The file has ${bytes.byteLength} bytes, more than the ${MAX_DOC_BYTES} bytes (2 MiB) of a named document, and was not saved`);
     const sha256 = sha256Hex(bytes);
     const pointer = docPointerName(name);
     const current = await records.pointers.get(pointer);
-    if (current !== null && current.target === sha256) {
+    if (kit) await checkKit(name, bytes);
+    else if (current !== null && current.target === sha256) {
       return { name, sha256, size: bytes.byteLength, version: current.version, created: false, findings: 0 };
     }
+    const replaced = (): DocsError => new DocsError(`命名文档 ${name} 现在不是 ${options.expected!.slice(0, 12)} 这一版，这一份没有存上`, `The named document ${name} is not at the revision ${options.expected!.slice(0, 12)} now, and this one was not saved`);
+    if (options.expected !== undefined && current?.target !== options.expected) throw replaced();
     const stored = await records.artifacts.ingest({
       bytes,
       mediaType: options.mediaType ?? docMediaType(options.fileName),
@@ -146,10 +191,13 @@ export function createDocs(deps: DocsDeps): Docs {
     });
     for (let attempt = 0; ; attempt++) {
       const before = attempt === 0 ? current : await records.pointers.get(pointer);
-      const moved = await records.pointers.move({ name: pointer, expected: before?.target ?? null, next: sha256, by: admin, component: COMPONENT, ...(options.note === undefined ? {} : { note: options.note.slice(0, 500) }) });
+      // The same kit again: the time of the pointer says that it is in use anew, also for an environment that had gone back to the one before.
+      const again = before?.target === sha256;
+      const moved = await records.pointers.move({ name: pointer, expected: before?.target ?? null, next: sha256, by: admin, component: COMPONENT, ...(again ? { refresh: true, expected_action: before.action } : {}), ...(options.note === undefined ? {} : { note: options.note.slice(0, 500) }) });
       if (moved.moved) {
-        return { name, sha256, size: bytes.byteLength, version: moved.pointer.version, created: true, findings: stored.body.scan.findings.length, ...(before ? { previous: before.target } : {}) };
+        return { name, sha256, size: bytes.byteLength, version: moved.pointer.version, created: !again, findings: stored.body.scan.findings.length, ...(before && !again ? { previous: before.target } : {}) };
       }
+      if (options.expected !== undefined) throw replaced();
       if (attempt + 1 >= MOVE_ATTEMPTS) throw new DocsError(`命名文档 ${name} 正在被另一个发布改动，这一份没有存上`, `Another publication is changing the named document ${name}, and this one was not saved`, '重新运行这条命令');
     }
   }
@@ -235,6 +283,7 @@ export function createDocs(deps: DocsDeps): Docs {
     if (pointer === null) return absent(`Hub 里没有命名文档 ${parsed.name}${await readable(parsed.name)}`);
     const why = await denial();
     if (why !== null) return forbidden(why);
+    if (isKitDocument(parsed.name)) return forbidden('这是安装包，只由 Hub 自己读', '安装运行的输入写 kit:component:<组件名> 或 kit:libraries:<库组名>');
     const restricted = isAdmin(principal) || deps.restriction === undefined ? null : await deps.restriction(parsed.name, principal);
     if (restricted !== null) return forbidden(restricted, '请这套环境的主人把环境分享给你，或请管理员把它分配给你');
     const target = parsed.sha256 ?? pointer.target;
@@ -261,8 +310,16 @@ export function createDocs(deps: DocsDeps): Docs {
     if (artifact.body.read_tier !== 'model_readable') {
       return { ok: false, id: bare, reason: `命名文档 ${parsed.name} 的读取档位是“${labelOf('read_tier', artifact.body.read_tier)}”，不交给工作流` };
     }
+    return handOver({
+      id: bare, document: parsed.name, revision: target, artifact, inputs, visibility, run, startedAt,
+      meta: { title: `命名文档 ${parsed.name}`, name: parsed.name, revision: target, size: bytes.byteLength },
+      detail: { size: bytes.byteLength, pinned: parsed.sha256 !== null, reader: principal.id, purpose: String(context.purpose ?? '').slice(0, 200) },
+    });
+  }
+
+  async function handOver({ id, document, revision, artifact, inputs, visibility, run, startedAt, meta: facts, detail }: HandOver): Promise<ExternalRead> {
     const meta = await records.artifacts.ingest({
-      bytes: new TextEncoder().encode(JSON.stringify({ title: `命名文档 ${parsed.name}`, name: parsed.name, revision: target, size: bytes.byteLength })),
+      bytes: new TextEncoder().encode(JSON.stringify(facts)),
       mediaType: 'application/json',
       origin: { generated: { generator: COMPONENT, inputs } },
       author: { user: null },
@@ -284,23 +341,15 @@ export function createDocs(deps: DocsDeps): Docs {
       error_code: null,
       acceptance: null,
       codes: [],
-      detail: {
-        external: bare,
-        name: parsed.name,
-        sha256: target,
-        size: bytes.byteLength,
-        pinned: parsed.sha256 !== null,
-        reader: principal.id,
-        purpose: String(context.purpose ?? '').slice(0, 200),
-      },
+      detail: { ...detail, external: docIdOf(document), name: document, sha256: revision },
     };
     const manifest = await records.store.put<ActionBody>(
       { kind: 'action', schema: RECORD_SCHEMAS.action, provenance: 'observed', body, created_at: body.ended_at, index: [{ key: 'action.kind', value: 'read' }, ...(run === null ? [] : [{ key: 'action.run', value: run }])] },
     );
     return {
       ok: true,
-      id: bare,
-      revision: target,
+      id,
+      revision,
       artifacts: [
         { name: 'original', artifact },
         { name: 'meta', artifact: meta },
@@ -322,6 +371,7 @@ export function createDocs(deps: DocsDeps): Docs {
       return out;
     },
     show,
+    handOver,
     reader: {
       accepts: async (id: string) => typeof id === 'string' && id.startsWith('doc:doc:'),
       read,

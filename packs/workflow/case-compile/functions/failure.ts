@@ -6,11 +6,15 @@ import { CallFailure, englishCallError, isRecord } from './text.ts';
 
 /** `fault` is what none of the others is: something that went wrong in the compile itself. */
 export const FAILURE_KINDS = ['hub_silent', 'hub_failed', 'hub_denied', 'hub_refused', 'key_missing', 'booking_none', 'booking_over', 'booking_other', 'booking_no_device', 'workflow_missing', 'workflow_old', 'skill_other', 'builds_differ', 'build_unread', 'build_other', 'install_unproven',
-  'executor_unset', 'executor_differs', 'mind_map_unreadable', 'mind_map_refused', 'mind_maps_unread', 'source_unread', 'specification_unreadable', 'product_none', 'arguments', 'record_unreadable', 'pack_changed', 'workbook_full', 'step_differs', 'folder_changed', 'run_lacks', 'task_not_made', 'taken_over', 'fault'] as const;
+  'executor_unset', 'executor_differs', 'environment_old', 'environment_busy', 'outcome_unknown', 'mind_map_unreadable', 'mind_map_refused', 'mind_maps_unread', 'source_unread', 'specification_unreadable', 'product_none', 'arguments', 'record_unreadable', 'pack_changed', 'workbook_full', 'step_differs', 'folder_changed', 'run_lacks', 'task_not_made', 'taken_over', 'fault'] as const;
 export type FailureKind = (typeof FAILURE_KINDS)[number];
 /** With the kind go the facts that people are told: the key that is missing, the devices, the build, the workflow and its versions, what of the mind map the Hub does not take, or what could not be read; of a step the case (`k`, its number in the compile, or `autoid`), and where the records of the launch and the work folder have it (`was`, `now`). `english`: what the
-    error says to a model, where it says that; the line that the tool prints for it is Chinese. */
-export interface Failure { kind: FailureKind; english?: string; key?: string; bed?: string; devices?: string[]; builds?: Array<{ device: string; build: string }>; build?: string; workflow?: string; writing_batch?: number; version?: string; needed?: string; what?: string; k?: string; autoid?: string; was?: string; now?: string }
+    error says to a model, where it says that; the line that the tool prints for it is Chinese. `part`: what of the test environment has not the version (`needed`) that is in use at the Hub. */
+export interface Failure { kind: FailureKind; english?: string; key?: string; bed?: string; devices?: string[]; builds?: Array<{ device: string; build: string }>; build?: string; workflow?: string; writing_batch?: number; version?: string; needed?: string; skills?: SkillOther[]; what?: string; k?: string; autoid?: string; was?: string; now?: string; part?: EnvironmentPart }
+/** A part of a test environment that is brought up to date (tools/update-environment.ts), and how its update ended: by the names of the gateway (`state` and `step` of what it did, `stage` of what it refused), or in the words of the gateway or the Hub for people (`reason`, `todo`). `at`: when, where that was in an earlier launch. `hosts`: those that have not all of a set of libraries, with the ones that are missing or of another version there, and the ones that could not be looked at. */
+export interface EnvironmentPart { kind?: 'component' | 'rule' | 'libraries'; name?: string; state?: string; step?: string; stage?: string; at?: string; reason?: string; todo?: string; hosts?: Array<{ host: string; missing?: string[]; unconfirmed?: string[]; reason?: string }> }
+/** An installed pack that is not the version in use at the Hub; without `version` it is not installed. */
+export interface SkillOther { pack: string; version?: string; needed: string; digest?: string }
 export const FAILURE_SCHEMA = 'tool-failure@1';
 
 /** Gives an error its kind. */

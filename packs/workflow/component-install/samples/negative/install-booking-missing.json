@@ -1,0 +1,38 @@
+{
+  "id": "install_booking_missing",
+  "source": "author",
+  "check": "install",
+  "note": "合成反例：运行没有前驱",
+  "subject": {
+    "item": {
+      "id": "component",
+      "label": "执行器组件 demo-runtime 20300102-1",
+      "location": "src:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/json@1/p/beds/0",
+      "fields": {
+        "bed": "bed-a",
+        "name": "demo-runtime",
+        "release": "20300102-1",
+        "attempt": 1
+      }
+    },
+    "group": {
+      "kind": "component-install",
+      "bed": "bed-a",
+      "bed_pointer": "p/beds/0",
+      "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "request_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "item": "component",
+      "name": "demo-runtime",
+      "release": "20300102-1",
+      "attempt": 1
+    },
+    "predecessor": null
+  },
+  "expect": [
+    {
+      "verdict": "fail",
+      "code": "component-install.booking_missing",
+      "item": "component"
+    }
+  ]
+}

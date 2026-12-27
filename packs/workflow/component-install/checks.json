@@ -1,0 +1,20 @@
+{
+  "schema": "checks@1",
+  "checks": [
+    {
+      "id": "install",
+      "title": "派发参数绑定安装请求",
+      "function": {
+        "module": "functions/install.ts"
+      },
+      "applies": "item",
+      "subject": {
+        "module": "functions/subject.ts"
+      },
+      "judges": "artifact_under_verification",
+      "tier": "blocking",
+      "basis": "派发参数完全来自开运行时冻结的安装请求和清单，受理时和写意图前各查一次",
+      "table": "policies/install.json"
+    }
+  ]
+}

@@ -21,6 +21,7 @@ const SKILLS: ReadonlyArray<[string, string]> = [
   ['skill/write-agent-messages/SKILL.md', 'write-agent-messages'],
   ['skill/xml-format/SKILL.md', 'xml-format'],
   ['workflow/bed-install/SKILL.md', 'bed-install'],
+  ['workflow/component-install/SKILL.md', 'component-install'],
   ['workflow/case-compile/SKILL.md', 'case-compile'],
   ['workflow/case-compile/adjudicate/SKILL.md', 'recompose-adjudication'],
   ['workflow/case-compile/authority/SKILL.md', 'recompose-authority'],

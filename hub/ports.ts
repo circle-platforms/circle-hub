@@ -247,6 +247,9 @@ export interface ExternalReadContext {
   /** Whose credential and visibility the read uses: the user of a run, or an admin for a standing sync. */
   principal: Principal;
   run?: string | null;
+  /** For an input of a run that is being started: its workflow, and the run it follows, which the caller may read. */
+  workflow?: string;
+  predecessor?: string;
   /** Free text for the admin log, for example "sync" or "expected source". */
   purpose: string;
   /** A read for a run that is being started (it has no run id yet): what it reads is kept as a run's read would be. */
@@ -404,6 +407,8 @@ export interface RunInputsNow {
 export interface ExportedSuccessor { run: string; pack: string; started_at: string; predecessor: string | null; parameters: Record<string, unknown>; sources: Array<{ slot: string | null; reference: string }> }
 export interface ExportedJob {
   job: string; verification_run: string; plan_run: string; items: string[]; sha256: string; ended: 'done' | 'unknown' | null; outcome: string; frozen: boolean;
+  /** Where the target refused the job, by its own word. */
+  rejection_stage?: string;
   /** residue: the fact is about state that earlier work left on a device. A program asks this, and not the words of the fact. */
   missing_facts?: Array<{ fact: string; next_action: string; residue?: true }>; next_action?: string;
   member_missing_facts?: Array<{ fact: string; next_action: string; residue?: true }>;

@@ -669,6 +669,8 @@ export const RUNS: Readonly<Record<string, string>> = {
   "重新读取当前占用再决定是否释放": "Read again what is held now, then decide whether to release it",
   "缺少未终态作业事实": "It is not known which jobs have not reached a final state",
   "请管理员配置按键只读作业端口后重开运行": "Ask an administrator to configure the read-only interface that gives the jobs of a lease key, then start the run again",
+  "这套测试环境正在更新，更新做完以前不能释放": "This test environment is being updated. It cannot be released before the update is over",
+  "等更新做完再释放；更新的结果不明时，请管理员在 Hub 上处理": "Release it when the update is over. Where nobody knows what came of the update, ask an administrator to settle it on the Hub",
   "作业 {0} 还没有终态，本地释放停不了网关上的作业": "Jobs that have not reached a final state: {0}. A release in the Hub cannot stop a job on the gateway",
   "等它结束，或者请管理员用 circle-hub job status 看、用 job dispose 处置": "Wait until the job ends. Or ask an administrator to look at it with circle-hub job status and to decide what happens to it with job dispose",
   "这个前缀的租约不到期，不用续": "The leases of this prefix do not expire, so there is nothing to extend",

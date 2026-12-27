@@ -1,0 +1,51 @@
+{
+  "schema": "requirements@1",
+  "requirements": [
+    {
+      "key": "install",
+      "name": "安装请求核验",
+      "description": "安装请求由 Hub 用在用的安装包生成，发给前驱预订的那套测试环境。满足后由 Hub 派发。不证明装得上：以作业结果为准",
+      "target": "item",
+      "required": true,
+      "done_rule": "bookkeeping",
+      "layers": [
+        "static"
+      ],
+      "accepted_producer": "fact",
+      "checks": [
+        "install"
+      ],
+      "error_handling": []
+    }
+  ],
+  "effects": [
+    {
+      "id": "install_component",
+      "resource_kind": "executor",
+      "action": "submit",
+      "effect_class": "job",
+      "parameters": {
+        "policy": "policies/install.json",
+        "check": "install"
+      },
+      "release": {
+        "requirements": [
+          "install"
+        ],
+        "artifact": "install"
+      },
+      "trigger": "hub_template",
+      "budget": {
+        "count": 1,
+        "duration_ms": {
+          "executor_max_run_ms": true
+        }
+      },
+      "deadline_ms": 3600000,
+      "optional": false,
+      "policy_checks": [
+        "install"
+      ]
+    }
+  ]
+}

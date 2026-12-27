@@ -15,7 +15,7 @@ import { launchOf, ownLaunch } from '../functions/launch.ts';
 import { parseHubOrigin } from '../functions/client-cli.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, failCall, formatCallError, isRecord, isScopeFile, localMinute, parseCliOptions } from '../functions/text.ts';
-import { failureOf, failureOfRefusal, failureOfStatus, kindLine, ofKind, type Failure } from '../functions/failure.ts';
+import { failureOf, failureOfRefusal, failureOfStatus, kindLine, ofKind, type Failure, type SkillOther } from '../functions/failure.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { DOCUMENT_SLOTS, type DocumentSlot } from '../functions/bed-documents.ts';
 import { boundSpecifications, specificationInput } from '../functions/bound-specifications.ts';
@@ -37,6 +37,8 @@ export class NotReady extends Error {
   readonly code?: string;
   /** What did not happen, for a model that called the tool itself: the message is for people. */
   readonly english?: string;
+  /** The booking that the launch goes on with once this is put right, and that is not released for it. */
+  booking?: string;
   constructor(message: string, exitCode: SysExitCode = SYSEXITS.EX_UNAVAILABLE, code?: string, english?: string) {
     super(message);
     this.exitCode = exitCode;
@@ -86,6 +88,8 @@ export interface OpenOptions { subject: string; source?: string; product?: strin
   whole?: string;
   /** The plan run whose plans go along into this one. */
   quoted?: string;
+  /** This open begins the compile. A renewal, a rework and a later scope are none, whatever runs they open: only the command that a launch begins with says it (main). */
+  begins?: boolean;
   /** The specification files an earlier open of this compile bound and checked, for a new recomposition run of the same compile. */
   evidence?: string[];
   /**
@@ -249,7 +253,7 @@ export const readStdinLines = async (): Promise<string[]> => (await readStdinRaw
 /** By position: a blank line stays a line. */
 export async function readStdinByPosition(): Promise<string[]> { const lines = await readStdinRaw(); if (lines.at(-1) === '') lines.pop(); return lines; }
 
-function installedVersion(skillsRoot: string, pack: string): string | null {
+export function installedVersion(skillsRoot: string, pack: string): string | null {
   const file = join(skillsRoot, pack, 'pack.json');
   try { const value = JSON.parse(readFileSync(file, 'utf8')); return isRecord(value) && typeof value.version === 'string' ? value.version : null; } catch { return null; }
 }
@@ -264,19 +268,32 @@ const listFailure = (answer: ToolAnswer) => {
   const err = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors.find(isRecord) : undefined;
   return ofKind(failureOfRefusal(answer.envelope?.errors), new BookingRefusal(err?.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : err?.code === 'SOURCE_ABSENT' ? 'not_found' : err?.code === 'SOURCE_READ_FAILED' && err.path === '/booking/run' ? 'invalid_parameters' : 'temporarily_unavailable', String(err?.message ?? '未能读取当前账户预订的工作流文档'), String(err?.fix ?? '请检查预订编号和工作流分配')));
 };
-async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot: string): Promise<void> {
-  const workflow: string[] = [], kinds: Failure[] = [];
+/** The other packs whose tools and roles a compile runs from this machine. */
+const SKILLS_USED = ['command-tools', 'mindmap-format', 'case-fidelity', 'failure-attribution'];
+/**
+ * The packs on this machine beside those in use at the Hub. All that differ are named at once, so that one installation puts them right, and the booking stays with the compile that is about to begin.
+ * `begins`: no run of the compile exists yet. Afterwards only the two workflows are compared, which the Hub does not open in another version: a newer skill is no reason to stop a compile under way.
+ */
+async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot: string, { booking, begins = false }: { booking?: string; begins?: boolean }): Promise<void> {
+  const workflow: string[] = [], kinds: Failure[] = [], skills: SkillOther[] = [];
+  const compare = (pack: string, pub: Record<string, unknown>): void => {
+    const local = installedVersion(skillsRoot, pack), needed = String(pub.version);
+    if (local === needed) return;
+    workflow.push(local === null ? `本机没有装 ${pack} skill（${join(skillsRoot, pack)}）；下一步：用户用客户端的 skill 安装从 Hub 装上 ${pack} skill ${needed}（Hub 发布的版本），再开编译` : `本机 ${pack} skill 是 ${local}，Hub 发布的是 ${needed}；下一步：重装 ${needed} 再开编译`);
+    skills.push({ pack, needed, ...(local === null ? {} : { version: local }), ...(typeof pub.digest === 'string' ? { digest: pub.digest } : {}) });
+  };
   for (const pack of ['recompose', 'case-compile']) {
     const pub = packs.find((row) => row.id === pack);
     if (!pub) { workflow.push(`当前账户没有分配 ${pack} 工作流；下一步：请管理员为该账户或所在团队分配 ${pack}（Hub 上还没有发布时先发布）`); kinds.push({ kind: 'workflow_missing', workflow: pack }); continue; }
     const needed = neededVersion(skillsRoot, pack);
     if (needed !== null && String(pub.version).localeCompare(needed, 'en', { numeric: true }) < 0) { workflow.push(`Hub 发布的 ${pack} 是 ${String(pub.version)}，本机 case-compile ${installedVersion(skillsRoot, 'case-compile')} 至少需要 ${pack} ${needed}；下一步：请管理员在 Hub 上发布 ${pack} ${needed} 或更新的版本，重装 ${pack} skill 后再开编译`); kinds.push({ kind: 'workflow_old', workflow: pack, version: String(pub.version), needed }); continue; }
-    const local = installedVersion(skillsRoot, pack);
-    if (local === null) workflow.push(`本机没有装 ${pack} skill（${join(skillsRoot, pack)}）；下一步：用户用客户端的 skill 安装从 Hub 装上 ${pack} skill ${String(pub.version)}（Hub 发布的版本），再开编译`);
-    else if (local !== pub.version) workflow.push(`本机 ${pack} skill 是 ${local}，Hub 发布的是 ${String(pub.version)}；下一步：重装 ${String(pub.version)} 再开编译`);
-    if (local !== pub.version) kinds.push({ kind: 'skill_other', workflow: pack, needed: String(pub.version), ...(local === null ? {} : { version: local }) });
+    compare(pack, pub);
   }
-  if (workflow.length) throw ofKind(kinds[0]!, new NotReady(workflow.join('；另：'), SYSEXITS.EX_UNAVAILABLE, 'not_ready'));
+  for (const pub of begins ? packs.filter((row) => SKILLS_USED.includes(String(row.id)) && isRecord(row.local_tools)) : []) compare(String(pub.id), pub);
+  if (!workflow.length) return;
+  // What only an administrator can put right comes first: nothing that is installed here helps before that.
+  const failure: Failure = kinds[0] ?? { kind: 'skill_other', skills };
+  throw ofKind(failure, Object.assign(new NotReady(workflow.join('；另：'), SYSEXITS.EX_UNAVAILABLE, 'not_ready'), failure.kind === 'skill_other' && booking !== undefined ? { booking } : {}));
 }
 function bookingDocuments(value: unknown, options: Partial<OpenOptions>, bookingRun?: Record<string, unknown> | null, environments: readonly string[] = []): CompileDocuments {
   if (value === undefined) {
@@ -323,7 +340,7 @@ function ownBedRows(envelope: Record<string, unknown> | null): Array<{ run: stri
   }
   return rows;
 }
-function activeBookingsOf(envelope: Record<string, unknown> | null) {
+export function activeBookingsOf(envelope: Record<string, unknown> | null) {
   const byRun = new Map<string, { beds: Set<string>; devices: Set<string> }>();
   for (const row of ownBedRows(envelope)) {
     const dev = parseBedDevice(row.key), bed = dev?.bed ?? /^bed\/([^/]+)$/.exec(row.key)?.[1];
@@ -599,7 +616,7 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
     const overview = await call('list_task_packs', {});
     if (overview.failed) throw listFailure(overview);
     const active = activeBookingsOf(overview.envelope);
-    if (!active.size) { await checkReadiness(Array.isArray(overview.envelope?.packs) ? overview.envelope.packs.filter(isRecord) : [], skillsRoot); throw ofKind({ kind: 'booking_none' }, new BookingRefusal('not_found', '当前账户名下没有生效的测试环境预订', '请先用 test-bed 预订一套测试环境，或在启动时写明预订号')); }
+    if (!active.size) { await checkReadiness(Array.isArray(overview.envelope?.packs) ? overview.envelope.packs.filter(isRecord) : [], skillsRoot, { begins: options.begins }); throw ofKind({ kind: 'booking_none' }, new BookingRefusal('not_found', '当前账户名下没有生效的测试环境预订', '请先用 test-bed 预订一套测试环境，或在启动时写明预订号')); }
     if (active.size > 1) { const obs = observationMap(overview.envelope); throw new OpenDecision('booking', 'This account holds several bookings of test environments. Which one is this compile to use?', [...active.entries()].map(([run, g]) => { const builds = [...new Set([...g.devices].map((d) => obs.get(d)?.build).filter((b): b is string => Boolean(b)))], devices = [...g.devices].map((d) => (g.beds.size > 1 ? d : d.split('/').at(-1)!)); return { booking: run, beds: [...g.beds], devices, builds }; }), 'Start compile-flow again with booking set to the booking of the option that the user chose. The other arguments stay the same'); }
     return [...active.keys()][0]!;
   };
@@ -631,7 +648,7 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
   let installation: InstallReceipt | undefined, unread: string | undefined;
   try { ({ installation, unread } = await checkTargetBuild(call, options, booking, listedAnswer, readContextRun)); }
   catch (cause) { throw new BuildNotReady(booking, cause); }
-  await checkReadiness(packs, skillsRoot);
+  await checkReadiness(packs, skillsRoot, { booking, begins: options.begins });
   if (options.autoid !== undefined && (options.scope !== undefined || options.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
   const docOptions = fellBack ? { ...options, contract: undefined, inventory: undefined, profile: undefined } : options;
   const needsRun = docOptions.build === undefined || (docOptions.inventory === undefined && Array.isArray(listedAnswer.envelope?.booking_documents) && !(isRecord(listedAnswer.envelope.booking_documents[0]) && typeof listedAnswer.envelope.booking_documents[0].manifest === 'string'));
@@ -863,7 +880,7 @@ function validateOpenInput(input: { hub: string; judge?: string; booking?: strin
   return { origin: parseHubOrigin(input.hub), autoid };
 }
 
-export async function openCompileToFile(input: { hub: string; bearer: string; judge?: string; /** The specifications, or that there are none, come from a search (find-specifications.ts), and not from the user. */ searched?: boolean; /** The user had the compile that the folder held set aside, to begin anew. */ begunAnew?: boolean; subject: string; product?: string; build?: string; booking?: string; installRun?: string; bookingAcquired?: boolean; bookingFallback?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; previousPlan?: string; whole?: string; quoted?: string; spec?: SpecBinding[]; evidence?: string[];
+export async function openCompileToFile(input: { hub: string; bearer: string; judge?: string; /** The specifications, or that there are none, come from a search (find-specifications.ts), and not from the user. */ searched?: boolean; /** The user had the compile that the folder held set aside, to begin anew. */ begunAnew?: boolean; subject: string; product?: string; build?: string; booking?: string; installRun?: string; bookingAcquired?: boolean; bookingFallback?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; previousPlan?: string; whole?: string; quoted?: string; begins?: boolean; spec?: SpecBinding[]; evidence?: string[];
   /** The cut of a compile that is cut into scopes, at its first open: the record freezes it and the index of the scopes is written beside it. */
   selection?: Selection;
   /** The frozen mind map of a compile cut into scopes (what the later scopes are opened on); the first open names it for the record. */
@@ -871,7 +888,7 @@ export async function openCompileToFile(input: { hub: string; bearer: string; ju
   /** The open of a scope after the first: what it follows, and how many cases of the selection come before it. */
   later?: NonNullable<OpenOptions['later']> & { offset: number } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown> }> {
   const { origin, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : undefined);
-  const opts: OpenOptions = compact({ subject: input.subject, source: input.source, product: input.product, build: input.build, booking: input.booking, installRun: input.installRun, bookingFallback: input.bookingFallback || undefined, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, previousPlan: input.previousPlan, whole: input.whole, quoted: input.quoted, spec: input.spec?.length ? input.spec : undefined, evidence: input.evidence?.length ? input.evidence : undefined, later: input.later === undefined ? undefined : { source: input.later.source, knowledgeOf: input.later.knowledgeOf, spec: input.later.spec }, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined,
+  const opts: OpenOptions = compact({ subject: input.subject, source: input.source, product: input.product, build: input.build, booking: input.booking, installRun: input.installRun, bookingFallback: input.bookingFallback || undefined, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, previousPlan: input.previousPlan, whole: input.whole, quoted: input.quoted, begins: input.begins, spec: input.spec?.length ? input.spec : undefined, evidence: input.evidence?.length ? input.evidence : undefined, later: input.later === undefined ? undefined : { source: input.later.source, knowledgeOf: input.later.knowledgeOf, spec: input.later.spec }, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined,
     readSuccessors: connect === hubTools ? async (id: string) => JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(id)}/successors`, input.bearer)).toString('utf8')) : undefined,
     readJobs: connect === hubTools ? async (id: string) => JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(id)}/jobs`, input.bearer)).toString('utf8')) : undefined,
   }) as OpenOptions;
@@ -1178,7 +1195,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     const lines = await readStdin(), bearer = await requireBearerToken(async () => lines[0] ?? ''), scope = args.scope ? scopeFrom(args.scope) : undefined;
     // A single case and a recomposition that is gone on with are plain compiles, whatever --schedule says.
     const scheduled = args.schedule === undefined || args.autoid !== undefined || reuse !== undefined ? null : await scheduledOpen({ schedule: args.schedule, out: args.out!, hub: args.hub!, bearer, scope, exclude, subject: args.subject!, skillsRoot, ...(args.booking ? { booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes' } : {}) });
-    const { opened, record } = await openCompileToFile({ hub: args.hub!, bearer, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, installRun: args['install-run'], bookingAcquired: args['booking-acquired'] === 'yes', bookingFallback: args['booking-fallback'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, previousPlan: args['previous-plan'], spec, searched: args.searched === 'yes', begunAnew: args['begun-anew'] === 'yes', ...(scheduled?.given ?? {}) }, connect, skillsRoot, readRun, wait);
+    const { opened, record } = await openCompileToFile({ hub: args.hub!, bearer, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, installRun: args['install-run'], bookingAcquired: args['booking-acquired'] === 'yes', bookingFallback: args['booking-fallback'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, previousPlan: args['previous-plan'], begins: reuse === undefined && scheduled?.given.later === undefined, spec, searched: args.searched === 'yes', begunAnew: args['begun-anew'] === 'yes', ...(scheduled?.given ?? {}) }, connect, skillsRoot, readRun, wait);
     const batchWords = `，预计时长未知${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
     const scopeWords = scheduled?.plan === undefined ? '' : `；这是第 ${scheduled.plan.number} 个编译范围，共 ${scheduled.plan.total} 个，所选 ${scheduled.plan.cases} 条测试用例`;
     // The cut of the selection is kept in the record and the index; what is printed is the record of this scope.
@@ -1201,7 +1218,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     // A refusal that has a registered kind (not_ready: a workflow is not assigned or installed in the version the Hub publishes) says it in a last structured line,
     // for a caller that decides on the kind and not on the words. What the flow tells people goes by the line before it (functions/failure.ts).
     if (error instanceof NotReady && error.code) {
-      process.stdout.write(`无法编译：${words}\n${kind}${JSON.stringify({ schema: 'open-compile-error@1', code: error.code, message: error.message })}\n`);
+      process.stdout.write(`无法编译：${words}\n${kind}${JSON.stringify({ schema: 'open-compile-error@1', code: error.code, message: error.message, ...(error.booking === undefined ? {} : { booking: error.booking, keep_booking: true }) })}\n`);
       return error.exitCode;
     }
     process.stdout.write(`${error instanceof BookingRefusal || error instanceof ScheduleRefusal ? formatCallError(error) : '无法编译：' + words}\n${kind}`);

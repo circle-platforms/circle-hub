@@ -25,6 +25,8 @@ import { mayRestoreRequests,restoreLegacyRequests,restoreRecordedRequests } from
 import { canFollow, clearRequestWork, noteChanges, noteDeadlines, noteRequests, noteResultFacts, noteVisit, requestsAwaitWork, type MaintenanceMemory, type ResultFacts } from './maintenance-memory.ts';
 
 const RUN_PAGE_SIZE = 4;
+/** What the rounds remember of the jobs that others read. */
+type Watch = Pick<MaintenanceMemory, 'watching' | 'again' | 'unreached'>;
 const nextDue = (ctx: EngineContext) => new Date(ctx.now().getTime() + 86_400_000).toISOString();
 
 async function activeAdmin(ctx: EngineContext, label: string) {
@@ -62,7 +64,7 @@ export async function maintainRuns(base:EngineContext,stop:()=>boolean=()=>false
   const following=memory!==undefined&&canFollow(ctx)?memory:undefined;
   // Scheduled passes keep what they learned from a result; a pass asked for on its own keeps it for its own visits.
   const facts=memory?.results??new Map<string,ResultFacts>();
-  if(following){await noteChanges(ctx,following);noteDeadlines(following,started);}
+  if(following){await noteChanges(ctx,following);noteDeadlines(following,started);for(const run of following.again)following.visits.add(run);following.again.clear();}
   if(!following||following.fullAt===null||started-following.fullAt>=FULL_PASS_MS){
     if(following)following.requests.all=true;
     let cursor:string|null=null;
@@ -70,7 +72,7 @@ export async function maintainRuns(base:EngineContext,stop:()=>boolean=()=>false
       const page:Page<StoredRecord<RunRecord>>=await listRunRecords(store,{}, {limit:RUN_PAGE_SIZE,cursor});
       for(const run of page.items){await giveWay();if(stop())return;
         if(following)noteVisit(following,run.body,started);
-        await visitRun(ctx,run,reservations,facts,following?.watching);}
+        await visitRun(ctx,run,reservations,facts,following);}
       cursor=page.next;
     }while(cursor!==null);
     if(following){following.fullAt=started;following.visits.clear();following.started.clear();}
@@ -81,7 +83,7 @@ export async function maintainRuns(base:EngineContext,stop:()=>boolean=()=>false
       const run=await runById(store,id);
       if(!run)continue;
       noteVisit(following,run.body,started);
-      await visitRun(ctx,run,reservations,facts,following.watching);
+      await visitRun(ctx,run,reservations,facts,following);
     }
     // What the visits wrote: its requests are swept now, as the sweeps always came after the visits; its runs are visited next.
     await noteChanges(ctx,following);
@@ -103,11 +105,11 @@ export async function maintainRuns(base:EngineContext,stop:()=>boolean=()=>false
   if(work)clearRequestWork(work);
 }
 /** Everything maintenance does for one run. */
-async function visitRun(ctx:EngineContext,run:StoredRecord<RunRecord>,reservations:PassReservations,facts:Map<string,ResultFacts>,watching?:Map<string,number>):Promise<void>{
+async function visitRun(ctx:EngineContext,run:StoredRecord<RunRecord>,reservations:PassReservations,facts:Map<string,ResultFacts>,watch?:Watch):Promise<void>{
   const stopped=await abandonDecision(ctx,run.body.run);
-  if(stopped){await recoverManagement(ctx,run,stopped);await reconcileDispatch(ctx,run,reservations,watching);return;}
+  if(stopped){await recoverManagement(ctx,run,stopped);await reconcileDispatch(ctx,run,reservations,watch);return;}
   if(run.body.predecessor){const before=await runById(ctx.deps.records.store,run.body.predecessor);if(before)await answerSuccessorRequests(ctx,before.body,run);}
-  await reconcileDispatch(ctx,run,reservations,watching);
+  await reconcileDispatch(ctx,run,reservations,watch);
   await rootUpdateRequest(ctx,run);
   await ctx.lock(`submit:${run.body.run}`,()=>legacyResultRequests(ctx,run,facts));
   await recoverRun(ctx,run);
@@ -339,7 +341,7 @@ async function acceptedSourceRequests(ctx:EngineContext,listed:()=>Promise<Reque
   }
 }
 
-async function reconcileDispatch(ctx:EngineContext,stored:StoredRecord<RunRecord>,reservations:PassReservations,watching?:Map<string,number>):Promise<void>{
+async function reconcileDispatch(ctx:EngineContext,stored:StoredRecord<RunRecord>,reservations:PassReservations,watch?:Watch):Promise<void>{
   if(!ctx.deps.dispatch)return;
   const run=stored.body;
   const admin=await activeAdmin(ctx,'派发检查缺少具名管理员');
@@ -354,13 +356,19 @@ async function reconcileDispatch(ctx:EngineContext,stored:StoredRecord<RunRecord
     if(job.verification_run!==run.run)continue;
     const prior=[...actions].reverse().find(a=>a.body.detail.reconciled_job===job.job);
     const uncertain=jobUncertain(job);
-    const growing=watching?.get(job.job)!==undefined&&watching.get(job.job)!==job.status.events;
+    const watching=watch?.watching,growing=watching?.get(job.job)!==undefined&&watching.get(job.job)!==job.status.events;
+    if(growing)watch!.again.add(run.run);
     if(watching){if(uncertain)watching.set(job.job,job.status.events);else watching.delete(job.job);}
     if(!uncertain||growing||prior?.body.detail.events_after===job.status.events)continue;
     const at=ctx.now().toISOString();
     let events=job.status.events;
-    try{events=(await ctx.deps.dispatch.reconcile(by,job.job)).events;}
-    catch(error){ctx.log({traceId:null,run:run.run,what:'dispatch reconciliation',detail:String(error)});}
+    try{events=(await ctx.deps.dispatch.reconcile(by,job.job)).events;watch?.unreached.delete(job.job);}
+    catch(error){
+      if(watch?.unreached.get(job.job)!==events)ctx.log({traceId:null,run:run.run,what:'dispatch reconciliation',detail:String(error)});
+      watch?.unreached.set(job.job,events);
+      // Its target was not reached, so nobody has taken over a job that is at work, and the next round tries again. One whose outcome is not known waits for an administrator anyway.
+      if(job.status.outcome==='issued'&&!job.status.frozen){watch?.again.add(run.run);continue;}
+    }
     await putAction(ctx.deps.records.store,{action:'read_back',run:run.run,inputs:[],startedAt:at,endedAt:ctx.now().toISOString(),acceptance:null,codes:[],detail:{reconciled_job:job.job,events_before:job.status.events,events_after:events}});
   }
   jobs=await ctx.deps.dispatch.jobs(by,run.run,reading);

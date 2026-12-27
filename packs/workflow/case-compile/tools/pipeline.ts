@@ -1559,8 +1559,8 @@ async function dispatchAudit(state: PipelineState, c: CaseState, g: Pick<Gates, 
   const audits = join('cases', c.k, 'audit'), brief = (await pendingBriefs(audits))[0]!;
   const attempt = (c.audits ?? 0) + 1;
   const task = join('tasks', 'audit', `${c.k}-${c.attempts.write}-${attempt}.md`);
-  const note = [c.decision, ...absentNote(c.absent_seen), ...(c.turned_networks ?? []), ...(c.read_again ?? [])].filter(Boolean).join(' ');
-  const made = await g.run('case-compile', 'task-brief.ts', ['--role', 'fidelity', '--case', `${c.plan.index}.json`, '--brief', join(audits, brief), '--out', join(audits, brief.replace(/\.brief\.json$/, '.verdict.json')), '--task-file', task, '--rules', state.plan_dir, ...(note ? ['--note', note] : [])]);
+  const note = [c.decision, ...absentNote(c.absent_seen), ...(c.turned_networks ?? []), ...(c.read_again ?? [])].filter(Boolean).join(' '), reads = join(workRoot(state), READS_DIRECTORY);
+  const made = await g.run('case-compile', 'task-brief.ts', ['--role', 'fidelity', '--case', `${c.plan.index}.json`, '--brief', join(audits, brief), '--out', join(audits, brief.replace(/\.brief\.json$/, '.verdict.json')), '--task-file', task, '--rules', state.plan_dir, ...(existsSync(reads) ? ['--device-reads', reads] : []), ...(note ? ['--note', note] : [])]);
   if (made.code !== 0) throw ofKind({ kind: 'task_not_made', what: 'audit', autoid: c.autoid }, new Error(`生成保真审核任务失败（${c.autoid}）：${words(made)}`));
   c.stage = 'auditing'; c.audits = attempt; delete c.pending; delete c.audit_waits;
   return (c.action = taskFor(c, 'audit', AUDITOR, made.stdout.trim()));
@@ -4168,6 +4168,11 @@ export async function setAside(input: { state: string; open: string; recomposeDi
     const checkpoint = await readJson(join(dirname(input.state), CHECKPOINT_FILE)).catch(() => null), released = isRecord(checkpoint) && Array.isArray(checkpoint.released_bookings) ? checkpoint.released_bookings : [];
     for (const booking of kept.flatMap((compile) => compile.bookings)) if (released.includes(booking.run)) booking.released = true;
     await keepPrevious(kept);
+  } else {
+    // The list comes from a file of the work folder: what is moved by it is looked at as it was when it was made.
+    const numbered = one.into.startsWith(SET_ASIDE_PREFIX) && /^[1-9][0-9]*$/.test(one.into.slice(SET_ASIDE_PREFIX.length));
+    if (!numbered) throw ofKind({ kind: 'folder_changed' }, new CallFailure('invalid_parameters', `previous-compiles.json 里的 ${String(one.into).slice(0, 80)} 不是收起编译的目录`, '放回原来的 previous-compiles.json'));
+    one.names = inWorkFolder(one.names, '放回原来的 previous-compiles.json', { kind: 'folder_changed' });
   }
   await mkdir(one.into, { recursive: true });
   // The words of the user stay, and what they were for this compile is kept with it.
@@ -4194,9 +4199,13 @@ async function compileNames(input: { state: string; open: string; recomposeDir: 
   const firstDelivery = schedule?.scopes[0]?.delivery, runs = [input.recomposeDir, input.planDir];
   // Archive the retired retry records along with older compile folders; they do not drive the current workflow.
   const named = [SEARCH_DIRECTORY, 'agent-ends.json', 'agent-hook.json', 'agent-return-claims', ...(schedule !== null ? [SCOPES, FINAL_DELIVERY, ...(typeof firstDelivery === 'string' ? [firstDelivery] : [])] : []), records, `${records}-submit`, ...batchSubmits, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds,
-    join(dirname(input.state), STOPS_FILE), batchRunsPath(input.open), ...runs.map((name) => `${name.replace(/\/+$/, '')}.part`), ...runs, join(dirname(input.state), CHECKPOINT_FILE), input.state, input.open].map((name) => normalize(name).replace(/\/+$/, ''));
-  const outside = named.find((name) => isAbsolute(name) || name === '.' || name.split(/[\\/]/)[0] === '..');
-  if (outside !== undefined) throw new CallFailure('invalid_parameters', `${outside} 不在工作目录里`, '--state、--open、--recompose-run 和 --plan-run 写工作目录里的相对路径');
+    join(dirname(input.state), STOPS_FILE), batchRunsPath(input.open), ...runs.map((name) => `${name.replace(/\/+$/, '')}.part`), ...runs, join(dirname(input.state), CHECKPOINT_FILE), input.state, input.open];
+  return inWorkFolder(named, '--state、--open、--recompose-run 和 --plan-run 写工作目录里的相对路径');
+}
+/** The names of what is moved, each in its plain form, and none of them outside the work folder. */
+function inWorkFolder(names: readonly string[], next: string, kind?: Failure): string[] {
+  const named = names.map((name) => normalize(name).replace(/\/+$/, '')), outside = named.find((name) => isAbsolute(name) || name === '.' || name.split(/[\\/]/)[0] === '..');
+  if (outside !== undefined) { const error = new CallFailure('invalid_parameters', `${outside} 不在工作目录里`, next); throw kind === undefined ? error : ofKind(kind, error); }
   return [...new Set(named)];
 }
 /** What a launch has to know of the compiles set aside in this folder. `cut`: one of them has not wholly moved, or an earlier version of the workflow left files of one behind: no compile has a round, a state or a downloaded run without its open record. */
@@ -4544,7 +4553,17 @@ async function settleBookings(input: ClosingInput, { origin, state, openRecord }
   let decisions = decide(toSettle, { keep: input.keepBooking === true, release: input.releaseBooking === true }, await releasedBookings(input.statePath));
   if (held !== undefined) decisions = holdAll(decisions, held);
   const release = deps.release ?? ((run: string, inventory: string) => releaseBooking(hubTools(origin, input.token, 60_000), run, inventory));
-  return carryOut(decisions, release, inventoryOrDefault);
+  return carryOut(decisions, async (run, inventory) => {
+    const settled = await release(run, inventory), reason = settled.state === 'not_released' ? await updateUnder(origin, input.token, run, deps.retry) : undefined;
+    return reason === undefined ? settled : { run, state: 'kept', asked: false, reason };
+  }, inventoryOrDefault);
+}
+/** Why the Hub does not release a booking under which the environment is being updated, for people. No file of the compile names such a run (tools/update-environment.ts). */
+async function updateUnder(origin: string, token: string, booking: string, retry?: RetryControl): Promise<string | undefined> {
+  try {
+    const seen: unknown = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${encodeURIComponent(booking)}/components`, token, retry))), busy = isRecord(seen) && isRecord(seen.busy) ? seen.busy : {};
+    return busy.update !== true ? undefined : busy.lost === true ? '测试环境更新的结果不明，要管理员在 Hub 上处理' : '测试环境的更新还没有做完';
+  } catch { return undefined; }
 }
 
 const releasedRuns = (outcomes: readonly SettledBooking[]): string[] => outcomes.filter(({ settled }) => settled.state === 'released').map(({ settled }) => settled.run);

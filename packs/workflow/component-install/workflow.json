@@ -1,0 +1,58 @@
+{
+  "schema": "workflow@1",
+  "predecessor": "required",
+  "inputs": [
+    {
+      "slot": "inventory",
+      "role": "subject",
+      "description": "测试环境清单：预订这套环境用的那份命名文档（json@1 解析，形状 test-bed-manifest@1）",
+      "accepts": [
+        "doc:doc"
+      ],
+      "required": true,
+      "many": false
+    },
+    {
+      "slot": "contract",
+      "role": "expected",
+      "description": "执行器规则文档：这套环境的用例执行器所用的那一份命名文档。装好组件以后，由 Hub 登记它的新一版",
+      "accepts": [
+        "doc:doc"
+      ],
+      "required": true,
+      "many": false,
+      "executor_document": true
+    },
+    {
+      "slot": "request",
+      "role": "artifact_under_verification",
+      "description": "安装请求：只写 kit:component:<组件名> 或 kit:libraries:<库名>，不写版本。Hub 用管理员设为在用的安装包、现在登记的规则和这次预订里的安装次数拼成请求，原样发给测试环境",
+      "accepts": [
+        "kit:component",
+        "kit:libraries"
+      ],
+      "required": true,
+      "many": false
+    }
+  ],
+  "parameters": [
+    {
+      "name": "bed",
+      "description": "要更新的测试环境名（清单里的名字）；整台须已由本运行的前驱（test-bed 的整台预订）持有",
+      "required": true,
+      "schema": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    }
+  ],
+  "product": {
+    "catalogs": []
+  },
+  "context": [],
+  "subject": "inventory",
+  "projection": {
+    "module": "functions/project.ts"
+  }
+}

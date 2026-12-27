@@ -18,7 +18,9 @@ import { readSlots, type PlanSlots, type PlanStep } from './slots.ts';
 import { isRecord } from './text.ts';
 
 /** One step as the workbook has it. where: the object and the method that it calls. line: the command or the text that it sends. does: what its call says of it. looks: its command only reads. setsUp: the plan names it as what a precondition needs. checked: a check reads its output. */
-export interface StepSeen { description?: string; where: string; line?: string; does?: 'wait' | 'undo' | 'pick' | 'device' | 'host'; looks?: boolean; setsUp?: boolean; checked?: boolean }
+export interface StepSeen {
+  /** The text of the script that the step runs. */
+  program?: string | undefined; description?: string; where: string; line?: string; does?: 'wait' | 'undo' | 'pick' | 'device' | 'host'; looks?: boolean; setsUp?: boolean; checked?: boolean }
 
 const NUMBER = '[0-9０-９一二三四五六七八九十两几]+';
 /** Words of the workings of a compile: its rounds, its record, its stages and roles, its statements to an auditor. 轮询 is a method, and 三轮 is no round of a compile: only one that is counted or pointed at is meant. */
@@ -40,7 +42,7 @@ const PLAIN: ReadonlyArray<[RegExp, string]> = [
 /** What leads to the object or the means of an act. Words that begin with the same sign and are others are left out. */
 const LEADS = '在(?![线册])|把|将(?![要会被来在于])|对(?![端外方照比应象])|为(?!了)|向(?![上下])|从(?![属而])|由(?!于)|用(?![例户途于])|以(?![太及便后前上下内外免])|给(?!出)|让|使用|通过|经(?=由)|到(?![达期])';
 /** Verbs that say what a step does. A word that is as often the name of a thing, such as 请求 or 触发, is not among them: a clause that has no other verb is said by its call. */
-const ACTS = '部署|补发|补齐|补上|编译|接收|收到|创建|新建|建立|建成|移出|移到|移入|选中|选出|挑出|产生|定义|添加|加入|加回|新增|增加|绑定|关联|挂接|挂入|挂到|指定|设置|设为|设成|配置|调整|修改|改为|改用|改回|改成|切换|启用|开启|打开|使能|禁用|关闭|停用|停止|终止|结束|删除|移除|清除|清空|清理|撤销|恢复|还原|执行|运行|启动|重启|拉起|放置|放到|投放|下发|暂存|写入|写出|写成|写到|保存|存入|存到|转存|复制|拷贝|上传|下载|传到|传入|导入|导出|激活|安装|注册|登记|登录|登出|进入|退出|断开|建链|读取|读回|读出|再读|查看|查询|回读|回查|再查|列出|显示|打印|展示|回显|采集|收集|抓取|取出|取回|取得|取到|提取|摘出|计算|对照|对比|比较|比对|核对|检查|核验|校验|确认|验证|测量|观察|观测|监视|检索|过滤|轮询|等待|等候|等到|暂停|休眠|停留|发起|发送|发出|发布|发往|发给|访问|调用|重发|上送|推送|回应|回复|生成|构造|构建|制造|签发|加密|解密|保持|维持|释放|刷新|探测|申请|预订|开始';
+const ACTS = '停掉|清掉|删掉|部署|补发|补齐|补上|编译|接收|收到|创建|新建|建立|建成|移出|移到|移入|选中|选出|挑出|产生|定义|添加|加入|加回|新增|增加|追加|绑定|关联|挂接|挂入|挂到|指定|设置|设为|设成|配置|调整|修改|改为|改用|改回|改成|切换|启用|开启|打开|使能|禁用|关闭|停用|停止|终止|结束|删除|移除|清除|清空|清理|撤销|恢复|还原|执行|运行|启动|重启|拉起|放置|放到|投放|下发|暂存|写入|写出|写成|写到|保存|存入|存到|转存|复制|拷贝|上传|下载|传到|传入|导入|导出|激活|安装|注册|登记|登录|登出|进入|退出|断开|建链|读取|读回|读出|再读|查看|查询|回读|回查|再查|列出|显示|打印|展示|回显|采集|收集|抓取|取出|取回|取得|取到|提取|摘出|计算|对照|对比|比较|比对|核对|检查|核验|校验|确认|验证|测量|观察|观测|监视|检索|过滤|轮询|等待|等候|等到|暂停|休眠|停留|发起|发送|发出|发布|发往|发给|访问|调用|重发|上送|推送|回应|回复|生成|构造|构建|制造|签发|加密|解密|保持|维持|释放|刷新|探测|申请|预订|开始';
 /** Words in which 后 is no word for later. */
 const LATER = '(?:以后|之后|(?<![前先最然今背幕])后(?![端台缀续置方面者备门]))';
 /** How an act begins: with its verb, or with what leads to its object. "启用后…" says what holds then. */
@@ -98,8 +100,15 @@ const NAMES = /[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+|[A-Za-z]+(?:-[A-Za-z]*\d+)
 const verbOf = (clause: string): string => ACT.exec(clause.replace(/[“‘《「『][^”’》」』]*[”’》」』]/gu, ''))?.[0] ?? '';
 /** Whether a clause has an act. One that begins with 把 or 将 is an act by its form, whatever its verb is. */
 const acts = (clause: string): boolean => verbOf(clause) !== '' || /^(?:在[^，把将]{1,24})?(?:把|将(?![要会被来在于]))/u.test(clause);
-/** Whether a text may stand: in length, with no word of the workings, no name that the commands do not have, and nothing that begins or ends in the middle of something. */
-const stands = (text: string, known: string): boolean => text.length >= LEAST && text.length <= MOST && !WORKINGS.test(text) && (text.match(NAMES) ?? []).every((name) => known.includes(name))
+/** Whether the commands or the scripts of the plan have a name. One that they do not have is an id or a field of the compile. */
+type Known = (name: string) => boolean;
+/**
+ * A clause that says how something is or under what the act is done, by its form: "复用统计是累积值", "服务类型为 Unary RPCs", "客户端与虚拟服务同网段", "不带虚拟服务名", "以本机地址为源", "紧接上一步", "会话跨用例共享"; and one that has no word of the
+ * language of the workbook. Where it has no verb of the list above either, it only leads on.
+ */
+const SAYS_HOW = /^\P{Script=Han}*$|以[^，]{2,60}为[^，]{1,8}$|^(?:紧接|按|依|据)|会话[^，]{0,12}(?:内$|跨用例)|^[^，]{2,40}的[^，]{1,16}为[^，]+$|^(?:不|未|没|无)|^(?!在|从|为|给|由|以|用|对|向|把|将|让)[^，]{1,16}?(?:是|为)|^[^，]{1,8}不|^[^，]{1,16}与[^，]{1,16}(?:同|相同|一致)[^，]{0,4}$/u;
+/** Whether a text may stand: in length, with no word of the workings, no name that nothing of the plan has, and nothing that begins or ends in the middle of something. */
+const stands = (text: string, known: Known): boolean => text.length >= LEAST && text.length <= MOST && !WORKINGS.test(text) && (text.match(NAMES) ?? []).every(known)
   && [...QUOTES, '()'].every(([open, end]) => text.split(open!).length === text.split(end!).length) && !/^[的与和及或次、]|[的与和及或、,]$/u.test(text);
 
 /** The clause without the word that joins it to the one before and without a ground at its beginning, where the act follows at once, and in the words of its readers. "按记录名回显" says how, and stays. */
@@ -108,32 +117,34 @@ function bare(clause: string): string {
   const from = ends.find((at) => at > ground && ACT_FROM.test(said.slice(at))) ?? 0;
   return PLAIN.reduce((text, [is, to]) => text.replace(is, to), said.slice(from)).replace(/\s+/g, ' ').trim();
 }
-/** An act as it may stand. null: it may not. */
-function actOf(clause: string, known: string): string | null {
-  const ended = (text: string, end: RegExp): string => { const kept = text.replace(end, '').trim(); return kept.length >= LEAST && verbOf(kept) !== '' ? kept : text; };
+/** An act as it may stand. null: it may not. `plain`: its verb is none of those above, so behind 把 it cannot be told whether what is left has it. */
+function actOf(clause: string, known: Known, plain = false): string | null {
+  const ended = (text: string, end: RegExp): string => { const kept = text.replace(end, '').trim(); return kept.length >= LEAST && (plain ? !/把|将/u.test(kept) : verbOf(kept) !== '') ? kept : text; };
   const said = ended(ended(clause, FILED), PURPOSE);
-  return stands(said, known) && acts(said) && !REASON.test(said) ? said : null;
+  return stands(said, known) && (plain || acts(said)) && !REASON.test(said) ? said : null;
 }
 /**
  * The act of a description: its first clause that does not only lead on to another one. null: that clause has no act, or one that may not stand. No clause behind it stands in then, for it says why, or what comes of it: of 139
- * texts from such clauses a good many told a purpose or a result.
+ * texts from such clauses a good many told a purpose or a result. The clause that a description begins with needs no verb of the list above, as long as it does not say how something is: "客户端在两条链路各发一次请求" and "在后台主机起两个端口的应答端"
+ * were said by their calls, 44 steps of one real compile and 111 descriptions of the ones before.
  */
-function actIn(body: string, known: string): string | null {
-  const clauses = clausesOf(body).map(bare).filter((clause) => clause.length >= LEAST), at = clauses.findIndex((clause, i) => !LEADS_ON.test(clause) && !WHEN.test(clause)), clause = clauses[at] ?? '';
-  return !acts(clause) || STATE.test(clause) || at > 0 && !ACT_FROM.test(clause) ? null : actOf(clause, known);
+function actIn(body: string, known: Known): string | null {
+  const clauses = clausesOf(body).map(bare).filter((clause) => clause.length >= LEAST), at = clauses.findIndex((clause) => !LEADS_ON.test(clause) && !WHEN.test(clause) && (acts(clause) || !SAYS_HOW.test(clause))), clause = clauses[at] ?? '';
+  const plain = at === 0 && !acts(clause);
+  return !plain && !acts(clause) || STATE.test(clause) || at > 0 && !ACT_FROM.test(clause) ? null : actOf(clause, known, plain);
 }
 /** What a part of a file is said by: the clause that puts the file somewhere. */
-function putIn(body: string, known: string): string | null {
+function putIn(body: string, known: Known): string | null {
   const clause = clausesOf(body).map(bare).find((one) => /放置|放到|投放|下发|写入|暂存|部署|上传|拷贝|复制|保存|存入|存到|传到|传入|补齐|生成|安装/u.test(one) && !REASON.test(one));
   return clause === undefined ? null : actOf(clause, known);
 }
 /** What a step that takes a value out of an output is said by: the clause that takes it. */
-function takeIn(body: string, known: string): string | null {
+function takeIn(body: string, known: Known): string | null {
   const taking = clausesOf(body).map(bare).findLast((one) => /(?:取出|取得|取回|取到|读出|提取|摘出|选出|选中)/u.test(one) && !REASON.test(one));
   return taking === undefined ? null : actOf(taking.replace(/(?<!合)(?:并且?|，)?(?:存入|转存|写入|保存到)[^，]{0,16}寄存器.*$/u, ''), known);
 }
 /** What a wait is said by: what it waits for, in the first clause. null: that clause says only when the wait is, or how long. */
-function waitIn(body: string, known: string): string | null {
+function waitIn(body: string, known: Known): string | null {
   const first = clausesOf(body)[0] ?? '', rest = bare(first.replace(new RegExp(`^(?:短暂|再|继续|加长)?等待\\s*(?:约?\\s*${NUMBER}\\s*(?:秒|分钟|毫秒))?|^留出[^，让]{0,8}(?=让)`, 'u'), '').replace(new RegExp(`(?:${LATER}(?:(?:再|才)[^，]*)?|(?<!不)(?:再(?!次)|才)[^，]*)$`, 'u'), ''));
   return stands(rest, known) && !REASON.test(first.replace(/生效$/u, '')) && ![first, rest].some((text) => /(?:等待|等候|停留|间隔|暂停)(?:约?\s*\d+\s*\S{1,2})?$/u.test(text)) ? rest : null;
 }
@@ -146,13 +157,21 @@ const FAMILIES: ReadonlyArray<[string, RegExp]> = [
   ['前置', /前置|前提|准备|预检|环境|补齐|登记|构造|场景|补充/u], ['清理', /清理|收尾|恢复|还原|撤销/u], ['等待', /等待|等候|延时|间隔/u],
   ['步骤', /动作|被测|作者|原句|触发|步骤|客户端|请求|配置|添加|定义/u], ['查看', /查|看|观察|观测|核|判|诊断|验证|读|对照|基线|确认/u],
 ];
-/** One of the six labels: by the call where it says it, then by the act itself, then by the label of the plan. own: the act stands in the words of the plan. A host that queries sends a request, and only what the plan calls it says that this is a look. */
+/** The labels that a plan can give a step itself. */
+const GIVEN = /^(?:前置|步骤|查看|清理)$/u;
+/**
+ * One of the six labels: by the call where it says it, then the one that the plan gives itself, then by the act, then by what else the plan has in the place of a label. own: the act stands in the words of the plan. A host that queries sends a
+ * request, and only what the plan calls it says that this is a look.
+ */
 function labelOf(step: StepSeen, label: string, act: string, own: boolean): string {
   if (step.does === 'undo') return '清理';
   if (step.does === 'wait') return '等待';
   if (step.does === 'pick') return '取值';
   const family = FAMILIES.find(([, words]) => words.test(label))?.[0], verb = own ? verbOf(act) : '', reads = LOOK.test(verb) && !/^[把将]/u.test(act);
-  if (step.looks) return '查看';
+  // A policy counts a command that clears counters among those that only read. Where the plan has a label of its own and says an act that is no look, that stands.
+  if (step.looks && !(GIVEN.test(label) && own && !LOOK.test(verb))) return '查看';
+  // Another command of a device is no look, whatever the plan calls it. Until 3.54.0 the act came first here: "清理：停掉本用例启动的进程" had no verb known but 启动 and became 前置.
+  if (GIVEN.test(label) && !(label === '查看' && step.does === 'device')) return label;
   if (/^(?:再|短暂|继续)?等待/u.test(act) || family === '等待' && /停留|休眠|暂停/u.test(act)) return '等待';
   if (/^(?:清理|撤销)|^(?:删除|移除|清除|停止|结束|终止)[^，]*(?:残留|遗留|暂存|临时|进程|日志)/u.test(act) && family !== '前置' && family !== '步骤') return '清理';
   if (/^(?:暂存|放置|部署)$/u.test(verb)) return '前置';
@@ -179,7 +198,7 @@ function headOf(written: string): RegExpExecArray | null {
   return found && /^(?:把|将|为|对(?!端|照|比)|向|从|在)|^(?:添加|创建|新建|定义|配置|设置|启用|关闭|删除|执行|生成)[^A-Za-z0-9]{0,8}[A-Za-z0-9]/u.test(bare(found[1]!)) ? null : found;
 }
 
-function stepText(step: StepSeen, known: string): string {
+function stepText(step: StepSeen, known: Known): string {
   const given = (step.description ?? '').trim().replace(AGAIN, ''), part = PART_OF.test(given), written = given.replace(PART_OF, '').trim();
   // Writers copy this line of the program into their plans and word it anew. It does the same there.
   if (written === HOST_WIDTH_TEXT || step.line?.trim() === HOST_WIDTH_LINE) return HOST_WIDTH_TEXT;
@@ -192,7 +211,8 @@ function stepText(step: StepSeen, known: string): string {
 
 /** The descriptions of all steps of a plan as the workbook has them. A file that is sent in parts says in each how many there are; steps whose output is checked have no text twice, for the log names a step by it. */
 export function workbookTexts(steps: readonly StepSeen[]): string[] {
-  const known = steps.map((step) => `${step.line ?? ''}\n${step.where}`).join('\n');
+  const lines = steps.map((step) => `${step.line ?? ''}\n${step.where}`).join('\n'), programs = [...new Set(steps.flatMap(({ program }) => program ?? []))];
+  const known: Known = (name) => lines.includes(name) || programs.some((program) => new RegExp(`(?<![A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`).test(program));
   const shown = steps.map((step) => stepText(step, known)), given = steps.map((step) => step.description ?? '');
   for (let at = 0; at < steps.length; at++) {
     if (PART_OF.exec(given[at]!)?.[1] !== '1') continue;
@@ -233,13 +253,13 @@ export function stepsSeen(slots: PlanSlots): StepSeen[] {
   const plan = sourcePlan(slots), context = isRecord(plan) && isRecord(plan.block_context) ? plan.block_context : {}, setUp = new Set((Array.isArray(context.preconditions) ? context.preconditions.filter(isRecord) : []).flatMap((one) => (Array.isArray(one.established_by) ? one.established_by.map(String) : [])));
   return slots.steps.map((step, i) => ({
     description: step.description, where: `${step.object}.${step.method}`, line: typeof step.args[0] === 'string' ? step.args[0] : '', ...(step.cleanup === true ? { does: 'undo' as const } : {}),
-    setsUp: step.precondition_source !== undefined || step.id !== undefined && setUp.has(step.id.replace(/_(?:part\d+|width)$/, '')), checked: slots.expects.some((expect) => expect.after === i + 1),
+    program: slots.scripts?.find((script) => step.args.includes(script.name))?.program, setsUp: step.precondition_source !== undefined || step.id !== undefined && setUp.has(step.id.replace(/_(?:part\d+|width)$/, '')), checked: slots.expects.some((expect) => expect.after === i + 1),
   }));
 }
 /** Their texts in the workbook. Whoever reads the log of a run finds a step by the same text, so it needs the same profile and policy. */
 export const textsUnder = (steps: readonly StepSeen[], facts: CallFacts): string[] => workbookTexts(steps.map((step) => {
-  const at = step.where.indexOf('.'), does = step.does ?? doesOf(facts.roles(step.where.slice(0, at), step.where.slice(at + 1))), line = step.line?.trim() ?? '';
-  return { ...step, does, looks: does === 'device' ? facts.reads(line) : does === 'host' && line !== '' && readonlyLinuxProblem(line) === null };
+  const at = step.where.indexOf('.'), roles = facts.roles(step.where.slice(0, at), step.where.slice(at + 1)), does = step.does ?? doesOf(roles), line = step.line?.trim() ?? '';
+  return { ...step, does, looks: does === 'device' ? facts.reads(line) || roles.includes('device_readonly_shell') : does === 'host' && line !== '' && readonlyLinuxProblem(line) === null };
 }));
 /** The texts of the rows of a plan, for the maker of a workbook and for whoever reads it back. again: the steps that the executor reads again (repeat-read.ts); their row says so behind its text. */
 export function rowTexts(slots: PlanSlots, again: ReadonlyMap<number, PlanStep>, facts: CallFacts): string[] {
@@ -254,7 +274,7 @@ export function stepsOfData(data: unknown): StepSeen[] | undefined {
 /** What a script is for, in the sheet of the scripts: the first clause under the same conditions. It names a program as often as it says what that does. */
 export function purposeText(purpose: string, name: string): string {
   const first = bare(clausesOf(unbracketed(purpose))[0] ?? '');
-  return stands(first, name) && !REASON.test(first) ? first : `测试主机上执行的程序 ${name}`;
+  return stands(first, (one) => name.includes(one)) && !REASON.test(first) ? first : `测试主机上执行的程序 ${name}`;
 }
 /**
  * The program of a script as the workbook has it: a comment, or the text that a file begins with, loses the clauses on the workings of a compile. Every other character stays, and so does the number of lines. A text that the

@@ -16,7 +16,7 @@
 | `foundation/circle` | Circle **1.0.4** 源基线，冻结 | `references/README.md` 的来源记录 | 只是源码参考，不装、不跑它的安装器；不是 hub 的运行依赖 |
 | circle-packs | 见其 CHANGELOG | circle-packs 仓库 | 存放已退役服务器用的包（`modules.json`、`product-line/1`、`hub-*/1`），重建后的 Hub 不读取它们；第一个里程碑不改这个仓库 |
 | 执行器网关 | **0.6.12**，已发布 | compile-excel-server 的发布记录、绑定的执行器规则与文档 | 设备编号维持原值，主机编号随设备数量，网关支持主机名查询，并按明确的只读选项检查主机命令。测试环境中实际运行的程序版本由登记与预检确认，本轮目标环境在 Excel 交付后再升级（决定 368） |
-| 编译及依赖包 | `automation-platform` 1.3.3、`case-compile` 3.53.0、`command-tools` 1.8.5、`case-fidelity` 1.10.1、`runner-workbook` 1.2.4、`failure-attribution` 1.6.1、`run-tools` 1.0.9、`judge-tools` 1.0.7、`jev-judge` 1.0.7、`plumb` 1.0.11、`recompose` 1.5.19、`recompose-authority` 1.2.9、`recompose-adjudication` 1.2.10、`test-bed` 1.5.3 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
+| 编译及依赖包 | `automation-platform` 1.3.3、`case-compile` 3.55.0、`command-tools` 1.8.5、`case-fidelity` 1.10.1、`runner-workbook` 1.2.4、`failure-attribution` 1.6.1、`run-tools` 1.0.9、`judge-tools` 1.0.7、`jev-judge` 1.0.7、`plumb` 1.0.11、`recompose` 1.5.19、`recompose-authority` 1.2.9、`recompose-adjudication` 1.2.10、`test-bed` 1.5.3、`component-install` 1.0.0 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
 | 会话回放 | Circle Harness **1.17.0、1.22.0、1.25.0、1.26.0、1.26.1、1.26.2** | `scripts/real/replay`、冻结的历史资料及回放报告 | 匹配记录版本及候选版本的回放结果分别记录。真实设备结果仍用测试执行记录验证（决定 387） |
 
 ## 包函数的隔离
@@ -57,6 +57,8 @@
 
 ## 历史
 
+- 2026-12-27 编译工作流 3.55.0（3.54.0 开的编译可以接着编）：每次启动先把测试环境更新到 Hub 上在用的版本：执行器组件、它的规则、测试主机上的 Python 库；组件没有更新成就停下并写明原因，库没有装齐的照样编译，写明哪台主机缺哪个库。六个包有和 Hub 不同的，一次列全，这次启动自己订的环境保留。要下一条的 Hub 才会更新；更早的 Hub 也能用，只是不更新。
+- 2026-12-27 执行器定义多两项可选的声明：`precheck_context.component` 写明从哪里读现在装的组件，`result.document` 写明作业会改哪一份命名文档，由 Hub 在作业结束以前登记它的新一版。没有声明的执行器照旧。多一个出口 `GET /run-export/<预订>/components`（`environment-components@1`），更早的 Hub 对它答 404。`/run-export/<运行>/jobs` 的作业多可选的 `rejection_stage`。新工作流包 `component-install` 1.0.0 用这些更新测试环境的执行器组件和 Python 库。次序：先升级 Hub，再发布这个包并分配给所有能用编译工作流的账户，然后登记安装用的执行器。网关不报组件的，照旧编译。测试环境正在更新、或者更新的结果不明时，它的预订不能释放。保留数据库退回更早的 Hub 以前，先用 `executor update` 去掉定义里的 `result.document`：更早的 Hub 遇到它就一个执行器都读不出来，停用也没有用；恢复升级前备份的不受影响。
 - 2026-12-27 编译工作流 3.54.0（与上面这一批包一起发布；3.53.0 开的编译可以接着编）：同一个文件夹里再启动时接着编，开头和最后写明上次做到几点、写好和通过几条、带了哪几份规格书；要从头编就说“从头编译”，点名的规格书和上次的不同也从头编，上一次的文件都留着。收起的编译还有什么留在 Hub 和设备上，记在根目录的 `previous-compiles.json`：没有结束的运行由 `test-bed` 的 `facts` 接在后面结束（控制台上每次运行多一条记录），测试执行没有做完时不释放预订、不提交新的 Excel。两次启动撞在一个文件夹里时，后来的接手，先前的停下。只给脑图的标题也能编。交付前那次执行没有通过、又被退回重新编写的，编写子代理会读到那次执行。按时间分份。旧 Hub 也能用。
 - 2026-12-27 随下一版 Hub 发布的包升号，17 个各升最末一位：`famx` 1.7.58、`command-tools` 1.8.5、`failure-attribution` 1.6.1、`hub-doc` 1.2.14、`jev-judge` 1.0.7、`judge-tools` 1.0.7、`mindmap-format` 1.0.34、`plumb` 1.0.11、`run-tools` 1.0.9、`runner-workbook` 1.2.4、`workbook-format` 1.0.29、`recompose` 1.5.19、`recompose-authority` 1.2.9、`recompose-adjudication` 1.2.10、`case-compile-criterion-review` 1.0.6、`case-review` 1.1.35、`test-bed` 1.5.3。每个包都带上了自己那些句子的英文（`tables/english.json`），给模型看；检查的结论不变。`automation-platform` 是 1.3.3。编译工作流内嵌其中几个，要在它们之后发布。
 - 2026-12-27 `case-fidelity` 1.10.1（其余的包不变，先发布它，再发布编译工作流）：一串列出来的步骤、动作或编号超过 12 个时，或者连着写几个步骤的编号时，模型读到的英文也完整、编号不错位；中文一个字不变，检查的结论不变，用 1.10.0 记下的审核结论仍然有效。

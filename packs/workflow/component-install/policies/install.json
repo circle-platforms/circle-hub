@@ -1,0 +1,11 @@
+{
+  "schema": "component-install.install@1",
+  "basis": "每个派发参数在安装事实里的位置；安装包的内容和版本由 Hub 决定，测试环境自己验签",
+  "parameters": {
+    "target": "/bed/id",
+    "manifest_sha256": "/bed/manifest_sha256",
+    "sha256": "/sha256",
+    "items": "/items",
+    "generator": "/generator"
+  }
+}

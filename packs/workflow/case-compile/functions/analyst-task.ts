@@ -8,7 +8,7 @@ import { conditionKind, renderPriorDeviceHistoryLines, type CompileBriefV1 } fro
 import { branchConditionLines, type saidOfLines } from './branch-notes.ts';
 import { executorFactLines } from './executor-rules.ts';
 import { factLines, HOW_A_ROUND_RUNS, withoutPacked, type CheckName, type FailurePacket, type StepName } from './failure-packet.ts';
-import { allTold, CELL_RULE, clearedBehind, cutRead, clip, clipMiddle, earlierRoundLines, excerptOf, failuresOf, hadInstead, insteadOf, linesSaid, looksFor, notTaken, numbered, oneLine, OWN_LINES, passLine, saysOf, stepsOf, type Failure, type Row, type RunStep } from './last-round.ts';
+import { CELL_RULE, clearedBehind, cutRead, clip, clipMiddle, earlierRoundLines, excerptOf, failuresOf, hadInstead, heldIn, insteadOf, linesSaid, looksFor, notTaken, numbered, oneLine, OWN_LINES, passLine, saysOf, stepsOf, type Failure, type Row, type RunStep } from './last-round.ts';
 import { collapseText } from './length-literals.ts';
 import { programsOf } from './packet-facts.ts';
 import { shortReference } from './plan-defaults.ts';
@@ -140,7 +140,7 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun, head?: string): { l
   const { under, files } = scriptParts(run, input.texts), logRows = (log ?? '').split(/\r\n|\n|\r/);
   const times = new Map([...numbers.values()].flatMap(({ step, began }) => began === undefined ? [] : [[step.at, began] as const]));
   if (steps.length) {
-    const told = log !== null && allTold(log, steps, failures), before: Array<{ step: RunStep; key: string; reply: string[] }> = [];
+    const held = heldIn(log, steps, failures, numbers), before: Array<{ step: RunStep; key: string; reply: string[] }> = [];
     out.push('', `What was sent and what came back, taken from the files of the run by the program. ${evidence ? 'What a step printed stands here whole, and a step with nothing under it printed nothing, unless a line under it or under the last of several steps says what is not shown or not known; the files add only the echo of the commands, the prompts and what the executor sent of its own' : 'The sessions do not fit this plan: what no line here shows of an output stands in the files named below'}. ${plan!.isBlocks ? 'A step has the id of its block in the plan' : 'A step has the number its writer knows it by; the steps the program added are left out'}.${log && reversedClock(log) ? ' The clock in this log is unreliable.' : times.size ? ' The seconds count from the first step that has one.' : ''} What came back stands under the name of its file, each line behind its number there.`);
     let room = REPLIES_CHARS, roomFailed = FAILED_REPLIES_CHARS;
     const stood = new Set<string>();
@@ -156,7 +156,7 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun, head?: string): { l
       if (step.own === null) continue;
       const at = times.get(step.at), excerpt = placed[n];
       // A command to a test host stands as it was sent. With its blanks pressed into one, a script that a plan writes line by line had no indentation and looked as if it could not run: 164 of 1,875 such commands have blanks in a row.
-      const { object = '', method = '' } = (plan!.isBlocks ? plan!.blocks : plan!.steps)[step.at - 1]!, line = withoutPacked(step.line), what = step.file !== null ? `file ${step.file}` : run.onHost?.(object, method) ? collapseText(line).text : clipMiddle(collapseText(oneLine(line)).text, COMMAND_CHARS);
+      const { object = '', method = '' } = (plan!.isBlocks ? plan!.blocks : plan!.steps)[step.at - 1]!, line = withoutPacked(excerpt?.sent ?? step.line), what = step.file !== null ? `file ${step.file}` : run.onHost?.(object, method) ? collapseText(line).text : clipMiddle(collapseText(oneLine(line)).text, COMMAND_CHARS);
       out.push(`${step.own}  ${at === undefined ? '' : `${at} s  `}${step.cell !== null ? `a cell of a kept output, ${step.cell}` : step.wait ? 'wait' : `${step.call}: ${what}`}`, ...(under.get(step.at - 1) ?? (step.file === null ? [] : ['    Its text is not here: the plan sent it compressed.'])));
       const session = excerpt?.sessionName === undefined ? undefined : rowsOf.get(excerpt.sessionName);
       // The program has the command of such a step sent again until one output has all that its checks look for (repeat-read.ts).
@@ -177,7 +177,7 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun, head?: string): { l
         out.push(`    ${said}`);
         if (rows.length) put(id, rows, wide, kind === 'log' ? undefined : wide ? FAILED_REPLY_CHARS / 2 : kind === 'begins' ? BEGINS_CHARS : REPLY_CHARS);
       }
-      for (const [k, check] of step.checks.entries()) out.push(`    check ${saysOf(check)}: ${failed.has(check) ? 'FAILED' : told ? 'held' : 'not known'}${stood[k] ? `; ${stoodSaid(again!.reads, stood[k]!)}` : ''}`);
+      for (const [k, check] of step.checks.entries()) out.push(`    check ${saysOf(check)}: ${failed.has(check) ? 'FAILED' : held.has(check) ? 'held' : 'not known'}${stood[k] ? `; ${stoodSaid(again!.reads, stood[k]!)}` : ''}`);
     }
     const undo = steps.filter((step) => step.cleanup), sent = (lines: readonly string[]): string => lines.map((line) => clipMiddle(collapseText(oneLine(line)).text, 220)).filter(Boolean).join('; '), undid = sent(undo.map((step) => step.line)), cleared = sent(clearedBehind(log ?? '', undo));
     if (undid) out.push(`At the end the program undid the configuration: ${undid}${cleared && `. Then the executor sent: ${cleared}`}`);

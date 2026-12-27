@@ -1,0 +1,24 @@
+{
+  "schema": "english@1",
+  "sentences": {
+    "运行记录里没有本包冻结的安装分组；用本包重新开运行": "The run record has no install group that this pack froze. Start a new run with this pack",
+    "任务包自带的派发参数表不完整；联系任务包作者修正 policies/install.json": "The table of dispatch parameters that this pack carries is not complete. Contact the author of the pack to correct policies/install.json",
+    "运行没有前驱：先用 test-bed 预订整台 {0}，再以那次预订的运行号为 predecessor 开本运行": "The run has no predecessor. First book the whole environment {0} with test-bed. Then start this run with the run id of that booking as predecessor",
+    "在 {0} 上第 {1} 次安装，装 {2} {3}；不证明装得上": "Installation number {1} on {0} under this booking: {2} {3}. This does not prove that it can be installed",
+    "清单里没有测试环境 {0}": "The inventory has no test environment {0}",
+    "inputs.inventory 写预订这套环境用的清单，parameters.bed 写那份清单里的环境名": "Give the inventory of the booking in inputs.inventory, and the name that this inventory has for the environment in parameters.bed",
+    "安装请求不合 {0}": "The install request does not have the form {0}",
+    "请管理员检查 Hub 上在用的安装包": "Ask an administrator to check the kit that is in use at the Hub",
+    "执行器组件": "runner component",
+    "Python 库": "Python libraries",
+    "给测试环境 {0} 装{1}": "Install on the test environment {0}: {1}",
+    "把一套已预订的测试环境的执行器组件，或测试主机上的 Python 库，更新到管理员在 Hub 上设为在用的安装包。用例编译在开编以前自己比较、自己启动；成员不能指定版本。组件装好以后由 Hub 登记新的执行器规则": "Update the runner component of a booked test environment, or the Python libraries on its test hosts, to the kit that an administrator put in use at the Hub. The case compiler compares and starts this by itself before a compile. A member cannot choose a version. When a component is installed, the Hub registers the new executor rules",
+    "测试环境清单：预订这套环境用的那份命名文档（json@1 解析，形状 test-bed-manifest@1）": "Inventory of the test environment: the named document that the booking used (parsed with json@1, shape test-bed-manifest@1)",
+    "执行器规则文档：这套环境的用例执行器所用的那一份命名文档。装好组件以后，由 Hub 登记它的新一版": "Executor rules: the named document that the case executor of this environment uses. When a component is installed, the Hub registers its new revision",
+    "安装请求：只写 kit:component:<组件名> 或 kit:libraries:<库名>，不写版本。Hub 用管理员设为在用的安装包、现在登记的规则和这次预订里的安装次数拼成请求，原样发给测试环境": "Install request: give only kit:component:<component name> or kit:libraries:<library set name>, without a version. The Hub makes the request from the kit that an administrator put in use, the rules registered now and the number of installations under this booking, and sends exactly these bytes to the test environment",
+    "要更新的测试环境名（清单里的名字）；整台须已由本运行的前驱（test-bed 的整台预订）持有": "Name of the test environment to update, as in the inventory. The predecessor of this run (a test-bed booking of the whole environment) has to hold all of it",
+    "安装请求核验": "Check of the install request",
+    "安装请求由 Hub 用在用的安装包生成，发给前驱预订的那套测试环境。满足后由 Hub 派发。不证明装得上：以作业结果为准": "The Hub makes the install request from the kit in use. It is sent to the test environment that the predecessor booked. When this is met, the Hub dispatches the job. This does not prove that the kit can be installed: the result of the job decides",
+    "派发参数绑定安装请求": "Dispatch parameters bound to the install request"
+  }
+}
