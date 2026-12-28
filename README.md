@@ -21,7 +21,7 @@ This is the Hub design implemented for milestone 1; [Status](#status) says what 
 - **Verified results.** On submission the Hub resolves every exact value to a reference, checks quotations verbatim against the sources, re-runs the pack's checks in a sandbox and computes a terminal state for every item, requirement and layer. Each item lands in exactly one partition, and unknown stays unknown.
 - **A knowledge tree** per product line and version, content-addressed and built from the sources by deterministic parsers; knowledge that needs judgment stays on the client and enters through separate contribution runs, checked verbatim by the Hub, and the Hub calls no model. A run locks the root it reads. Knowledge lives in each user's personal space and the Hub-wide **public space** (teams manage workflow and business-system assignments rather than separate per-team knowledge spaces).
 
-The contracts define six tools: `list_task_packs`, `upload_file`, `start_run`, `get_nodes`, `resolve_reference` and `submit_result`. Records are append-only and everything else is derived from them. Circle is to connect through an ordinary MCP server entry and shows no Hub-specific interface.
+The contracts define six tools: `list_task_packs`, `upload_file`, `start_run`, `get_nodes`, `resolve_reference` and `submit_result`. Records are append-only and everything else is derived from them. Circle connects through an ordinary MCP server entry; its only Hub-specific interfaces are the Hub extension, which connects a Hub by its address, and the member's bot conversation page.
 
 The design authority is the generic model in [contracts/model.json](contracts/model.json), summarised in [docs/design/en/generic-model.md](docs/design/en/generic-model.md).
 
@@ -51,7 +51,7 @@ npm run typecheck
 npm run verify:contracts   # contracts/generated matches contracts/model.json, contracts/codes.json and contracts/src
 npm run test:unit
 npm run test:acceptance    # temporary PostgreSQL, synthetic fixtures, scripted models
-npm test                   # contracts check, unit, docs and acceptance tests
+npm test                   # contracts check, unit, docs, acceptance and reference tests
 node --test ".github/checks/*.test.ts"   # docs checks
 ```
 
